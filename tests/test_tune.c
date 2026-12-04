@@ -103,8 +103,8 @@ int main(void)
 {
     snprintf(R, sizeof R, "/tmp/brickio-tune-%d", (int)getpid());
     mkdir(R, 0755);
-    /* TrimFX's cores: its effects on 3, its input on 2, so the USB interrupts on 2 */
-    TuneConfig c = {.irq_core = 2, .keep_off = 1u << 3 | 1u << 2, .keep_wifi = 0, .root = R};
+    /* TrimFX's cores: its effects on 3, its input on 2 (rtsys.h puts the USB controller's interrupt there) */
+    TuneConfig c = {.keep_off = 1u << 3 | 1u << 2, .keep_wifi = 0, .root = R};
 
     brick();
     CHECK(tune_start(&c) == 0, "starts: %s", tune_note());
@@ -112,15 +112,14 @@ int main(void)
     printf("note: %s\n", tune_note());
     CHECK(tune_start(&c) < 0, "a second start is refused");
     CHECK(!strcmp(get("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"), "performance"), "governor performance");
-    CHECK(!strcmp(get("/proc/irq/60/smp_affinity_list"), "2"), "USB host on core 2 (%s)", get("/proc/irq/60/smp_affinity_list"));
-    CHECK(!strcmp(get("/proc/irq/61/smp_affinity_list"), "2"), "the other USB host too");
+    CHECK(!strcmp(get("/proc/irq/60/smp_affinity_list"), "0-3"), "USB host left to rtsys (%s)", get("/proc/irq/60/smp_affinity_list"));
+    CHECK(!strcmp(get("/proc/irq/61/smp_affinity_list"), "1"), "the other USB host too");
     CHECK(!strcmp(get("/proc/irq/27/smp_affinity_list"), "0-1"), "everything else off cores 2 and 3 (%s)", get("/proc/irq/27/smp_affinity_list"));
     CHECK(!strcmp(get("/proc/irq/70/smp_affinity_list"), "0-1"), "one that was only on an audio core: on the rest (%s)", get("/proc/irq/70/smp_affinity_list"));
     CHECK(!strcmp(get("/proc/irq/71/smp_affinity_list"), "0"), "one already off them: left");
     CHECK(!strcmp(get("/proc/irq/72/smp_affinity_list"), "1"), "one partly on them: the part off them (%s)", get("/proc/irq/72/smp_affinity_list"));
     CHECK(!strcmp(get("/proc/irq/default_smp_affinity"), "3"), "new interrupts on cores 0-1 (%s)", get("/proc/irq/default_smp_affinity"));
-    CHECK(!strcmp(get("/sys/bus/usb/devices/1-1/power/control"), "on"), "USB device kept awake");
-    CHECK(!strcmp(get("/sys/module/usbcore/parameters/autosuspend"), "-1"), "new USB devices too");
+    CHECK(!strcmp(get("/sys/bus/usb/devices/1-1/power/control"), "auto"), "USB autosuspend left to rtsys");
     CHECK(becomes("/net.log", "stop "), "Wi-Fi stopped by the keeper (%s)", get("/net.log"));
     tune_stop();
     CHECK(!tune_on(), "off");

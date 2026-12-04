@@ -13,7 +13,8 @@
  *     about 90 ms; the period then follows the buffer. Checked against the kernel after opening,
  *     with the shared path as the fallback. <app>_DIRECT=0 turns it off
  *   - opens it in 32-bit float with its native channels (from the kernel's stream0), so a 24- or
- *     32-bit interface keeps its bits and a multichannel one (a MixPre) offers its channel pairs
+ *     32-bit interface keeps its bits and a multichannel one (a MixPre) offers its channel pairs:
+ *     up to 32 channels on the direct path (16 pairs), 8 through SDL
  *   - the input through aring: a small cushion, clock drift followed by resampling (no skips), mono
  *     to both sides
  *   - the audio threads at real-time priority (SCHED_FIFO)
@@ -23,6 +24,15 @@
  *   - a watchdog: a device that stops calling back is opened again
  *   - optionally keeps the sound out of the internal speaker unless it is chosen (an FX send)
  *   - logs what the hardware really runs (format, rate, channels, period) and every decision
+ *   - the system around it (rtsys.h), each step best effort and logged: the process's memory locked as
+ *     touched (<app>_MLOCK=0 off, 2 new mappings too), the cores out of deep idle while audio runs
+ *     (<app>_NOIDLE=0 off), the USB interface's autosuspend off (<app>_USBPM=0 off), its controller's
+ *     interrupt on the input thread's core, put back by ua_stop (<app>_IRQ=0 off)
+ *   - the direct path: an interface that can't run the rate converted by ALSA there, not two streams
+ *     (<app>_RESAMPLE=0 off); hw: in the interface's own format, no plug layer, plughw when the
+ *     interface won't (<app>_NATIVE=0 off)
+ *   - AUTO on the direct path starts at 64 frames (the least latency), grows if the interface can't
+ *     keep up, and remembers where it settled for that interface (audio.txt auto@<card>=)
  * Costs: the ring's cubic interpolation, a few dozen operations a frame; nothing on the main thread
  * but a status check each frame. */
 #pragma once
@@ -93,5 +103,8 @@ typedef struct {
     int exact;                        /* the input read sample for sample (one interface, one clock) */
     unsigned slips;                   /* exact: whole-frame corrections, crossfaded */
     float latency_ms;                 /* input cushion + the output's buffering, roughly */
+    /* new in brickio 0.3 */
+    int native;                       /* DUPLEX on hw: in the interface's own format (<app>_NATIVE=0: never) */
+    int resampling;                   /* DUPLEX with ALSA converting the rate: the interface can't run it */
 } UaStatus;
 void ua_status(UaStatus *s);

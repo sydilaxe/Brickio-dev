@@ -17,5 +17,6 @@
 #include "mclockio.h" /* the musical clock wired to the MIDI ports and the link: one call, both ways */
 #include "midi.h"     /* USB MIDI: the devices, a reader thread, clock out, raw tap, SysEx hook */
 #include "perflog.h"  /* the performance log: STAT, PROC, JUMP, HINT, END */
+#include "rtsys.h"    /* the system around the audio: memory locked, no deep idle, USB awake, its interrupt placed */
 #include "sync.h"     /* HI5S, the Wi-Fi sync: tempo, bar phase, transport over UDP */
 #include "usbaudio.h" /* the audio devices: USB first, direct, real-time, the buffer, the watchdog */

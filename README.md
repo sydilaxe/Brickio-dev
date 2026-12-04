@@ -18,7 +18,7 @@ apps' own code. Anything new is opt-in: an app that takes brickio and sets nothi
 | `usbaudio.c/h` | The audio devices: USB first (by name or the kernel's USB-Audio cards), hot-plug, the choice kept (`audio.txt`), DIRECT `plughw` (skips PipeWire / dmix), native channels and pairs, the buffer (AUTO or per interface), real-time threads on cores of their own, the watchdog, a round-trip latency test, the log | TrimFX |
 | `duplex.c/h` | One USB interface straight through ALSA from one real-time thread: **full duplex** (a period in, the app's process, the same period out: no cushion, ~4 ms round trip at 64 frames) or **playback only** (a synth: ~2.7 ms out at 64 frames). 44.1 / 48 / 88.2 / 96 kHz; float to the interface's own 24- or 32-bit format | TrimFX |
 | `aring.c/h` | The input's ring between two callbacks (two interfaces): a small cushion, clock drift followed by resampling, bit-exact when one interface does both | TrimFX |
-| `midi.c/h` | USB MIDI: every raw MIDI port, a reader thread, messages stamped on arrival, clock out on an absolute timetable, a **raw tap** for an app that keeps its own parser, a SysEx hook | TrimFX |
+| `midi.c/h` | USB MIDI: every port of every raw MIDI device (each cable of a multi-port interface), found the moment it's plugged in, a reader thread, messages stamped on arrival, output that never waits behind input and never sends half a message, clock out on an absolute timetable, a **raw tap** for an app that keeps its own parser, a SysEx hook | TrimFX |
 | `link.c/h` | The **clock link** between Bricks over USB (the follower's bottom port as a USB device; any number follow one) | Conduit, Columbia Street, HI5, Jaffedrone, RadioScan (one copy, same bytes) |
 | `blink.c/h`, `blinkio.c/h` | **The Brick link's data channel:** audio and MIDI both ways between Bricks, over the receiver's bottom port beside the clock link, with named ports ([docs/brick-audio.md](docs/brick-audio.md)). Built and tested on the host; not yet in an app | new in 0.2 |
 | `blinkauto.c/h` | **The data channel, managed:** a leader opens a session with every receiving Brick on its hub (found and dropped as they come and go), a follower with its leader; the audio thread sends to all of them (`bla_send`) and takes the leader's (`bla_pull`), with the music's position, while sessions come and go under it | new |
@@ -28,7 +28,8 @@ apps' own code. Anything new is opt-in: an app that takes brickio and sets nothi
 | `sync.c/h` | **HI5S**, the Wi-Fi sync: tempo, bar phase and transport over UDP, one unit leading | RadioScan's (the others' copies, decoupled) |
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
-| `tune.c/h` | **The audio mode:** the system set for sound while the app runs: the processor at full speed, the USB host's interrupts on a core of their own and the rest off the audio cores, USB never suspended, Wi-Fi off (unless the app syncs over HI5S). All put back when the app ends, a crash included, by a keeper process | new |
+| `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
+| `tune.c/h` | **The audio mode** (opt-in): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off (unless the app syncs over HI5S), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -81,13 +82,19 @@ int main(void)
 
 | | |
 |---|---|
-| `<APP>_BUFFER` | 32-2048 frames, for every interface (otherwise chosen in the app, per interface). 32 on the direct thread (DUPLEX) only: 64 elsewhere |
+| `<APP>_BUFFER` | 32-2048 frames, for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed). 32 on the direct path only: 64 elsewhere |
 | `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
 | `<APP>_PERIODS=3` | a period more queued on the direct path, for an interface that drops out at 2 |
 | `<APP>_PIN=0`, `<APP>_CORES=out,in` | the audio threads' cores: off, or chosen (3,2 by default on four cores) |
 | `<APP>_LINK=0` | leave the bottom USB port alone (no clock link) |
+| `<APP>_MLOCK=0` | don't lock the process's memory (on by default: locked as touched, so nothing the audio uses is evicted; `2`: new mappings too) |
+| `<APP>_NOIDLE=0` | let the cores into deep idle while audio runs (they're kept out by default: less jitter, a little more power) |
+| `<APP>_USBPM=0` | leave the USB interface's autosuspend as it is (off by default) |
+| `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
+| `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
+| `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 | `<APP>_TUNE=1` | the audio mode (`tune.c`), and the audio threads above PipeWire's priority (MustardOS runs it at 88): for the smallest buffers |
 | `<APP>_WIFI=1` | with `_TUNE=1`, Wi-Fi left on: for an app syncing over HI5S (RadioScan) |
 

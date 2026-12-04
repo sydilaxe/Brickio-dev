@@ -3,10 +3,9 @@
  *
  *   - the processor at full speed (every cpufreq policy's governor: performance), so a burst of
  *     work doesn't wait for the clock to rise (MustardOS runs ondemand)
- *   - the USB host's interrupts on a core of their own (USB audio's transfers finish there, and the
- *     audio thread is woken from there), and every other interrupt kept off the audio cores
- *     (MustardOS spreads them over all but the first)
- *   - USB never suspended (each device's power/control "on", and new ones with it)
+ *   - every interrupt kept off the audio cores, new ones too (MustardOS spreads them over all but the
+ *     first), but the USB controllers': rtsys.h puts the interface's on the input thread's core, and
+ *     turns its autosuspend off, by default
  *   - Wi-Fi off (MustardOS's network script: stop, then start again), unless the app keeps it, for
  *     HI5S sync: a radio on the SDIO bus is a source of interrupts and of bus traffic
  *
@@ -18,8 +17,7 @@
 #pragma once
 
 typedef struct {
-    int irq_core;       /* the USB host's interrupts here (-1: left where they are) */
-    unsigned keep_off;  /* cores (bit n: core n) every other interrupt is kept off: the audio threads' */
+    unsigned keep_off;  /* cores (bit n: core n) interrupts are kept off: the audio threads' */
     int keep_wifi;      /* 1: Wi-Fi left as it is (an app syncing over HI5S) */
     const char *root;   /* NULL on the Brick; the tests' stand-in for / */
 } TuneConfig;
@@ -30,5 +28,5 @@ int tune_start(const TuneConfig *c);
 /* puts it all back now (the keeper does, and is waited for) */
 void tune_stop(void);
 int tune_on(void);
-/* what was done, one line, for the log: "governor performance (was ondemand) on 1 policy, ..." */
+/* what was done, one line, for the log: "governor performance (was ondemand) on 1 of 1, ..." */
 const char *tune_note(void);

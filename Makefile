@@ -12,7 +12,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aring test_blink test_blinkauto test_duplex test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_sync test_tune
+TESTS    := test_aring test_blink test_blinkauto test_duplex test_dxconv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune
 
 .PHONY: test check cross tools version
 test: $(addprefix build/,$(TESTS))
@@ -29,7 +29,10 @@ build/test_blinkauto: tests/test_blinkauto.c src/blinkauto.c src/blink.c src/bli
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_blinkauto.c src/blinkauto.c src/blink.c src/blinkio.c src/aring.c src/link.c -lpthread -lm
 build/test_duplex: tests/test_duplex.c src/duplex.c $(HDR)
 	@mkdir -p build
-	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread -lm
+build/test_dxconv: tests/test_dxconv.c src/duplex.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxconv.c -ldl -lpthread -lm
 build/test_link: tests/test_link.c tests/golden_link.h src/link.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_link.c src/link.c -lpthread
@@ -48,6 +51,9 @@ build/test_midi: tests/test_midi.c src/midi.c src/linkpos.c $(HDR)
 build/test_perflog: tests/test_perflog.c tests/fake_clock.h src/perflog.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -include tests/fake_clock.h -o $@ tests/test_perflog.c src/perflog.c -lm
+build/test_rtsys: tests/test_rtsys.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_rtsys.c
 build/test_sync: tests/test_sync.c src/sync.c src/aclock.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_sync.c src/sync.c src/aclock.c -lm

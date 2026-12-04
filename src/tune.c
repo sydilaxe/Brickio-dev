@@ -119,8 +119,8 @@ static int is_usb(const char *name)
     return strstr(s, "usb") || strstr(s, "hci") || strstr(s, "udc");
 }
 
-/* the interrupts: the USB host's to irq_core, the rest off keep_off (and off irq_core) */
-static void irqs(const TuneConfig *c, int *usb, int *moved)
+/* the interrupts off keep_off, but USB's (rtsys.h places the interface's controller) */
+static void irqs(const TuneConfig *c, int *moved)
 {
     char p[192], line[512];
     at(p, sizeof p, "/proc/interrupts");
@@ -132,7 +132,6 @@ static void irqs(const TuneConfig *c, int *usb, int *moved)
     if (ncpu <= 0 || ncpu > 32) ncpu = 4;
     unsigned all = ncpu == 32 ? ~0u : (1u << ncpu) - 1;
     unsigned off = c->keep_off & all;
-    if (c->irq_core >= 0 && c->irq_core < ncpu) off |= 1u << c->irq_core;
     unsigned rest = all & ~off;
     while (fgets(line, sizeof line, f)) {
         char *s = line;
@@ -148,10 +147,8 @@ static void irqs(const TuneConfig *c, int *usb, int *moved)
         at(ap, sizeof ap, p);
         if (rd(ap, cur, sizeof cur) < 0) continue;
         unsigned m = list_mask(cur) & all;
-        if (is_usb(name) && c->irq_core >= 0 && c->irq_core < ncpu) {
-            mask_list(1u << c->irq_core, want, sizeof want);
-            *usb += change(ap, want) >= 0;
-        } else if (rest && (m & off)) {
+        if (is_usb(name)) continue;
+        if (rest && (m & off)) {
             mask_list((m & rest) ? (m & rest) : rest, want, sizeof want);
             *moved += change(ap, want) > 0; /* the per-core timers refuse: left */
         }
@@ -236,15 +233,12 @@ int tune_start(const TuneConfig *c)
         return -1;
     }
     nsaved = 0, wifi_stop = 0;
-    int pol, n;
+    int pol;
     int gov = each("/sys/devices/system/cpu/cpufreq/policy*/scaling_governor", "performance", &pol);
     if (!pol) gov = each("/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor", "performance", &pol);
-    int usb = 0, moved = 0;
-    irqs(c, &usb, &moved);
-    int pm = each("/sys/bus/usb/devices/*/power/control", "on", &n);
+    int moved = 0;
+    irqs(c, &moved);
     char p[192];
-    at(p, sizeof p, "/sys/module/usbcore/parameters/autosuspend");
-    change(p, "-1");
     struct stat st;
     at(p, sizeof p, NETSCRIPT);
     const char *wifi = "Wi-Fi kept (the app asked)";
@@ -278,12 +272,8 @@ int tune_start(const TuneConfig *c)
     if (!pol) snprintf(govs, sizeof govs, "no cpufreq");
     else if (gov) snprintf(govs, sizeof govs, "governor performance (was %s) on %d of %d", saved[0].was, gov, pol);
     else snprintf(govs, sizeof govs, "governor already performance");
-    char where[48] = "left";
-    if (c->irq_core >= 0) snprintf(where, sizeof where, "on core %d", c->irq_core);
-    snprintf(note, sizeof note,
-             "%s, USB interrupts %s (%d), %d other interrupt%s moved off the audio cores, "
-             "USB autosuspend off (%d device%s), %s; all put back when the app ends",
-             govs, where, usb, moved, moved == 1 ? "" : "s", pm, pm == 1 ? "" : "s", wifi);
+    snprintf(note, sizeof note, "%s, %d interrupt%s moved off the audio cores, %s; all put back when the app ends",
+             govs, moved, moved == 1 ? "" : "s", wifi);
     return 0;
 }
 
