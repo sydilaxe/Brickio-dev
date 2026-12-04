@@ -9,7 +9,7 @@ time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
 link, its position message, HI5S Wi-Fi sync) is kept byte for byte, and the tests check it against the
-apps' own code. Anything new is opt-in: an app that takes brickio and sets nothing behaves as before.
+apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer driver, which are on by default (each turned off by a setting).
 
 ## The modules
 
@@ -29,8 +29,8 @@ apps' own code. Anything new is opt-in: an app that takes brickio and sets nothi
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
 | `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
-| `tune.c/h` | **The audio mode** (opt-in): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off (unless the app syncs over HI5S), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
-| `kdrv.c/h` | **The newer USB audio driver, for the app** (opt-in): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before | new |
+| `tune.c/h` | **The audio mode** (on by default from 0.4): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off once the app is done with the network (unless it syncs over Wi-Fi), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
+| `kdrv.c/h` | **The newer USB audio driver, for the app** (on by default from 0.4): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before. A run with it that doesn't end cleanly turns it off for that app (`driver-off.txt`) | new |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -97,9 +97,9 @@ int main(void)
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
-| `<APP>_TUNE=1` | the audio mode (`tune.c`), and the audio threads above PipeWire's priority (MustardOS runs it at 88): for the smallest buffers |
-| `<APP>_WIFI=1` | with `_TUNE=1`, Wi-Fi left on: for an app syncing over HI5S (RadioScan) |
-| `<APP>_DRIVER=bk` | Linux 5.15's USB audio driver (`kmod/snd-usb-audio-bk`, shipped with the app) for every USB audio interface; `<APP>_DRIVER_KO` names the file (else `snd-usb-audio-bk.ko` in the working folder) |
+| `<APP>_TUNE=0` | no audio mode (`tune.c`, on by default from 0.4): the CPU at full speed, interrupts but USB's off the audio cores, the audio threads above PipeWire's priority (MustardOS runs it at 88), Wi-Fi off once the app calls `ua_wifi(0)` |
+| `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |
+| `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless |
 
 ## A newer USB audio driver, for the Brick's kernel
 
