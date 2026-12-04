@@ -24,6 +24,7 @@ int main(void)
     RtsIrq saved = {0};
     CHECK(rts_irq_steer(999, 1, &saved, note, sizeof note) == 0 && saved.n == 0 && *note, "no such card: no interrupt moved (%s)", note);
     rts_irq_restore(&saved);
+    CHECK(rts_prio(70) == 70 && rts_prio(0) == 0, "built without tune.c: priorities as asked (%d)", rts_prio(70));
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -335,7 +335,7 @@ static int watch_ports(void)
 static void *reader(void *arg)
 {
     (void)arg;
-    int prio = atomic_load(&prio_want);
+    int prio = rts_prio(atomic_load(&prio_want)); /* (89 under the audio mode) */
     if (prio > 0) {
         struct sched_param sp = {.sched_priority = prio};
         int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
@@ -491,7 +491,7 @@ static pthread_cond_t ck_cond = PTHREAD_COND_INITIALIZER;
 static void *clock_thread(void *arg)
 {
     (void)arg;
-    struct sched_param sp = {.sched_priority = 60};
+    struct sched_param sp = {.sched_priority = rts_prio(60)};
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
     int sending = 0;
     uint64_t next = 0;

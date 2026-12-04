@@ -81,6 +81,7 @@ static RtsIrq irq_saved;
 static int tuned_card = -1;
 static char mem_note[96];
 static void tune_card(const char *dev);
+static void restore_pm(void);
 
 static void lg(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void lg(const char *tag, const char *fmt, ...)
@@ -222,11 +223,26 @@ static void driver_for(const char *app)
 
 void ua_wifi(int on) { tune_wifi(on); }
 
+/* the app ending without ua_stop (a return from main, exit() from a menu): what ua_stop puts back, put back, and
+ * the newer driver's run marked clean, so a normal quit isn't taken for a crash (driver-off.txt). A crash or a
+ * kill never gets here, which is what the safety net counts on. Not in a child the app forked */
+static pid_t pin_pid;
+static void at_exit(void)
+{
+    if (getpid() != pin_pid) return;
+    if (kdrv_on) kd_guard_clear();
+    rts_irq_restore(&irq_saved), restore_pm();
+    rts_noidle_close(&noidle_fd);
+    tune_stop();
+}
+
 void ua_pin(const char *app)
 {
     static int done;
     if (done) return;
     done = 1;
+    pin_pid = getpid();
+    atexit(at_exit);
     load_choices();
     pin_cores(app);
     tune_for(app);
@@ -674,19 +690,39 @@ static int duplex_wanted(const char *o, const char *i)
 
 /* a USB card opened: kept awake, and its controller's interrupt on the audio's spare core (the input
  * thread's: idle under DUPLEX, and the one the interrupt wakes with two streams), off the screen's */
+/* the card's autosuspend setting as it was, to put back: by ua_stop, by the exit hook, and (the audio mode on)
+ * by its keeper however the app ends */
+static char pm_path[PATH_MAX + 32], pm_was[16];
+static void keep_pm(const char *path, const char *was)
+{
+    snprintf(pm_path, sizeof pm_path, "%s", path), snprintf(pm_was, sizeof pm_was, "%s", was);
+    tune_remember(path, was);
+}
+static void restore_pm(void)
+{
+    if (*pm_path && *pm_was) rts_write_file(pm_path, pm_was);
+    pm_path[0] = pm_was[0] = 0;
+}
+
 static void tune_card(const char *dev)
 {
     int usb, card = card_of(dev, &usb);
     if (card < 0 || !usb || card == tuned_card) return;
     tuned_card = card;
     if (usbpm_on) {
-        int a = rts_usb_awake(card);
+        restore_pm(); /* (the last card's) */
+        int a = rts_usb_awake_kept(card, keep_pm);
         if (a > 0) lg("AUDIO", "card %d: USB autosuspend off", card);
     }
     if (irq_on && in_core >= 0) {
         char note[120];
         rts_irq_restore(&irq_saved); /* (the last card's, as it was) */
         rts_irq_steer(card, in_core, &irq_saved, note, sizeof note);
+        for (int i = 0; i < irq_saved.n; i++) { /* the keeper puts them back too, even after a crash */
+            char p[64];
+            snprintf(p, sizeof p, "/proc/irq/%d/smp_affinity_list", irq_saved.e[i].irq);
+            tune_remember(p, irq_saved.e[i].was);
+        }
         lg("AUDIO", "%s", note);
     }
 }
@@ -1112,7 +1148,7 @@ void ua_stop(void)
     dx_stop(), duplex_on = 0;
     if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
     if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
-    rts_irq_restore(&irq_saved), tuned_card = -1;
+    rts_irq_restore(&irq_saved), restore_pm(), tuned_card = -1;
     rts_noidle_close(&noidle_fd);
     started = 0;
     tune_stop(); /* (and if the app never gets here, the keeper puts it back as it ends) */
