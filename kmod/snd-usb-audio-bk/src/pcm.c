@@ -20,6 +20,8 @@
 #include "endpoint.h"
 #include "helper.h"
 #include "pcm.h"
+
+static void bk_elapsed(struct irq_work *work);
 #include "clock.h"
 #include "power.h"
 #include "media.h"
@@ -299,13 +301,14 @@ static void sync_pending_stops(struct snd_usb_substream *subs)
 	snd_usb_endpoint_sync_pending_stop(subs->data_endpoint);
 }
 
-/* PCM sync_stop callback */
-static int snd_usb_pcm_sync_stop(struct snd_pcm_substream *substream)
+/*
+ * bk: 5.6's core waits for a stopped stream's URBs (the sync_stop callback)
+ * before hw_params, hw_free and prepare; 4.9's has no such callback, so those
+ * three wait here themselves, as the 5.4 driver did.
+ */
+static void bk_sync_stop(struct snd_usb_substream *subs)
 {
-	struct snd_usb_substream *subs = substream->runtime->private_data;
-
 	sync_pending_stops(subs);
-	return 0;
 }
 
 /* Set up sync endpoint */
@@ -481,6 +484,12 @@ static int snd_usb_hw_params(struct snd_pcm_substream *substream,
 	bool fixed_rate, sync_fixed_rate;
 	int ret;
 
+	bk_sync_stop(subs);
+	ret = snd_pcm_lib_alloc_vmalloc_buffer(substream,
+					       params_buffer_bytes(hw_params));
+	if (ret < 0)
+		return ret;
+
 	ret = snd_media_start_pipeline(subs);
 	if (ret)
 		return ret;
@@ -590,6 +599,7 @@ static int snd_usb_hw_free(struct snd_pcm_substream *substream)
 	struct snd_usb_substream *subs = substream->runtime->private_data;
 	struct snd_usb_audio *chip = subs->stream->chip;
 
+	bk_sync_stop(subs);
 	snd_media_stop_pipeline(subs);
 	mutex_lock(&chip->mutex);
 	subs->cur_audiofmt = NULL;
@@ -601,7 +611,7 @@ static int snd_usb_hw_free(struct snd_pcm_substream *substream)
 		snd_usb_unlock_shutdown(chip);
 	}
 
-	return 0;
+	return snd_pcm_lib_free_vmalloc_buffer(substream);
 }
 
 /* free-wheeling mode? (e.g. dmix) */
@@ -626,6 +636,15 @@ static int lowlatency_playback_available(struct snd_pcm_runtime *runtime,
 	/* implicit feedback mode has own operation mode */
 	if (snd_usb_endpoint_implicit_feedback_sink(subs->data_endpoint))
 		return false;
+	/*
+	 * bk: the mode sends out what the application has just written, from
+	 * the ack callback; 4.9 calls ack from write() only (it has no
+	 * SNDRV_PCM_INFO_SYNC_APPLPTR for mmap), so mmap streams stay on the
+	 * usual path.
+	 */
+	if (runtime->access != SNDRV_PCM_ACCESS_RW_INTERLEAVED &&
+	    runtime->access != SNDRV_PCM_ACCESS_RW_NONINTERLEAVED)
+		return false;
 	return true;
 }
 
@@ -641,6 +660,7 @@ static int snd_usb_pcm_prepare(struct snd_pcm_substream *substream)
 	struct snd_usb_audio *chip = subs->stream->chip;
 	int ret;
 
+	bk_sync_stop(subs);
 	ret = snd_usb_lock_shutdown(chip);
 	if (ret < 0)
 		return ret;
@@ -1152,6 +1172,7 @@ static int snd_usb_pcm_open(struct snd_pcm_substream *substream)
 	    as->chip->lowlatency)
 		runtime->hw.info |= SNDRV_PCM_INFO_SYNC_APPLPTR;
 	runtime->private_data = subs;
+	init_irq_work(&subs->bk_elapsed_work, bk_elapsed);	/* bk */
 	subs->pcm_substream = substream;
 	/* runtime PM is also done there */
 
@@ -1188,6 +1209,7 @@ static int snd_usb_pcm_close(struct snd_pcm_substream *substream)
 			return ret;
 	}
 
+	irq_work_sync(&subs->bk_elapsed_work);	/* bk */
 	subs->pcm_substream = NULL;
 	snd_usb_autosuspend(subs->stream->chip);
 
@@ -1550,8 +1572,14 @@ static int prepare_playback_urb(struct snd_usb_substream *subs,
 		return err;
 	urb->transfer_buffer_length = bytes;
 	if (period_elapsed) {
+		/*
+		 * bk: 5.14's snd_pcm_period_elapsed_under_stream_lock isn't in
+		 * 4.9, and its snd_pcm_period_elapsed takes the lock held here
+		 * (by write(), through ack): so it's called right after, from an
+		 * irq_work, which runs once interrupts are back on
+		 */
 		if (in_stream_lock)
-			snd_pcm_period_elapsed_under_stream_lock(subs->pcm_substream);
+			irq_work_queue(&subs->bk_elapsed_work);
 		else
 			snd_pcm_period_elapsed(subs->pcm_substream);
 	}
@@ -1711,7 +1739,8 @@ static const struct snd_pcm_ops snd_usb_playback_ops = {
 	.hw_free =	snd_usb_hw_free,
 	.prepare =	snd_usb_pcm_prepare,
 	.trigger =	snd_usb_substream_playback_trigger,
-	.sync_stop =	snd_usb_pcm_sync_stop,
+	.ioctl =	snd_pcm_lib_ioctl,	/* bk: 4.9 calls it unchecked */
+	.page =		snd_pcm_lib_get_vmalloc_page,	/* bk: the buffer's pages, for mmap */
 	.pointer =	snd_usb_pcm_pointer,
 	.ack =		snd_usb_pcm_playback_ack,
 };
@@ -1723,7 +1752,8 @@ static const struct snd_pcm_ops snd_usb_capture_ops = {
 	.hw_free =	snd_usb_hw_free,
 	.prepare =	snd_usb_pcm_prepare,
 	.trigger =	snd_usb_substream_capture_trigger,
-	.sync_stop =	snd_usb_pcm_sync_stop,
+	.ioctl =	snd_pcm_lib_ioctl,	/* bk: 4.9 calls it unchecked */
+	.page =		snd_pcm_lib_get_vmalloc_page,	/* bk: the buffer's pages, for mmap */
 	.pointer =	snd_usb_pcm_pointer,
 };
 
@@ -1738,14 +1768,19 @@ void snd_usb_set_pcm_ops(struct snd_pcm *pcm, int stream)
 
 void snd_usb_preallocate_buffer(struct snd_usb_substream *subs)
 {
-	struct snd_pcm *pcm = subs->stream->pcm;
-	struct snd_pcm_substream *s = pcm->streams[subs->direction].substream;
-	struct device *dev = subs->dev->bus->sysdev;
+	/*
+	 * bk: 5.5's core allocates a managed buffer itself before hw_params;
+	 * 4.9's doesn't, so hw_params allocates it (vmalloc, as 4.9's driver
+	 * did, and as 5.15's does by default) and hw_free frees it.
+	 */
+}
 
-	if (snd_usb_use_vmalloc)
-		snd_pcm_set_managed_buffer(s, SNDRV_DMA_TYPE_VMALLOC,
-					   NULL, 0, 0);
-	else
-		snd_pcm_set_managed_buffer(s, SNDRV_DMA_TYPE_DEV_SG,
-					   dev, 64*1024, 512*1024);
+static void bk_elapsed(struct irq_work *work)
+{
+	struct snd_usb_substream *subs =
+		container_of(work, struct snd_usb_substream, bk_elapsed_work);
+	struct snd_pcm_substream *psubs = READ_ONCE(subs->pcm_substream);
+
+	if (psubs)
+		snd_pcm_period_elapsed(psubs);
 }

@@ -3705,7 +3705,8 @@ int snd_usb_create_mixer(struct snd_usb_audio *chip, int ctrlif)
 	if (err < 0)
 		goto _error;
 
-	err = snd_device_new(chip->card, SNDRV_DEV_CODEC, mixer, &dev_ops);
+	err = snd_device_new(chip->card, SNDRV_DEV_CODEC, mixer,
+			     (struct snd_device_ops *)&dev_ops);	/* bk: 4.9 takes it non-const */
 	if (err < 0)
 		goto _error;
 

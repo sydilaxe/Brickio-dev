@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`kmod/snd-usb-audio-bk`: Linux 5.15's USB audio driver for the Brick's 4.9 kernel** (new, built, not yet run
+  on a Brick). A module that loads beside the driver built into TrimUI's kernel; `bk-usb-audio.sh take` moves an
+  interface over to it, `give` back. Brings 5.15's low-latency playback (for `snd_pcm_writei`, as brickio's direct
+  path writes), the reworked implicit feedback and newer quirks. brickio finds its cards unchanged. See
+  [kmod/snd-usb-audio-bk/README.md](kmod/snd-usb-audio-bk/README.md).
 - **`mclockio`: the musical clock, wired** (new). `mcio_init` / `mcio_start` connect `mclock` to brickio's
   MIDI ports and to the Bricks on the USB clock link, both ways: clock bytes, song position and the link
   position go to `mclock` on the reader's thread as they arrive; a real-time thread steps the clock out every

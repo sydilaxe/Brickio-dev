@@ -88,6 +88,13 @@ int main(void)
 | `<APP>_PIN=0`, `<APP>_CORES=out,in` | the audio threads' cores: off, or chosen (3,2 by default on four cores) |
 | `<APP>_LINK=0` | leave the bottom USB port alone (no clock link) |
 
+## A newer USB audio driver, for the Brick's kernel
+
+`kmod/snd-usb-audio-bk` is Linux 5.15's USB audio driver as a module for TrimUI's 4.9 kernel, loaded beside
+the one built in, with a script that moves an interface between the two: low-latency playback for brickio's
+direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. See
+[its README](kmod/snd-usb-audio-bk/README.md).
+
 ## Developing it
 
 `make test` runs the host tests under ASan / UBSan: the ring against jitter, bursts, drift and stalls;

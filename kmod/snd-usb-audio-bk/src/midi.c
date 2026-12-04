@@ -2437,9 +2437,9 @@ static int snd_usbmidi_create_rawmidi(struct snd_usb_midi *umidi,
 	rmidi->private_data = umidi;
 	rmidi->private_free = snd_usbmidi_rawmidi_free;
 	snd_rawmidi_set_ops(rmidi, SNDRV_RAWMIDI_STREAM_OUTPUT,
-			    &snd_usbmidi_output_ops);
+			    (struct snd_rawmidi_ops *)&snd_usbmidi_output_ops);	/* bk */
 	snd_rawmidi_set_ops(rmidi, SNDRV_RAWMIDI_STREAM_INPUT,
-			    &snd_usbmidi_input_ops);
+			    (struct snd_rawmidi_ops *)&snd_usbmidi_input_ops);	/* bk */
 
 	umidi->rmidi = rmidi;
 	return 0;

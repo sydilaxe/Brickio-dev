@@ -417,7 +417,7 @@ static void notify_xrun(struct snd_usb_endpoint *ep)
 		return;
 	psubs = data_subs->pcm_substream;
 	if (psubs && psubs->runtime &&
-	    psubs->runtime->state == SNDRV_PCM_STATE_RUNNING)
+	    psubs->runtime->status->state == SNDRV_PCM_STATE_RUNNING)
 		snd_pcm_stop_xrun(psubs);
 }
 

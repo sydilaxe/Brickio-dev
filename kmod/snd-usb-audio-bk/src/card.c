@@ -1176,7 +1176,7 @@ MODULE_DEVICE_TABLE(usb, usb_audio_ids);
  */
 
 static struct usb_driver usb_audio_driver = {
-	.name =		"snd-usb-audio",
+	.name =		"snd-usb-audio-bk",	/* bk: beside the built-in snd-usb-audio */
 	.probe =	usb_audio_probe,
 	.disconnect =	usb_audio_disconnect,
 	.suspend =	usb_audio_suspend,
