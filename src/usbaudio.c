@@ -36,6 +36,12 @@ static int buf_user;                          /* 0 AUTO, else frames */
 #define NDEVBUF 8
 static struct { char id[48]; int frames; } devbuf[NDEVBUF]; /* a buffer chosen for one interface (by card id) */
 static int env_buffer;                        /* <app>_BUFFER: fixed for every interface */
+/* AUTO on the direct path (DUPLEX / PLAYBACK) starts at the lowest buffer, 64 frames, and an interface that
+ * can't keep up grows from there; where it settled is kept for that card (audio.txt "auto@<card>=") so the
+ * next start begins there with no dropouts. Choosing AUTO again in SETUP forgets it. The SDL path starts at
+ * 256 as before */
+#define DX_AUTO 64
+static struct { char id[48]; int frames; } autobuf[NDEVBUF];
 static int buffer = 256;                      /* frames, now */
 static atomic_int in_ch = 2, out_ch = 2, in_pair, out_pair, in_block = 256, have_in, guard;
 static atomic_int rt_out, rt_in;              /* 0 not yet, 1 on, -1 refused */
@@ -477,6 +483,7 @@ static void open_out(const char *name)
     if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
     atomic_store(&rt_out, 0);
     char rates[96];
+    if (!buf_user && buffer < 256) buffer = 256; /* (AUTO on two streams starts where it always did) */
     int ch = native_channels(name, 0, rates, sizeof rates);
     if (ch > SDLCH) ch = SDLCH;
     SDL_AudioSpec want = {0}, have;
@@ -552,6 +559,14 @@ static void buffer_for(const char *dev)
     buffer = buf_user ? buf_user : 256;
 }
 
+static int auto_slot(const char *id, int make)
+{
+    for (int i = 0; i < NDEVBUF; i++) if (*id && !strcmp(autobuf[i].id, id)) return i;
+    if (!make || !*id) return -1;
+    for (int i = 0; i < NDEVBUF; i++) if (!autobuf[i].id[0]) return i;
+    return 0;
+}
+
 /* DUPLEX: input and output both on one USB card, on ALSA, not turned off or failed there */
 static int duplex_wanted(const char *o, const char *i)
 {
@@ -598,6 +613,10 @@ static int start_duplex(const char *o, const char *i)
     dx_stop();
     duplex_on = 0;
     card_id(keep_o, id, sizeof id);
+    if (!buf_user) { /* AUTO: the lowest, or where this card settled */
+        int k = auto_slot(id, 0);
+        buffer = k >= 0 && valid_buffer(autobuf[k].frames) ? autobuf[k].frames : DX_AUTO;
+    }
     int cho = native_channels(keep_o, 0, rates, sizeof rates), chi = cfg.no_input ? 0 : native_channels(keep_i, 1, NULL, 0);
     atomic_store(&out_ch, cho), atomic_store(&in_ch, chi);
     atomic_store(&out_pair, out_pair_want * 2 + 1 < cho ? out_pair_want : 0);
@@ -680,6 +699,8 @@ static void save(void)
     for (int i = 0; i < NDEVBUF; i++)
         if (devbuf[i].id[0]) fprintf(f, "buffer@%s=%d\n", devbuf[i].id, devbuf[i].frames);
     if (*dx_more && dx_more_frames > 0) fprintf(f, "periods3@%s=%d\n", dx_more, dx_more_frames);
+    for (int i = 0; i < NDEVBUF; i++)
+        if (autobuf[i].id[0] && autobuf[i].frames > 0) fprintf(f, "auto@%s=%d\n", autobuf[i].id, autobuf[i].frames);
     fclose(f);
     rename(tmp, cfg.settings);
 }
@@ -702,7 +723,10 @@ static void load(void)
         else if (!strcmp(line, "buffer")) buf_user = atoi(v);
         else if (!strncmp(line, "periods3@", 9) && valid_buffer(atoi(v)))
             snprintf(dx_more, sizeof dx_more, "%s", line + 9), dx_more_frames = atoi(v);
-        else if (!strncmp(line, "buffer@", 7))
+        else if (!strncmp(line, "auto@", 5) && valid_buffer(atoi(v))) {
+            int k = auto_slot(line + 5, 1);
+            if (k >= 0) snprintf(autobuf[k].id, sizeof autobuf[k].id, "%s", line + 5), autobuf[k].frames = atoi(v);
+        } else if (!strncmp(line, "buffer@", 7))
             for (int i = 0; i < NDEVBUF; i++)
                 if (!devbuf[i].id[0]) { snprintf(devbuf[i].id, sizeof devbuf[i].id, "%s", line + 7), devbuf[i].frames = atoi(v); break; }
     }
@@ -744,14 +768,14 @@ void ua_start(const UaConfig *c)
     }
     snprintf(envn, sizeof envn, "%s_NATIVE", cfg.app);
     e = getenv(envn);
-    native_want = e && *e == '1';
+    native_want = !(e && *e == '0'); /* on: no plug layer; plughw whenever the interface won't */
     if (*mem_note) lg("AUDIO", "%s (%s_MLOCK=0 turns this off)", mem_note, cfg.app);
     if (noidle_on && noidle_fd < 0) {
         char note[96];
         noidle_fd = rts_noidle_open(note, sizeof note);
         lg("AUDIO", "%s (%s_NOIDLE=0 turns this off)", note, cfg.app);
     }
-    buffer_for(pick(0)); /* AUTO starts low (256): it matches the interface's period, and grows if it must */
+    buffer_for(pick(0)); /* AUTO: 64 on the direct path, 256 on two streams (matched to the interface's period); grows if it must */
     started = 1;
     follow(1);
     /* again, now that the audio's libraries are loaded and its threads started: their pages locked as touched */
@@ -868,6 +892,12 @@ int ua_tick(void)
         unsigned d = atomic_load(&dropouts);
         if (!buf_user && d - drop_mark >= 3 && buffer < 2048) {
             buffer *= 2;
+            if (duplex_on) { /* kept for this card: the next start begins here */
+                char id[48];
+                card_id(out_name, id, sizeof id);
+                int k = auto_slot(id, 1);
+                if (k >= 0) snprintf(autobuf[k].id, sizeof autobuf[k].id, "%s", id), autobuf[k].frames = buffer, save();
+            }
             notes |= UA_NOTE_BUFFER;
             char why[64];
             snprintf(why, sizeof why, "%u output dropouts in 20 s", d - drop_mark);
@@ -940,6 +970,10 @@ void ua_cycle_buffer(int dir)
     /* kept for this interface (by its card id), so each interface comes back with its own */
     char id[48];
     card_id(out_name, id, sizeof id);
+    if (!buf_user) { /* AUTO chosen again: from the lowest once more */
+        int a = auto_slot(id, 0);
+        if (a >= 0) autobuf[a].id[0] = 0, autobuf[a].frames = 0;
+    }
     if (*id) {
         int slot = -1;
         for (int i = 0; i < NDEVBUF; i++) if (!strcmp(devbuf[i].id, id)) slot = i;

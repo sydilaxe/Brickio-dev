@@ -29,12 +29,21 @@
   converts it there (`DxConfig.resample`), where before DUPLEX failed and two streams converted it with the
   same plugin plus the input's cushion. `<APP>_RESAMPLE=0` keeps the old way. The log says so, and
   `UaStatus.resampling`.
-- **`duplex`, `usbaudio`: native format, opt-in** (`<APP>_NATIVE=1`, `DxConfig.native`): `hw:` in the
-  interface's own integer format (S32, S24_3, S24, S16), converted by brickio with one full scale both ways,
-  no plug layer; `plughw` as before when the interface won't (`UaStatus.native`). `tests/test_dxconv.c`.
+- **`duplex`, `usbaudio`: native format, on by default** (`DxConfig.native`; `<APP>_NATIVE=0` off): `hw:` in
+  the interface's own integer format (S32, S24_3, S24, S16), converted by brickio with one full scale both
+  ways, no plug layer; `plughw` as before when the interface won't (the rate, or a different period each way)
+  (`UaStatus.native`). `tests/test_dxconv.c`.
+- **Least latency by default:**
+  - `usbaudio`: AUTO on the direct path (DUPLEX / PLAYBACK) starts at **64 frames** (it was 256). An
+    interface that can't keep up grows a step as before, and where it settled is kept for that card
+    (`auto@<card>=` in `audio.txt`), so the next start begins there without the dropouts; choosing AUTO again
+    in SETUP forgets it. Two streams (the SDL path) start at 256 as before.
+  - `midi`, `link`: the readers at **real-time priority 70** by default (below the audio threads' 80-82), so a
+    note is read and stamped the moment it arrives; `midi_set_priority(0)` / `link_follow_priority(0)` as
+    before. Refused (no permission), they run as other threads do. An app that sets a priority keeps it.
 - **`usbaudio`: up to 32 channels on the direct path** (16 pairs; it was 8 everywhere). SDL's path stays at 8.
-- An app that takes this version and sets nothing gets the system steps and the direct-path conversion; every
-  other addition is opt-in, and every setting above turns its step off.
+- An app that takes this version and sets nothing gets the system steps, the direct-path conversion, the native
+  format, AUTO from 64 and the real-time readers; the rest is opt-in, and every setting above turns its step off.
 
 - **`mclockio`: the musical clock, wired** (new). `mcio_init` / `mcio_start` connect `mclock` to brickio's
   MIDI ports and to the Bricks on the USB clock link, both ways: clock bytes, song position and the link

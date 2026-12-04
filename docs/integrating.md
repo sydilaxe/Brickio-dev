@@ -118,9 +118,8 @@ static const ClockHost host = {get_bpm, set_bpm, get_position, set_position, set
 
 McioConfig mc = {.host = &host, .lock = lock, .unlock = unlock, .midi = 1, .links = 1, .notice = toast};
 mcio_init(&mc);
-midi_set_priority(40);                     /* the reader stamps each byte the moment it arrives */
-midi_start(NULL, wake);                    /* notes and CCs still come through midi_poll / midi_set_raw */
-link_follow_priority(40);
+midi_start(NULL, wake);                    /* the reader at real-time priority by default: each byte stamped as it arrives;
+                                              notes and CCs still come through midi_poll / midi_set_raw */
 link_follow_start("APP", mcio_link_bytes, NULL, toast); /* a leading Brick, on the bottom port */
 mcio_start();
 mclock_set_mode(MCLOCK_AUTO);              /* the app's MIDI setting, any time */

@@ -81,7 +81,7 @@ int main(void)
 
 | | |
 |---|---|
-| `<APP>_BUFFER` | 64-2048 frames, for every interface (otherwise chosen in the app, per interface) |
+| `<APP>_BUFFER` | 64-2048 frames, for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed) |
 | `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
@@ -93,7 +93,7 @@ int main(void)
 | `<APP>_USBPM=0` | leave the USB interface's autosuspend as it is (off by default) |
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
-| `<APP>_NATIVE=1` | the direct path on `hw:` in the interface's own integer format, converted by brickio (no plug layer); `plughw` when it can't |
+| `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 
 ## Developing it
 

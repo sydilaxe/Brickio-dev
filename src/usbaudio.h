@@ -29,7 +29,10 @@
  *     (<app>_NOIDLE=0 off), the USB interface's autosuspend off (<app>_USBPM=0 off), its controller's
  *     interrupt on the input thread's core, put back by ua_stop (<app>_IRQ=0 off)
  *   - the direct path: an interface that can't run the rate converted by ALSA there, not two streams
- *     (<app>_RESAMPLE=0 off); <app>_NATIVE=1: hw: in the interface's own format, no plug layer
+ *     (<app>_RESAMPLE=0 off); hw: in the interface's own format, no plug layer, plughw when the
+ *     interface won't (<app>_NATIVE=0 off)
+ *   - AUTO on the direct path starts at 64 frames (the least latency), grows if the interface can't
+ *     keep up, and remembers where it settled for that interface (audio.txt auto@<card>=)
  * Costs: the ring's cubic interpolation, a few dozen operations a frame; nothing on the main thread
  * but a status check each frame. */
 #pragma once
@@ -100,7 +103,7 @@ typedef struct {
     unsigned slips;                   /* exact: whole-frame corrections, crossfaded */
     float latency_ms;                 /* input cushion + the output's buffering, roughly */
     /* new in brickio 0.3 */
-    int native;                       /* DUPLEX on hw: in the interface's own format (<app>_NATIVE=1) */
+    int native;                       /* DUPLEX on hw: in the interface's own format (<app>_NATIVE=0: never) */
     int resampling;                   /* DUPLEX with ALSA converting the rate: the interface can't run it */
 } UaStatus;
 void ua_status(UaStatus *s);

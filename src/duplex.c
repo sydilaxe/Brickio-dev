@@ -367,8 +367,14 @@ int dx_start(const DxConfig *c, char *err, int n)
         char nerr[160] = "";
         if (test_pcm) snprintf(dev, dn, "%s", c->card + 4);
         else snprintf(dev, dn, "hw:CARD=%s,DEV=0", c->card);
-        if (open_streams(dev, 1, rate, &pp, &cp, nerr, sizeof nerr) == 0) native_on = 1;
-        else if (c->log) c->log("AUDIO", "NATIVE not possible on %s (%s): plughw", dev, nerr);
+        if (open_streams(dev, 1, rate, &pp, &cp, nerr, sizeof nerr) == 0) {
+            native_on = 1;
+            if (cap && pp != cp) { /* hw: gave each way another period: plughw may match them */
+                snprintf(nerr, sizeof nerr, "the periods differ (output %lu, input %lu)", pp, cp);
+                close_streams(), native_on = 0;
+            }
+        }
+        if (!native_on && c->log) c->log("AUDIO", "NATIVE not possible on %s (%s): plughw", dev, nerr);
         if (!native_on) pp = cp = (uframes)c->frames;
     }
     if (!native_on) {

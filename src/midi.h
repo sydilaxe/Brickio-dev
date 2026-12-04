@@ -65,10 +65,11 @@ void midi_stop(void);
  * out; don't block). dev: which device (0..midi_count()-1). NULL stops it. midi_poll still works. */
 void midi_set_raw(void (*fn)(int dev, const uint8_t *bytes, int n, uint64_t t_ns, void *ud), void *ud);
 
-/* the reader thread at real-time priority (SCHED_FIFO prio, 1-99; 0: as other threads, the default), so
- * each message's time is taken the moment it arrives, not when the scheduler gets round to the thread
- * (the screen's work can delay a normal thread by milliseconds: a clock follower's tempo and phase come
- * from those times). Before midi_start; refused (no permission), the thread runs as before */
+/* the reader thread's real-time priority (SCHED_FIFO prio, 1-99; 70 by default, below the audio threads;
+ * 0: as other threads), so each message is read and stamped the moment it arrives, not when the scheduler
+ * gets round to the thread (the screen's work can delay a normal thread by milliseconds: a note's latency,
+ * and a clock follower's tempo and phase, come from those times). Before midi_start; refused (no
+ * permission), the thread runs as other threads do */
 void midi_set_priority(int prio);
 
 /* the clock as it arrives, on the reader thread, before anything is queued: each real-time byte (F8 clock,

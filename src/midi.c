@@ -315,7 +315,7 @@ void midi_set_raw(void (*fn)(int dev, const uint8_t *bytes, int n, uint64_t t_ns
     pthread_mutex_unlock(&cb_lock);
 }
 
-static atomic_int prio_want;
+static atomic_int prio_want = 70; /* real time by default: below the audio threads (80-82), above the clock out (60) */
 void midi_set_priority(int prio) { atomic_store(&prio_want, prio < 0 ? 0 : prio > 99 ? 99 : prio); }
 
 /* the directory the ports appear in, watched so a port plugged in is opened at once (the two-second look
