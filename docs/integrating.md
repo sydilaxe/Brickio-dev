@@ -141,6 +141,43 @@ clock (or the link) said it should. With one interface both ways (DUPLEX), the i
 has the converters too. Keep the figures with the interface (they differ from one to another), and let the
 user trim what is left by ear.
 
+## 4d. The audio pop-up: hold MENU
+
+Every app gets the same sound settings over whatever page is showing (`uapanel.h`). MENU is shared with
+quitting: a tap still quits, but on **release**, and a hold of `UAP_HOLD_MS` (0.5 s) opens the pop-up.
+
+```c
+/* once */
+static const UapRow my_rows[] = {{"In Gain", gain_value, gain_adjust, NULL, NULL}};
+uap_set_title("Columbia Street");
+uap_set_rows("LIVE INPUT", my_rows, 1);            /* optional: the app's own rows */
+ua_settings("/mnt/.../ColumbiaStreet/audio.txt");  /* optional, before ua_pin: where the choices are kept */
+
+/* input */
+if (menu_down) { uap_menu_press(now_ms); }
+if (menu_up && uap_menu_release(now_ms) == UAP_MENU_QUIT) quit = 1;
+if (other_button_down && uap_menu_held()) uap_menu_combo(); /* MENU + START etc. stay the app's */
+if (r2_select) uap_toggle();                         /* optional: a combo of the app's own as well (HI5) */
+if (uap_is_open()) { uap_button(UAP_A /* ... */); return; }  /* nothing else reaches the page */
+
+/* each frame */
+uap_menu_tick(now_ms);
+draw_page();
+if (uap_is_open()) uap_draw(&my_draw, 0, 0, screen_w, screen_h);
+```
+
+`UapDraw` is two functions, `fill(x, y, w, h, rgb)` and `text(x, y, s, rgb)` in the app's own font, its
+character width and row height, and its colours (`shade` darkens the page behind; 0 leaves it). The box is
+centred in the area it's given and scrolls when the rows don't fit. Put `UAP_HINT` ("hold MENU: audio") in
+the footer.
+
+The rows are named as HI5's AUDIO pop-up names them (OUTPUT, INPUT, OUT CH, IN CH, BUFFER, LATENCY), and
+the buttons are the same: up / down a row, left / right or Y / X change it, A presses it, B closes it.
+
+Every choice is kept in `audio.txt` as it is made: the devices, the pairs, the buffer for each interface (A on
+BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUNE`, `<APP>_DRIVER` and
+`<APP>_BUFFER` in launch.sh still win, and the pop-up says so.
+
 ## 5. Checking it on a Brick
 
 With `<APP>_LOG=2` (a status line a second), play for a few minutes at 128 frames, then 64:

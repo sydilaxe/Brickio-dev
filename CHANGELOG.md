@@ -1,5 +1,32 @@
 # Changes
 
+## 0.5.0
+
+**Taking it into an app:** compile `uapanel.c` beside `usbaudio.c` and give it two drawing functions (fill a
+rectangle, a line of text in the app's own font) and its colours. Pass MENU's presses and releases to
+`uap_menu_press` / `uap_menu_release` and call `uap_menu_tick` each frame: a hold opens the pop-up, a tap is
+the app's (quit, now on release). While `uap_is_open()`, buttons go to `uap_button` and the page is drawn
+under `uap_draw`. Call `ua_settings(path)` before `ua_pin` if the app keeps `audio.txt` somewhere other than
+its working folder. Show `UAP_HINT` in the footer.
+
+- **The audio pop-up** (`uapanel.c/h`), the same in every app, its rows named and its buttons as HI5's own AUDIO
+  pop-up (left / right or Y / X change a row; `uap_toggle` for an app's own combo, as HI5's R2 + SELECT): output and input (AUTO or by name), the
+  channel pair of a multichannel interface, the buffer, the latency test, the audio mode, the driver, Wi-Fi
+  (where the audio mode manages it), and the app's own rows under its heading (`uap_set_rows`). Below them,
+  what runs: the path, the hardware's format and period, the latency, dropouts, underruns, real-time.
+- **Kept for the next start:** every choice goes to `audio.txt` as it's made. New in it: `tune=` and
+  `driver=` (the audio mode and the driver; `<APP>_TUNE` and `<APP>_DRIVER` still win). The buffer, as
+  before, for each interface; A on BUFFER (`ua_keep_buffer`) keeps the one running now, as AUTO grew it
+  after dropouts, so the next start begins with a buffer that works.
+- The audio mode turned off in the pop-up stops at once (Wi-Fi, the governor and the interrupts put back);
+  turned on, from the next start. The driver from the next start; choosing NEW again after a crash deletes
+  `driver-off.txt`.
+- `usbaudio.h`: `ua_settings`, `ua_tune_state/next/forced`, `ua_set_tune`, `ua_driver_state/next/forced/
+  blocked`, `ua_set_driver`, `ua_wifi_state`, `ua_no_input`, `ua_keep_buffer`. `tune.h`: `tune_wifi_state`.
+  `kdrv.h`: `kd_blocked`, `kd_forget`.
+- Tests: `test_uapanel` (MENU's hold, tap and combos; the rows of a synth and an effect; the app's rows; the
+  box inside its area at 640x480 and 1024x768, and scrolled in a short one).
+
 ## 0.4.0
 
 **Taking it into an app:** the audio mode and the newer driver are now on by default. Call `ua_wifi(0)` once

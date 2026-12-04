@@ -12,7 +12,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aring test_blink test_blinkauto test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune
+TESTS    := test_aring test_blink test_blinkauto test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
 
 .PHONY: test check cross tools version
 test: $(addprefix build/,$(TESTS))
@@ -60,6 +60,9 @@ build/test_sync: tests/test_sync.c src/sync.c src/aclock.c $(HDR)
 build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_kdrv.c src/kdrv.c
+build/test_uapanel: tests/test_uapanel.c src/uapanel.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_uapanel.c src/uapanel.c
 build/test_tune: tests/test_tune.c src/tune.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tune.c src/tune.c

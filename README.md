@@ -31,6 +31,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
 | `tune.c/h` | **The audio mode** (on by default from 0.4): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off once the app is done with the network (unless it syncs over Wi-Fi), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
 | `kdrv.c/h` | **The newer USB audio driver, for the app** (on by default from 0.4): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before. A run with it that doesn't end cleanly turns it off for that app (`driver-off.txt`) | new |
+| `uapanel.c/h` | **The audio pop-up every app shares** (from 0.5): hold MENU over any page for the output and input, channels, buffer (and A: keep the one that works), latency test, audio mode, driver and Wi-Fi, with the app's own rows; drawn with the app's own font and colours; every choice kept for the next start | new |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -51,7 +52,8 @@ How low an interface goes depends on the interface and the load: test each at 12
 1. Copy it in: from the app's repository, `path/to/brickio/tools/brickio-sync.sh v0.1.0 lib/brickio`
    (or `main`). It copies `src/` into `lib/brickio` and writes `lib/brickio/BRICKIO_VERSION`.
 2. Compile the modules the app uses, with `-Ilib/brickio`, and link `-lpthread -ldl -lm`. `usbaudio.c`
-   needs `aring.c`, `duplex.c`, `tune.c` and `kdrv.c` beside it (the last two since 0.3.0).
+   needs `aring.c`, `duplex.c`, `tune.c` and `kdrv.c` beside it (the last two since 0.3.0); the pop-up is
+   `uapanel.c` (0.5.0).
 3. Keep the app's old path as the default, behind a setting (`<APP>_AUDIO_PATH=brickio`), until a
    hardware test has passed; then flip the default.
 
