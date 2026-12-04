@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bring a brickio version into an app: its src/ copied into a folder of the app (lib/brickio by default),
-# with BRICKIO_VERSION saying which. Run from the app's own repository, then build, test and commit.
+# with BRICKIO_VERSION saying which, and the driver module for the Brick in its kmod/ (from 0.3.0). Run from the app's own repository, then build, test and commit.
 #
 #   tools/brickio-sync.sh v0.1.0             # a release (a tag)
 #   tools/brickio-sync.sh main lib/brickio   # the latest, into lib/brickio
@@ -17,5 +17,11 @@ git clone -q --depth 1 --branch "$ref" "$url" "$tmp/brickio"
 mkdir -p "$dir"
 # brickio's files replace their old copies; any other file in the folder is left as it is
 cp "$tmp"/brickio/src/*.c "$tmp"/brickio/src/*.h "$dir"/
+# the newer USB audio driver, built for the Brick's kernel (0.3.0 on): shipped beside the app for
+# <APP>_DRIVER=bk (kdrv.c loads it), with the script that does the same by hand
+if [ -d "$tmp/brickio/kmod/snd-usb-audio-bk/prebuilt" ]; then
+	mkdir -p "$dir/kmod"
+	cp "$tmp"/brickio/kmod/snd-usb-audio-bk/prebuilt/*.ko "$tmp"/brickio/kmod/snd-usb-audio-bk/bk-usb-audio.sh "$dir/kmod/"
+fi
 printf '%s %s\n' "$ref" "$(git -C "$tmp/brickio" rev-parse --short HEAD)" > "$dir/BRICKIO_VERSION"
 echo "brickio $(cat "$dir/BRICKIO_VERSION") in $dir"
