@@ -1,5 +1,30 @@
 # Changes
 
+## 0.4.0
+
+**Taking it into an app:** the audio mode and the newer driver are now on by default. Call `ua_wifi(0)` once
+the app is done with the network (its update check has answered, or it doesn't check), so the audio mode can
+turn Wi-Fi off, and `ua_wifi(1)` if it needs it back; an app that syncs over Wi-Fi sets `<APP>_WIFI=1`. Ship
+`kmod/snd-usb-audio-bk.ko` beside the app (`tools/brickio-sync.sh` copies it) and call `ua_stop` on the way
+out, which the driver's safety net counts on.
+
+- **The audio mode, on by default** (`<APP>_TUNE=0` turns it off). Wi-Fi goes off when the app calls
+  `ua_wifi(0)`, not at the start, so the update check still works; `ua_wifi(1)` brings it back. Until the first
+  `ua_wifi(0)` it stays as it is. `<APP>_WIFI=0` has it off from the start, as 0.3's `_TUNE=1` did. `tune.h`:
+  `TuneConfig.wifi_later`, `tune_wifi`.
+- **The newer USB audio driver, on by default** (`<APP>_DRIVER=builtin` turns it off), with a safety net:
+  `kd_guard` writes `driver.run` in the working folder before loading it, and `ua_stop` removes it. Found at the
+  next start, that run didn't end cleanly: `driver-off.txt` is written (saying whether the Brick restarted,
+  from the boot id) and the built-in driver is used from then on, until the file is deleted or
+  `<APP>_DRIVER=bk` is set.
+- **The log: issues and latency, for every app the same** (through `UaConfig.log`). `LATENCY` each time it
+  changes: round trip or output, estimated or measured, the path, buffer, periods and driver. A cable loop's
+  result (`ua_latency_test`) is logged too. `ISSUE` for each 10 s with anything wrong in it: output dropouts,
+  input underruns and skips, clips, reopens, clock slips, with the buffer and latency at the time. Nothing
+  while all is well. `SUMMARY` at `ua_stop`: the run's totals in one line.
+- Tests: `test_tune` (Wi-Fi later, on again, never asked), `test_kdrv` (the safety net: a crash, a restart,
+  forced, deleted).
+
 ## 0.3.0
 
 **Taking it into an app:** `usbaudio.c` now needs `tune.c` and `kdrv.c` compiled beside it (with `aring.c` and

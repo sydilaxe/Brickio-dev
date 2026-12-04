@@ -103,6 +103,34 @@ int main(void)
     CHECK(kd_load("/nonexistent/snd-usb-audio-bk.ko") < 0 && strstr(kd_note(), "built-in driver stays"),
           "no file: the built-in driver stays (%s)", kd_note());
 
+    /* the safety net, in the working folder (here: the stand-in root) */
+    kd_root(R);
+    char here[256];
+    if (!getcwd(here, sizeof here)) here[0] = 0;
+    if (chdir(R)) {}
+    mk("/proc/sys/kernel/random");
+    put("/proc/sys/kernel/random/boot_id", "boot-1\n");
+    CHECK(kd_guard(0) == 1 && access("driver.run", F_OK) == 0, "first run: go ahead, driver.run written");
+    kd_guard_clear();
+    CHECK(access("driver.run", F_OK) != 0, "a clean end: driver.run gone");
+    CHECK(kd_guard(0) == 1, "and the next run goes ahead");
+    /* that run never ended cleanly (no kd_guard_clear): the app crashed */
+    CHECK(kd_guard(0) == 0 && strstr(kd_note(), "driver-off.txt"), "after a crash: the built-in driver (%s)", kd_note());
+    CHECK(access("driver.run", F_OK) != 0, "driver.run gone");
+    const char *off = get("/driver-off.txt");
+    CHECK(strstr(off, "didn't end cleanly") && strstr(off, "Delete this file"), "driver-off.txt says why (%s)", off);
+    CHECK(kd_guard(0) == 0, "and stays off");
+    CHECK(kd_guard(1) == 1, "unless the app is told to (<APP>_DRIVER=bk)");
+    /* that forced run ended with the Brick restarting (a new boot id) */
+    put("/proc/sys/kernel/random/boot_id", "boot-2\n");
+    CHECK(kd_guard(0) == 0, "after a restart: off");
+    off = get("/driver-off.txt");
+    CHECK(strstr(off, "restarting") != NULL, "driver-off.txt says the Brick restarted (%s)", off);
+    unlink("driver-off.txt");
+    CHECK(kd_guard(0) == 1, "driver-off.txt deleted: on again");
+    kd_guard_clear();
+    if (*here && chdir(here)) {}
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
     printf("\n%d checks, %d failed\n", checks, fails);

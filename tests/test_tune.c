@@ -149,6 +149,30 @@ int main(void)
     CHECK(!strcmp(get("/net.log"), ""), "Wi-Fi untouched (%s)", get("/net.log"));
     CHECK(!strcmp(get("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"), "ondemand"), "and the rest back");
 
+    /* Wi-Fi later (brickio 0.4's default): on until the app's done with the network, on again if it asks */
+    brick();
+    c.keep_wifi = 0, c.wifi_later = 1;
+    CHECK(tune_start(&c) == 0 && strstr(tune_note(), "once the app's done"), "Wi-Fi later: %s", tune_note());
+    nanosleep(&t, NULL);
+    CHECK(!strcmp(get("/net.log"), ""), "Wi-Fi still on at the start (%s)", get("/net.log"));
+    tune_wifi(0);
+    CHECK(becomes("/net.log", "stop "), "off once the app says (%s)", get("/net.log"));
+    tune_wifi(0);
+    tune_wifi(1);
+    CHECK(becomes("/net.log", "stop start "), "on again when asked, a second off ignored (%s)", get("/net.log"));
+    tune_wifi(0);
+    CHECK(becomes("/net.log", "stop start stop "), "and off again (%s)", get("/net.log"));
+    tune_stop();
+    CHECK(becomes("/net.log", "stop start stop start "), "on at the end (%s)", get("/net.log"));
+    CHECK(!strcmp(get("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"), "ondemand"), "the rest back too");
+
+    /* ... and an app that never says: Wi-Fi never touched, so nothing to start at the end */
+    brick();
+    CHECK(tune_start(&c) == 0, "Wi-Fi later, never asked");
+    tune_stop();
+    nanosleep(&t, NULL);
+    CHECK(!strcmp(get("/net.log"), ""), "Wi-Fi untouched (%s)", get("/net.log"));
+
     char cmd[200];
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
