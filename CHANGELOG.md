@@ -1,5 +1,34 @@
 # Changes
 
+## 0.6.0
+
+**Taking it into an app:** nothing to change; `blocktime.h` is header only. A synth or sampler moves its MIDI
+to the audio thread to have every note on its own frame (`ua_block_time` + `midi_poll_block`,
+[docs/integrating.md](docs/integrating.md), "Notes on their own frame").
+
+- **MIDI on its own frame** (`midi_poll_block`, `ua_block_time`, `blocktime.h`, new). Each audio block stands
+  for the stretch of time that has just ended (on the direct thread, as the input's period came in), steadied
+  across callbacks so the scheduler's and SDL's jitter don't move it, while it follows the interface's clock.
+  The audio thread takes the messages that arrived in that stretch, each with the frame it falls on, so every
+  note is heard a fixed time after it was played: a block plus the output's latency. Taken at the start of
+  whichever block comes next, as before, a note moved by up to a block (and a screen frame more from the main
+  thread). Simulated at 64 frames with 0.3 ms of wake jitter: the note-to-sound time varies by 0.7 ms, 1.9 ms
+  before. `tests/test_blocktime.c`; `test_midi` takes a note through the real reader.
+- **A quit without `ua_stop` is no longer taken for a crash.** `ua_pin` registers an exit hook (this process
+  only, not a child it forks): a normal exit, a return from `main` or `exit()` from a menu, puts back what
+  `ua_stop` does and marks the newer driver's run clean. Before, such a quit left `driver.run` and the next start
+  wrote `driver-off.txt` and turned the newer driver off. A crash or a kill still never reaches it, so the
+  safety net still catches those.
+- **After a crash, the USB settings are put back too.** The audio mode's keeper put back what it changed itself,
+  but the USB controller's interrupt and the interface's autosuspend (`rtsys.h`, set as the interface opens)
+  were put back only by `ua_stop`. Now `usbaudio` tells the keeper about them (`tune_remember`, new), so they're
+  put back however the app ends. The autosuspend setting is put back by `ua_stop` too (it wasn't before).
+  `test_tune`: an app that moves them, then crashes.
+- **Under the audio mode, the MIDI and clock threads above PipeWire.** The audio threads went to 90-92, above
+  MustardOS's PipeWire (88), but the MIDI and link readers (70) and the clock threads (45-60) stayed below it.
+  Under the audio mode they now run at 89 (`rts_prio`, through a weak reference to `tune_on`, so a module built
+  without `tune.c` still links and keeps its own priorities). A priority of 0 (off) stays off.
+
 ## 0.5.0
 
 **Taking it into an app:** compile `uapanel.c` beside `usbaudio.c` and give it two drawing functions (fill a

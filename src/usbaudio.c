@@ -21,6 +21,7 @@
 #include "tune.h"
 #include "kdrv.h"
 #include "rtsys.h"
+#include "blocktime.h"
 
 static int rate_hz = 48000; /* UaConfig.rate */
 #define RATE rate_hz
@@ -335,6 +336,15 @@ static void lt_step(const float *in, float *out, int frames)
     }
 }
 
+/* the time each block stands for (blocktime.h): updated by the audio thread before the app's process, read
+ * by the app from inside it (ua_block_time) */
+static BlockTime btime;
+void ua_block_time(uint64_t *t0, double *ns_per_frame)
+{
+    if (t0) *t0 = btime.t0;
+    if (ns_per_frame) *ns_per_frame = btime.npf;
+}
+
 void ua_latency_test(void) { atomic_store(&lt_req, 1); }
 int ua_latency_result(float *ms)
 {
@@ -380,6 +390,7 @@ static void out_cb(void *ud, Uint8 *stream, int len)
     int live = atomic_load_explicit(&have_in, memory_order_acquire);
     int on = live ? ar_pull(&ring, in, frames, atomic_load_explicit(&in_block, memory_order_relaxed), t) : 0;
     if (!live) memset(in, 0, sizeof(float) * 2 * (size_t)frames);
+    bt_update(&btime, t, frames, RATE);
     cfg.process(in, out, frames, on, cfg.ud);
     lt_step(in, out, frames);
     memset(stream, 0, (size_t)len);
@@ -396,7 +407,8 @@ static void dx_period(const float *cap, float *play, int frames, void *ud)
     static float in[MAXFR * 2], out[MAXFR * 2];
     if (!ftz) flush_denormals(), ftz = 1;
     if (frames > MAXFR) frames = MAXFR;
-    atomic_store_explicit(&last_call_ns, now_ns(), memory_order_relaxed);
+    uint64_t woke = now_ns(); /* (the input's period has just come in: the block's stretch ends here) */
+    atomic_store_explicit(&last_call_ns, woke, memory_order_relaxed);
     atomic_fetch_add_explicit(&out_calls, 1, memory_order_relaxed);
     int ch = atomic_load_explicit(&in_ch, memory_order_relaxed), a = atomic_load_explicit(&in_pair, memory_order_relaxed) * 2, b = a + 1, clips = 0;
     if (b >= ch) a = 0, b = ch > 1 ? 1 : 0; /* a pair the interface hasn't: the first; mono: both */
@@ -409,6 +421,7 @@ static void dx_period(const float *cap, float *play, int frames, void *ud)
         in[2 * i] = x, in[2 * i + 1] = y;
     }
     if (clips) atomic_fetch_add_explicit(&ring.clips, (unsigned)clips, memory_order_relaxed);
+    bt_update(&btime, woke, frames, RATE);
     cfg.process(in, out, frames, ch > 0, cfg.ud);
     lt_step(in, out, frames);
     int och = atomic_load_explicit(&out_ch, memory_order_relaxed);

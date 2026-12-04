@@ -12,7 +12,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aring test_blink test_blinkauto test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
+TESTS    := test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
 
 .PHONY: test check cross tools version
 test: $(addprefix build/,$(TESTS))
@@ -27,6 +27,9 @@ build/test_blink: tests/test_blink.c src/blink.c src/blinkio.c src/aring.c src/l
 build/test_blinkauto: tests/test_blinkauto.c src/blinkauto.c src/blink.c src/blinkio.c src/aring.c src/link.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_blinkauto.c src/blinkauto.c src/blink.c src/blinkio.c src/aring.c src/link.c -lpthread -lm
+build/test_blocktime: tests/test_blocktime.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_blocktime.c -lm
 build/test_duplex: tests/test_duplex.c src/duplex.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread -lm

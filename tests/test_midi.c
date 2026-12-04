@@ -63,9 +63,29 @@ int main(void)
         CHECK(ev[3].type == MIDI_CC && ev[3].num == 8 && ev[3].val == 32, "running status: CC 8 = 32");
         CHECK(ev[0].t_ns > 0, "stamped with the time");
     }
+    /* the audio thread's take (midi_poll_block): only what arrived in the block's stretch, each on its frame */
+    {
+        const uint8_t on[] = {0x90, 64, 90};
+        if (write(w, on, sizeof on) != (ssize_t)sizeof on) printf("write failed\n");
+        nap(100);
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec, sec = 1000000000ull;
+        MidiEv be[4];
+        int at[4];
+        const double npf = 1e9 / 1000; /* a block of 1000 frames a second long, to place it coarsely */
+        CHECK(midi_poll_block(be, at, 4, now - 3 * sec, npf, 1000) == 0, "a block that ended before it came: nothing");
+        int got = midi_poll_block(be, at, 4, now - sec, npf, 1000);
+        CHECK(got == 1 && be[0].num == 64, "the block it came in: the note (%d)", got);
+        if (got == 1) {
+            int want = (int)((be[0].t_ns - (now - sec)) / 1000000);
+            CHECK(at[0] == want && at[0] > 800, "on its own frame (%d, %d)", at[0], want);
+        }
+        CHECK(midi_poll(be, 4) == 0, "and taken: nothing left");
+    }
     for (int i = 0; i < 50 && !atomic_load(&sysex_ok); i++) nap(20);
     CHECK(atomic_load(&sysex_ok), "the SysEx hook got the link position whole");
-    CHECK(atomic_load(&raw_bytes) == (int)(sizeof a + sizeof pos), "the raw tap saw every byte (%d)", atomic_load(&raw_bytes));
+    CHECK(atomic_load(&raw_bytes) == (int)(sizeof a + sizeof pos + 3), "the raw tap saw every byte (%d; the block's note too)", atomic_load(&raw_bytes));
     /* a second port plugged in: found by the watch, well inside the two-second look */
     nap(300); /* (past the first look's own retry) */
     struct timespec t0, t1;

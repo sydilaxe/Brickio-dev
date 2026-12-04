@@ -429,6 +429,23 @@ int midi_poll(MidiEv *out, int max)
     return n;
 }
 
+int midi_poll_block(MidiEv *out, int *frame, int max, uint64_t t0, double ns_per_frame, int frames)
+{
+    if (frames <= 0 || ns_per_frame <= 0) return 0;
+    uint64_t until = t0 + (uint64_t)((double)frames * ns_per_frame + 0.5);
+    unsigned r = atomic_load_explicit(&qr, memory_order_relaxed), w = atomic_load_explicit(&qw, memory_order_acquire);
+    int n = 0;
+    while (r != w && n < max) {
+        const MidiEv *e = &q[r & (QSIZE - 1)];
+        if (e->t_ns >= until) break; /* this block's stretch ends here: the rest are the next's */
+        double f = e->t_ns <= t0 ? 0.0 : (double)(e->t_ns - t0) / ns_per_frame;
+        if (frame) frame[n] = f >= (double)(frames - 1) ? frames - 1 : (int)f;
+        out[n++] = *e, r++;
+    }
+    atomic_store_explicit(&qr, r, memory_order_release);
+    return n;
+}
+
 int midi_send(const uint8_t *bytes, int n) { return midi_send_except(-1, bytes, n); }
 
 int midi_send_except(int skip, const uint8_t *bytes, int n)
