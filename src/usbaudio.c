@@ -913,7 +913,9 @@ void ua_start(const UaConfig *c)
     memset(&wl, 0, sizeof wl), wl.t0 = now_ns();
     if (*pin_note) lg("AUDIO", "%s", pin_note);
     if (*tune_note()) lg("AUDIO", "audio mode: %s", tune_note());
+    else if (!tune_env && set_tune == 0) lg("AUDIO", "audio mode: off (chosen on the audio pop-up, kept in audio.txt)");
     if (*kd_note()) lg("AUDIO", "driver: %s", kd_note());
+    else if (!driver_env && set_driver == 0) lg("AUDIO", "driver: the built-in one (chosen on the audio pop-up, kept in audio.txt)");
     load();
     char envn[64];
     snprintf(envn, sizeof envn, "%s_BUFFER", cfg.app);
