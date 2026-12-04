@@ -62,7 +62,7 @@ build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_kdrv.c src/kdrv.c
 build/test_uapanel: tests/test_uapanel.c src/uapanel.c $(HDR)
 	@mkdir -p build
-	$(HOST_CC) $(TFLAGS) -o $@ tests/test_uapanel.c src/uapanel.c
+	$(HOST_CC) $(TFLAGS) -I$(SDL_INC) -o $@ tests/test_uapanel.c src/uapanel.c
 build/test_tune: tests/test_tune.c src/tune.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tune.c src/tune.c
