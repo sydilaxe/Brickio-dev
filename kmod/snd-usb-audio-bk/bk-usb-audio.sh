@@ -55,8 +55,12 @@ move() {
 		echo "$i" > "$DRV/$to/bind" 2>/dev/null
 	done
 	for i in $moved; do
-		[ -e "$DRV/$to/$i" ] && echo "$i $(vidpid "$i") -> $to" ||
-			echo "$i $(vidpid "$i") -> (no driver)"
+		if [ -e "$DRV/$to/$i" ]; then
+			echo "$i $(vidpid "$i") -> $to"
+		else # never left with no driver: back where it was
+			echo "$i" > "$DRV/$from/bind" 2>/dev/null
+			echo "$i $(vidpid "$i") -> $to refused it, back to $from"
+		fi
 	done
 }
 

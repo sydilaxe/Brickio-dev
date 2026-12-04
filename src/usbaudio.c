@@ -19,6 +19,7 @@
 #include "aring.h"
 #include "duplex.h"
 #include "tune.h"
+#include "kdrv.h"
 #include "rtsys.h"
 
 static int rate_hz = 48000; /* UaConfig.rate */
@@ -162,6 +163,22 @@ static void tune_for(const char *app)
     tune_start(&t);
 }
 
+/* <app>_DRIVER=bk: the newer USB audio driver (kdrv.h, kmod/snd-usb-audio-bk), loaded from the file the
+ * app ships (<app>_DRIVER_KO, else snd-usb-audio-bk.ko in the working folder) and every USB audio
+ * interface moved to it, before SDL lists the devices; again after each hot-plug (ua_event). Refused (not
+ * TrimUI's 4.9 kernel, no file): the built-in driver, as before, and the log says why */
+static int kdrv_on;
+static void driver_for(const char *app)
+{
+    char envn[64];
+    snprintf(envn, sizeof envn, "%s_DRIVER", app);
+    const char *e = getenv(envn);
+    if (!e || strcmp(e, "bk")) return;
+    snprintf(envn, sizeof envn, "%s_DRIVER_KO", app);
+    const char *ko = getenv(envn);
+    if (kd_load(ko && *ko ? ko : NULL) == 0) kdrv_on = 1, kd_take();
+}
+
 void ua_pin(const char *app)
 {
     static int done;
@@ -169,6 +186,7 @@ void ua_pin(const char *app)
     done = 1;
     pin_cores(app);
     tune_for(app);
+    driver_for(app);
 }
 
 int ua_cores(int *out, int *in)
@@ -769,6 +787,7 @@ void ua_start(const UaConfig *c)
     ua_pin(cfg.app); /* (if the app didn't before SDL_Init) */
     if (*pin_note) lg("AUDIO", "%s", pin_note);
     if (*tune_note()) lg("AUDIO", "audio mode: %s", tune_note());
+    if (*kd_note()) lg("AUDIO", "driver: %s", kd_note());
     load();
     char envn[64];
     snprintf(envn, sizeof envn, "%s_BUFFER", cfg.app);
@@ -812,6 +831,9 @@ void ua_start(const UaConfig *c)
 void ua_event(const SDL_Event *e)
 {
     if (!started) return;
+    /* a device plugged in goes to the built-in driver first: over to the newer one (its card goes and
+     * comes back, which is two more events, with nothing then left to move) */
+    if (e->type == SDL_AUDIODEVICEADDED && kdrv_on && kd_take() > 0) lg("AUDIO", "driver: %s", kd_note());
     if (e->type == SDL_AUDIODEVICEADDED || e->type == SDL_AUDIODEVICEREMOVED) follow(0);
 }
 

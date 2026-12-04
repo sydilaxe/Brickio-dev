@@ -1,7 +1,19 @@
 # Changes
 
-## Unreleased
+## 0.3.0
 
+**Taking it into an app:** `usbaudio.c` now needs `tune.c` and `kdrv.c` compiled beside it (with `aring.c` and
+`duplex.c`, as before). An app that sets nothing gets `rtsys.h`'s system steps, the direct path's rate
+conversion and native format, AUTO from 64 and the real-time MIDI readers (each with a setting that turns it
+off, below); the audio mode, 32 frames and the newer driver are opt-in.
+
+- **`kdrv`: the newer USB audio driver, for the app** (new, opt-in: `<APP>_DRIVER=bk`). `ua_pin` loads
+  `kmod/snd-usb-audio-bk` from the file the app ships (`<APP>_DRIVER_KO`, else `snd-usb-audio-bk.ko` in the
+  working folder) and moves every USB audio interface to it, before SDL lists the devices; `ua_event` moves one
+  plugged in later. An interface the new driver won't take goes back to the built-in one, never left with
+  none; the kernel refusing the module (not TrimUI's 4.9.191) leaves everything as before. The log's
+  `driver:` line says which. `tests/test_kdrv.c` on a stand-in `/sys`. `bk-usb-audio.sh` gives an interface
+  back the same way.
 - **`midi`: every port of a multi-port interface.** An interface with several MIDI cables is one ALSA device
   with a port (subdevice) per cable, and opening `/dev/snd/midiC*D*` gave only the first. Each port is now
   opened on its own (asked for on the card's control file, as libasound does: still no libasound), up to 16

@@ -58,7 +58,8 @@ typedef struct {
 
 /* first thing, before SDL_Init: the audio threads get cores of their own, and every thread started
  * from here on (SDL's own: its device watch, its video) keeps to the others. With <app>_TUNE=1 the
- * audio mode starts here too (tune.h). app: the settings prefix */
+ * audio mode starts here too (tune.h), and with <app>_DRIVER=bk the newer USB audio driver is loaded
+ * and the interfaces moved to it (kdrv.h). app: the settings prefix */
 void ua_pin(const char *app);
 /* the cores ua_pin gave the output and input threads (-1: none); 1 if pinned. An app with threads of
  * its own to place (a render-ahead thread, say) keeps them off these. <app>_CORES=out,in chooses them */

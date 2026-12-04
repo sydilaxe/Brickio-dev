@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* kdrv.c on a stand-in for /sys/bus/usb/drivers: what it writes to unbind and bind, that an interface the
+ * new driver doesn't take goes back to the built-in one, and the refusals (not loaded, no file). */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../src/kdrv.h"
+
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static char R[128];
+#define D "/sys/bus/usb/drivers/"
+
+static void mk(const char *path)
+{
+    char p[256];
+    snprintf(p, sizeof p, "%s%s", R, path);
+    for (char *q = p + strlen(R) + 1; *q; q++)
+        if (*q == '/') { *q = 0; mkdir(p, 0755); *q = '/'; }
+    mkdir(p, 0755);
+}
+
+static void put(const char *path, const char *s)
+{
+    char p[256];
+    snprintf(p, sizeof p, "%s%s", R, path);
+    FILE *f = fopen(p, "w");
+    if (f) fputs(s, f), fclose(f);
+}
+
+static const char *get(const char *path)
+{
+    static char b[2][256];
+    static int k;
+    char *o = b[k++ & 1], p[256];
+    snprintf(p, sizeof p, "%s%s", R, path);
+    o[0] = 0;
+    FILE *f = fopen(p, "r");
+    if (f) { size_t n = fread(o, 1, 255, f); o[n] = 0; fclose(f); }
+    return o;
+}
+
+static void bus(void)
+{
+    char cmd[200];
+    snprintf(cmd, sizeof cmd, "rm -rf %s/sys", R);
+    if (system(cmd)) {}
+    /* an interface's control and streaming interfaces under the built-in driver */
+    mk(D "snd-usb-audio/1-1:1.0");
+    mk(D "snd-usb-audio/1-1:1.1");
+    put(D "snd-usb-audio/unbind", "");
+    put(D "snd-usb-audio/bind", "");
+    put(D "snd-usb-audio/uevent", "");
+}
+
+int main(void)
+{
+    snprintf(R, sizeof R, "/tmp/brickio-kdrv-%d", (int)getpid());
+    mkdir(R, 0755);
+    kd_root(R);
+
+    bus();
+    CHECK(!kd_loaded() && kd_take() == -1, "not loaded: nothing moved");
+    CHECK(kd_load(NULL) < 0, "a stand-in root loads nothing (%s)", kd_note());
+
+    /* loaded, and taking both: the new driver's folder holds them after bind */
+    mk(D "snd-usb-audio-bk");
+    put(D "snd-usb-audio-bk/bind", "");
+    CHECK(kd_load(NULL) == 0 && strstr(kd_note(), "already"), "loaded already: left as it is (%s)", kd_note());
+    mk(D "snd-usb-audio-bk/1-1:1.0"); /* (what the kernel does on bind) */
+    mk(D "snd-usb-audio-bk/1-1:1.1");
+    int n = kd_take();
+    CHECK(n == 2, "both interfaces moved (%d: %s)", n, kd_note());
+    const char *u = get(D "snd-usb-audio/unbind");
+    CHECK(strstr(u, "1-1:1.0") && strstr(u, "1-1:1.1"), "both unbound from the built-in driver (%s)", u);
+    const char *b = get(D "snd-usb-audio-bk/bind");
+    CHECK(strstr(b, "1-1:1.0") && strstr(b, "1-1:1.1"), "both bound to the new one (%s)", b);
+    CHECK(!strcmp(get(D "snd-usb-audio/bind"), ""), "nothing given back");
+
+    /* the new driver refuses them: back to the built-in one, never left with none */
+    bus();
+    mk(D "snd-usb-audio-bk");
+    put(D "snd-usb-audio-bk/bind", "");
+    n = kd_take();
+    CHECK(n == 0, "none moved (%d)", n);
+    b = get(D "snd-usb-audio/bind");
+    CHECK(strstr(b, "1-1:1.0") && strstr(b, "1-1:1.1"), "both given back (%s)", b);
+    CHECK(strstr(kd_note(), "given back") != NULL, "the note says so (%s)", kd_note());
+
+    /* nothing under the built-in driver (all moved already): nothing to do */
+    char cmd[200];
+    snprintf(cmd, sizeof cmd, "rm -rf %s" D "snd-usb-audio/1-1:1.*", R);
+    if (system(cmd)) {}
+    CHECK(kd_take() == 0, "nothing left to move");
+
+    /* on the Brick, with no module file: refused, nothing changes */
+    kd_root(NULL);
+    CHECK(kd_load("/nonexistent/snd-usb-audio-bk.ko") < 0 && strstr(kd_note(), "built-in driver stays"),
+          "no file: the built-in driver stays (%s)", kd_note());
+
+    snprintf(cmd, sizeof cmd, "rm -rf %s", R);
+    if (system(cmd)) {}
+    printf("\n%d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}
