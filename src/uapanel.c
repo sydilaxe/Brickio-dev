@@ -59,6 +59,7 @@ void uap_set_rows(const char *heading, const UapRow *rows, int n)
 void uap_set_title(const char *name) { app_name = name ? name : ""; }
 int uap_is_open(void) { return open_; }
 void uap_open(int on) { open_ = on, sel = 0; } /* from the top each time */
+void uap_toggle(void) { uap_open(!open_); }
 
 /* the rows shown now: brickio's that apply, then the app's (R_APP + i) */
 static int rows_now(int *ids)
@@ -81,8 +82,8 @@ static int rows_now(int *ids)
 
 static const char *label(int id)
 {
-    static const char *const l[] = {"Output", "Input", "Out Channels", "In Channels", "Buffer", "Latency Test",
-                                    "Audio Mode", "Driver", "Wi-Fi"};
+    static const char *const l[] = {"OUTPUT", "INPUT", "OUT CH", "IN CH", "BUFFER", "LATENCY", /* as HI5's */
+                                    "AUDIO MODE", "DRIVER", "WI-FI"};
     return id >= R_APP ? app_rows[id - R_APP].label : l[id];
 }
 
@@ -174,8 +175,10 @@ int uap_button(int b)
     switch (b) {
     case UAP_UP: sel = (sel + n - 1) % n; break;
     case UAP_DOWN: sel = (sel + 1) % n; break;
-    case UAP_LEFT: adjust(ids[sel], -1); break;
-    case UAP_RIGHT: adjust(ids[sel], 1); break;
+    case UAP_LEFT:
+    case UAP_Y: adjust(ids[sel], -1); break;
+    case UAP_RIGHT:
+    case UAP_X: adjust(ids[sel], 1); break;
     case UAP_A: press(ids[sel]); break;
     case UAP_B:
     case UAP_MENU: open_ = 0; break;

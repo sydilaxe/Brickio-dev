@@ -2,10 +2,11 @@
 /* The audio pop-up (part of brickio): the sound settings every app shares, the same in every app, over
  * whatever page is showing. Opened by holding MENU (a tap still quits, as before); B or MENU closes it.
  *
+ * The rows, named as HI5's AUDIO pop-up names them:
  *   OUTPUT / INPUT      the device: AUTO (a USB interface first) or one by name; kept in audio.txt
- *   OUT / IN CHANNELS   the pair of a multichannel interface (shown when it has more than two)
+ *   OUT CH / IN CH      the pair of a multichannel interface (shown when it has more than two)
  *   BUFFER              AUTO or 32 .. 2048 frames: the latency, kept for each interface
- *   LATENCY TEST        A: the round trip measured, with a cable from the output to the input
+ *   LATENCY             A: the round trip measured, with a cable from the output to the input
  *   AUDIO MODE          the processor at full speed, interrupts off the audio cores (tune.h): off now, on from
  *                       the next start
  *   DRIVER              the newer USB audio driver or the kernel's own (kdrv.h), from the next start
@@ -58,7 +59,9 @@ int uap_menu_held(void);               /* MENU is down (for an app's own MENU + 
 
 int uap_is_open(void);
 void uap_open(int on);
-/* while open: every button is the pop-up's (1); B or MENU closes it */
+void uap_toggle(void); /* an app's own combo as well (HI5: R2 + SELECT): opens it, or closes it */
+/* while open: every button is the pop-up's (1). Up / down a row, left / right (or Y / X) changes it, A presses
+ * it; B or MENU closes it */
 int uap_button(int b);
 /* the box, centred in the area (x, y, w, h) */
 void uap_draw(const UapDraw *d, int x, int y, int w, int h);

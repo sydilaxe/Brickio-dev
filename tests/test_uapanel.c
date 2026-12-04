@@ -93,13 +93,17 @@ int main(void)
     uap_menu_combo();
     CHECK(uap_menu_tick(5000) == UAP_MENU_NONE && uap_menu_release(5100) == UAP_MENU_NONE && !uap_is_open(), "a combo");
     CHECK(!uap_button(UAP_A), "closed: buttons are the app's");
+    uap_toggle();
+    CHECK(uap_is_open(), "the app's own combo opens it");
+    uap_toggle();
+    CHECK(!uap_is_open(), "... and closes it");
 
     /* a synth (no input, two channels, Wi-Fi kept): output, buffer, audio mode, driver */
     uap_open(1);
     for (int i = 0; i < 4; i++) uap_button(UAP_DOWN); /* four rows: round to the top */
     uap_button(UAP_RIGHT);
     CHECK(cyc_dev[0] == 1, "the output cycled (%d)", cyc_dev[0]);
-    uap_button(UAP_DOWN), uap_button(UAP_LEFT);
+    uap_button(UAP_DOWN), uap_button(UAP_Y);
     CHECK(cyc_buf == -1, "the buffer (%d)", cyc_buf);
     uap_button(UAP_A);
     CHECK(kept == 1 && cyc_buf == -1, "A keeps the buffer running now");
@@ -124,7 +128,7 @@ int main(void)
     /* rows: out, in, outpair, buffer, latency, mode, driver, wifi, gain, hum (in 2 ch: no in pair) */
     uap_button(UAP_A);
     CHECK(wifi == 0, "Wi-Fi off (%d)", wifi);
-    uap_button(UAP_DOWN), uap_button(UAP_RIGHT), uap_button(UAP_A);
+    uap_button(UAP_DOWN), uap_button(UAP_X), uap_button(UAP_A);
     CHECK(gain == 6, "the app's row adjusted (%d)", gain);
     uap_button(UAP_DOWN), uap_button(UAP_A);
     CHECK(hum_presses == 1, "the app's row pressed");

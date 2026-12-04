@@ -157,6 +157,7 @@ ua_settings("/mnt/.../ColumbiaStreet/audio.txt");  /* optional, before ua_pin: w
 if (menu_down) { uap_menu_press(now_ms); }
 if (menu_up && uap_menu_release(now_ms) == UAP_MENU_QUIT) quit = 1;
 if (other_button_down && uap_menu_held()) uap_menu_combo(); /* MENU + START etc. stay the app's */
+if (r2_select) uap_toggle();                         /* optional: a combo of the app's own as well (HI5) */
 if (uap_is_open()) { uap_button(UAP_A /* ... */); return; }  /* nothing else reaches the page */
 
 /* each frame */
@@ -169,6 +170,9 @@ if (uap_is_open()) uap_draw(&my_draw, 0, 0, screen_w, screen_h);
 character width and row height, and its colours (`shade` darkens the page behind; 0 leaves it). The box is
 centred in the area it's given and scrolls when the rows don't fit. Put `UAP_HINT` ("hold MENU: audio") in
 the footer.
+
+The rows are named as HI5's AUDIO pop-up names them (OUTPUT, INPUT, OUT CH, IN CH, BUFFER, LATENCY), and
+the buttons are the same: up / down a row, left / right or Y / X change it, A presses it, B closes it.
 
 Every choice is kept in `audio.txt` as it is made: the devices, the pairs, the buffer for each interface (A on
 BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUNE`, `<APP>_DRIVER` and

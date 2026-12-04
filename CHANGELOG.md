@@ -9,7 +9,8 @@ the app's (quit, now on release). While `uap_is_open()`, buttons go to `uap_butt
 under `uap_draw`. Call `ua_settings(path)` before `ua_pin` if the app keeps `audio.txt` somewhere other than
 its working folder. Show `UAP_HINT` in the footer.
 
-- **The audio pop-up** (`uapanel.c/h`), the same in every app: output and input (AUTO or by name), the
+- **The audio pop-up** (`uapanel.c/h`), the same in every app, its rows named and its buttons as HI5's own AUDIO
+  pop-up (left / right or Y / X change a row; `uap_toggle` for an app's own combo, as HI5's R2 + SELECT): output and input (AUTO or by name), the
   channel pair of a multichannel interface, the buffer, the latency test, the audio mode, the driver, Wi-Fi
   (where the audio mode manages it), and the app's own rows under its heading (`uap_set_rows`). Below them,
   what runs: the path, the hardware's format and period, the latency, dropouts, underruns, real-time.
