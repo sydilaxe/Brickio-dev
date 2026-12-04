@@ -149,6 +149,11 @@ With `<APP>_LOG=2` (a status line a second), play for a few minutes at 128 frame
 - `AUDIO`: `DUPLEX` or `PLAYBACK` on the direct path, the cores, real-time on;
 - `HW`: the interface's real format and period;
 - `STAT`: `dropouts 0`, `late calls` near 0, `gap max` near the buffer;
-- no `ALSA lib ... overrun` / `underrun` lines.
+- no `ALSA lib ... overrun` / `underrun` lines;
+- the system steps, one line each: `memory locked as touched`, `the cores kept out of deep idle`,
+  `USB autosuspend off`, `USB interrupt (bus N) on core 2`. One that says `refused` or `not in
+  /proc/interrupts` changes nothing; each can be turned off (`<APP>_MLOCK=0`, `_NOIDLE=0`, `_USBPM=0`,
+  `_IRQ=0`) to compare;
+- MIDI with a multi-port interface: `midi: opened ... port 2`, `port 3` ... one line each.
 
 Then flip the app's default to brickio and say so in its changelog.

@@ -69,6 +69,18 @@ int main(void)
         CHECK(r || periods > 0, "playback only: periods came through (%d)", periods);
         dx_stop();
     }
+    /* native (hw: in the interface's own format, converted here): the null device takes S32 */
+    {
+        char err[200] = "";
+        periods = 0, bad_frames = 0;
+        DxConfig c = {"pcm:null", 2, 2, 64, 2, NULL, period, NULL, lg, 48000, 1, 1};
+        int r = dx_start(&c, err, sizeof err);
+        CHECK(r == 0 && dx_native(), "native: starts in the interface's own format (%s)", err);
+        struct timespec ts = {0, 100 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+        CHECK(r || (periods > 0 && !bad_frames), "native: periods came through (%d)", periods);
+        dx_stop();
+    }
     char err[200] = "";
     DxConfig bad = {"no-such-card-xyz", 2, 2, 64, 2, NULL, period, NULL, lg, 48000};
     CHECK(dx_start(&bad, err, sizeof err) < 0 && *err, "a card that isn't there fails cleanly (%s)", err);
