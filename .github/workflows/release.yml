@@ -1,8 +1,8 @@
 name: release
 
 # A GitHub release for each brickio version, made by itself:
-#   - push to main that changes VERSION (merging a version bump): v<VERSION> is released, unless that
-#     release already exists
+#   - every push to main: v<VERSION> is released, unless that release already exists (then it stops at
+#     once). So a version whose release failed (its tests red) is released by the push that fixes it
 #   - run by hand (Actions > release > Run workflow): any commit or branch, for a version released late
 #     (v0.3.0 is commit 052d57f)
 # Before anything is published, the tests and the Brick build of every module run on exactly that
@@ -20,7 +20,6 @@ name: release
 on:
   push:
     branches: [main]
-    paths: [VERSION, .github/workflows/release.yml]
   workflow_dispatch:
     inputs:
       ref:
