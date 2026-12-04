@@ -1,0 +1,11 @@
+# build output
+*.o
+*.ko
+!prebuilt/*.ko
+*.mod.c
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+# setup-kernel.sh's tree
+kernel/

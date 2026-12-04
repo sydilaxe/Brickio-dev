@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS: one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.2.0** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.3.0** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -29,6 +29,8 @@ apps' own code. Anything new is opt-in: an app that takes brickio and sets nothi
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
 | `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
+| `tune.c/h` | **The audio mode** (opt-in): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off (unless the app syncs over HI5S), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
+| `kdrv.c/h` | **The newer USB audio driver, for the app** (opt-in): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before | new |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -48,7 +50,8 @@ How low an interface goes depends on the interface and the load: test each at 12
 
 1. Copy it in: from the app's repository, `path/to/brickio/tools/brickio-sync.sh v0.1.0 lib/brickio`
    (or `main`). It copies `src/` into `lib/brickio` and writes `lib/brickio/BRICKIO_VERSION`.
-2. Compile the modules the app uses, with `-Ilib/brickio`, and link `-lpthread -ldl -lm`.
+2. Compile the modules the app uses, with `-Ilib/brickio`, and link `-lpthread -ldl -lm`. `usbaudio.c`
+   needs `aring.c`, `duplex.c`, `tune.c` and `kdrv.c` beside it (the last two since 0.3.0).
 3. Keep the app's old path as the default, behind a setting (`<APP>_AUDIO_PATH=brickio`), until a
    hardware test has passed; then flip the default.
 
@@ -81,7 +84,7 @@ int main(void)
 
 | | |
 |---|---|
-| `<APP>_BUFFER` | 64-2048 frames, for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed) |
+| `<APP>_BUFFER` | 32-2048 frames, for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed). 32 on the direct path only: 64 elsewhere |
 | `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
@@ -94,6 +97,16 @@ int main(void)
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
+| `<APP>_TUNE=1` | the audio mode (`tune.c`), and the audio threads above PipeWire's priority (MustardOS runs it at 88): for the smallest buffers |
+| `<APP>_WIFI=1` | with `_TUNE=1`, Wi-Fi left on: for an app syncing over HI5S (RadioScan) |
+| `<APP>_DRIVER=bk` | Linux 5.15's USB audio driver (`kmod/snd-usb-audio-bk`, shipped with the app) for every USB audio interface; `<APP>_DRIVER_KO` names the file (else `snd-usb-audio-bk.ko` in the working folder) |
+
+## A newer USB audio driver, for the Brick's kernel
+
+`kmod/snd-usb-audio-bk` is Linux 5.15's USB audio driver as a module for TrimUI's 4.9 kernel, loaded beside
+the one built in, with a script that moves an interface between the two: low-latency playback for brickio's
+direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. See
+[its README](kmod/snd-usb-audio-bk/README.md).
 
 ## Developing it
 

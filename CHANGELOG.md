@@ -1,7 +1,19 @@
 # Changes
 
-## Unreleased
+## 0.3.0
 
+**Taking it into an app:** `usbaudio.c` now needs `tune.c` and `kdrv.c` compiled beside it (with `aring.c` and
+`duplex.c`, as before). An app that sets nothing gets `rtsys.h`'s system steps, the direct path's rate
+conversion and native format, AUTO from 64 and the real-time MIDI readers (each with a setting that turns it
+off, below); the audio mode, 32 frames and the newer driver are opt-in.
+
+- **`kdrv`: the newer USB audio driver, for the app** (new, opt-in: `<APP>_DRIVER=bk`). `ua_pin` loads
+  `kmod/snd-usb-audio-bk` from the file the app ships (`<APP>_DRIVER_KO`, else `snd-usb-audio-bk.ko` in the
+  working folder) and moves every USB audio interface to it, before SDL lists the devices; `ua_event` moves one
+  plugged in later. An interface the new driver won't take goes back to the built-in one, never left with
+  none; the kernel refusing the module (not TrimUI's 4.9.191) leaves everything as before. The log's
+  `driver:` line says which. `tests/test_kdrv.c` on a stand-in `/sys`. `bk-usb-audio.sh` gives an interface
+  back the same way.
 - **`midi`: every port of a multi-port interface.** An interface with several MIDI cables is one ALSA device
   with a port (subdevice) per cable, and opening `/dev/snd/midiC*D*` gave only the first. Each port is now
   opened on its own (asked for on the card's control file, as libasound does: still no libasound), up to 16
@@ -44,7 +56,20 @@
 - **`usbaudio`: up to 32 channels on the direct path** (16 pairs; it was 8 everywhere). SDL's path stays at 8.
 - An app that takes this version and sets nothing gets the system steps, the direct-path conversion, the native
   format, AUTO from 64 and the real-time readers; the rest is opt-in, and every setting above turns its step off.
-
+- **`tune`: the audio mode** (new, opt-in: `<APP>_TUNE=1`). While the app runs: every cpufreq policy at
+  `performance` (MustardOS runs `ondemand`); every interrupt but the USB controllers' (`rtsys` places those) off
+  both audio cores, new ones too (MustardOS's `irq.sh` spreads them over cores 1-3); Wi-Fi off through MustardOS's own network script, unless `<APP>_WIFI=1` (HI5S); and
+  the audio threads at 90 / 92, above MustardOS's PipeWire (88). What it changes is read first and put back
+  by a keeper process when the app ends, however it ends (the pipe to it closes on a crash too).
+  `tests/test_tune.c` on a stand-in `/sys` and `/proc`, a crash included.
+- **32-frame buffers** (0.67 ms at 48 kHz) on the direct thread (DUPLEX): `<APP>_BUFFER=32`, or in SETUP. The
+  SDL paths keep 64 at least. For a high-speed (USB 2.0) interface; a full-speed one (the bluebox) moves its
+  audio in 1 ms packets, and is unlikely to keep up.
+- **`kmod/snd-usb-audio-bk`: Linux 5.15's USB audio driver for the Brick's 4.9 kernel** (new, built, not yet run
+  on a Brick). A module that loads beside the driver built into TrimUI's kernel; `bk-usb-audio.sh take` moves an
+  interface over to it, `give` back. Brings 5.15's low-latency playback (for `snd_pcm_writei`, as brickio's direct
+  path writes), the reworked implicit feedback and newer quirks. brickio finds its cards unchanged. See
+  [kmod/snd-usb-audio-bk/README.md](kmod/snd-usb-audio-bk/README.md).
 - **`mclockio`: the musical clock, wired** (new). `mcio_init` / `mcio_start` connect `mclock` to brickio's
   MIDI ports and to the Bricks on the USB clock link, both ways: clock bytes, song position and the link
   position go to `mclock` on the reader's thread as they arrive; a real-time thread steps the clock out every
