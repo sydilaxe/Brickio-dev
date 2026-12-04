@@ -103,6 +103,35 @@ app uses one MIDI reader, never both:
 - **Move to brickio's events:** `midi_poll` gives notes, CCs, program, bend, aftertouch and clock with
   their arrival times; `midi_clock_out(bpm)` sends clock from a thread of its own.
 
+### Notes on their own frame (a synth, a sampler: anything MIDI plays)
+
+Taking `midi_poll` on the main thread and handing the notes to the audio, or taking them at the start of each
+audio block, puts every note at the start of whichever block comes next: its timing moves by up to a block,
+plus a screen frame on the main thread. From 0.6, the audio thread takes them itself, each on the frame it
+arrived on, so every note is heard the same time after it was played:
+
+```c
+static void process(const float *in, float *out, int frames, int have_input, void *ud)
+{
+    uint64_t t0;
+    double npf;
+    MidiEv ev[64];
+    int at[64], done = 0;
+    ua_block_time(&t0, &npf);                        /* what this block stands for */
+    int n = midi_poll_block(ev, at, 64, t0, npf, frames);
+    for (int i = 0; i < n; i++) {
+        render(out + 2 * done, at[i] - done);          /* up to the note's own frame */
+        done = at[i];
+        apply(&ev[i]);                                 /* note on / off, CC ... */
+    }
+    render(out + 2 * done, frames - done);
+}
+```
+
+`midi_poll_block` and `midi_poll` share one queue: take it from the audio thread or the main thread, not
+both. The wake callback isn't needed for this. An app that renders in fixed sub-blocks (16 frames, say)
+can apply each event at the start of its sub-block: the jitter is then a sub-block, not a block.
+
 The plan is for brickio's MIDI to take in the apps' shared parts (clock follow with phase lock, clock
 out to the heard sound, MIDI learn), so the first option can become the third over time.
 

@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../src/rtsys.h"
 #include "../src/tune.h"
 
 static int fails, checks;
@@ -111,6 +112,8 @@ int main(void)
     CHECK(tune_on(), "on");
     printf("note: %s\n", tune_note());
     CHECK(tune_start(&c) < 0, "a second start is refused");
+    CHECK(rts_prio(70) == 89 && rts_prio(45) == 89 && rts_prio(0) == 0,
+          "under the audio mode, the MIDI and clock threads just above PipeWire, below the audio (%d); off stays off", rts_prio(70));
     CHECK(!strcmp(get("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"), "performance"), "governor performance");
     CHECK(!strcmp(get("/proc/irq/60/smp_affinity_list"), "0-3"), "USB host left to rtsys (%s)", get("/proc/irq/60/smp_affinity_list"));
     CHECK(!strcmp(get("/proc/irq/61/smp_affinity_list"), "1"), "the other USB host too");
@@ -123,6 +126,7 @@ int main(void)
     CHECK(becomes("/net.log", "stop "), "Wi-Fi stopped by the keeper (%s)", get("/net.log"));
     tune_stop();
     CHECK(!tune_on(), "off");
+    CHECK(rts_prio(70) == 70, "the audio mode off: their own priority (%d)", rts_prio(70));
     as_before("tune_stop");
 
     /* the app ends without tune_stop (a crash): the keeper puts it back by itself */
@@ -138,6 +142,30 @@ int main(void)
     waitpid(app, &st, 0);
     CHECK(WIFSIGNALED(st), "the app crashed (as it should here: %d)", st);
     as_before("crash");
+
+    /* what the app changes itself after the start (rtsys.h: the USB interrupt and autosuspend), told to the keeper
+     * with tune_remember: put back too when the app crashes. The first value told for a path is the one kept */
+    brick();
+    fflush(stdout);
+    app = fork();
+    if (app == 0) {
+        char irq[256], pm[256];
+        snprintf(irq, sizeof irq, "%s/proc/irq/60/smp_affinity_list", R);
+        snprintf(pm, sizeof pm, "%s/sys/bus/usb/devices/1-1/power/control", R);
+        if (tune_start(&c) != 0) _exit(2);
+        tune_remember(irq, "0-3"), put("/proc/irq/60/smp_affinity_list", "2\n");
+        tune_remember(pm, "auto"), put("/sys/bus/usb/devices/1-1/power/control", "on\n");
+        tune_remember(irq, "2"); /* (a second card's turn: the original stays) */
+        if (!becomes("/net.log", "stop ")) _exit(3);
+        abort();
+    }
+    waitpid(app, &st, 0);
+    CHECK(WIFSIGNALED(st), "the app crashed again (%d)", st);
+    CHECK(becomes("/proc/irq/60/smp_affinity_list", "0-3"), "the USB interrupt the app moved: back after the crash (%s)",
+          get("/proc/irq/60/smp_affinity_list"));
+    CHECK(becomes("/sys/bus/usb/devices/1-1/power/control", "auto"), "its autosuspend: back after the crash (%s)",
+          get("/sys/bus/usb/devices/1-1/power/control"));
+    as_before("crash, the app's own changes");
 
     /* an app that syncs over HI5S keeps Wi-Fi; nothing else changes about it */
     brick();
