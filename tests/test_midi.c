@@ -1,13 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* midi.c, fed through a FIFO standing in for a raw MIDI port: messages come out of midi_poll (running
  * status, real-time bytes in the middle of a message), the raw tap sees every byte as read, and the
- * SysEx hook gets the link's position message whole. */
+ * SysEx hook gets the link's position message whole; a port plugged in later is found at once (the
+ * directory watched). Then out through a pseudo-terminal standing in for a slow port: what it can't take
+ * at once waits and goes in order, whole messages only, clock bytes ahead of the rest. */
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -30,14 +34,16 @@ static void nap(int ms) { struct timespec ts = {0, ms * 1000000L}; nanosleep(&ts
 
 int main(void)
 {
-    char dir[] = "/tmp/brickio-midiXXXXXX", path[64];
+    char dir[] = "/tmp/brickio-midiXXXXXX", path[64], glob_pat[64], path2[64];
     if (!mkdtemp(dir)) return 1;
     snprintf(path, sizeof path, "%s/midiC9D0", dir);
+    snprintf(path2, sizeof path2, "%s/midiC9D1", dir);
+    snprintf(glob_pat, sizeof glob_pat, "%s/midiC9D*", dir);
     if (mkfifo(path, 0600)) { printf("no FIFO: skipped\n"); return 0; }
     midi_set_priority(40); /* real time where allowed: the reader works either way */
     midi_set_raw(raw, NULL);
     midi_set_sysex(sysex, NULL);
-    midi_start(path, NULL);
+    midi_start(glob_pat, NULL);
     for (int i = 0; i < 50 && !midi_count(); i++) nap(20);
     CHECK(midi_count() == 1, "the port opened (%d)", midi_count());
     int w = open(path, O_WRONLY | O_NONBLOCK);
@@ -60,9 +66,76 @@ int main(void)
     for (int i = 0; i < 50 && !atomic_load(&sysex_ok); i++) nap(20);
     CHECK(atomic_load(&sysex_ok), "the SysEx hook got the link position whole");
     CHECK(atomic_load(&raw_bytes) == (int)(sizeof a + sizeof pos), "the raw tap saw every byte (%d)", atomic_load(&raw_bytes));
+    /* a second port plugged in: found by the watch, well inside the two-second look */
+    nap(300); /* (past the first look's own retry) */
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    mkfifo(path2, 0600);
+    int found = 0;
+    for (int i = 0; i < 100 && !found; i++) { nap(10); found = midi_count() == 2; }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    CHECK(found && ms < 700, "a port plugged in found at once (%.0f ms)", ms);
+    char pn[48];
+    CHECK(midi_port_name(0, pn, sizeof pn) && *pn && !midi_port_name(5, pn, sizeof pn), "port names");
     close(w);
     midi_stop();
-    unlink(path), rmdir(dir);
+    midi_set_raw(NULL, NULL);
+    midi_set_sysex(NULL, NULL);
+    unlink(path), unlink(path2), rmdir(dir);
+
+    /* ---- out, through a pseudo-terminal: it takes a few KB, then nothing until it is read */
+    int m = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (m < 0 || grantpt(m) || unlockpt(m)) { printf("no pty: output skipped\n"); goto done; }
+    {
+        const char *slave = ptsname(m);
+        int sfd = open(slave, O_RDWR | O_NOCTTY);
+        struct termios tio;
+        tcgetattr(sfd, &tio);
+        cfmakeraw(&tio);
+        tcsetattr(sfd, TCSANOW, &tio);
+        midi_start(slave, NULL);
+        for (int i = 0; i < 50 && !midi_count(); i++) nap(20);
+        CHECK(midi_count() == 1, "the pty opened as a port");
+        /* far more than it can take: notes, a clock byte every 10 */
+        int sent_notes = 0, sent_clocks = 0, took_all = 1;
+        for (int i = 0; i < 200000 && (took_all || i % 3000); i++) { /* (until it is full, and a little past) */
+            uint8_t note[3] = {0x90, (uint8_t)(i % 128), (uint8_t)(1 + i % 127)};
+            if (midi_send(note, 3) == 1) sent_notes++;
+            else took_all = 0;
+            if (i % 10 == 0) { const uint8_t ck = 0xf8; sent_clocks += midi_send(&ck, 1); }
+        }
+        CHECK(!took_all && midi_dropped() > 0, "a port that takes nothing more drops whole messages (%u dropped)", midi_dropped());
+        CHECK(sent_notes > 1000, "what it could take, plus 4 KB waiting (%d notes)", sent_notes);
+        /* read it all: what waited goes out as the port frees up (the reader writes it) */
+        static uint8_t in[1 << 20];
+        int got = 0, quiet = 0;
+        while (quiet < 30 && got < (int)sizeof in) {
+            ssize_t r = read(m, in + got, sizeof in - (size_t)got);
+            if (r > 0) got += (int)r, quiet = 0;
+            else nap(10), quiet++;
+        }
+        /* every note whole, in the order sent; every clock byte there */
+        int notes = 0, clocks = 0, broken = 0;
+        for (int i = 0; i < got; i++) {
+            if (in[i] == 0xf8) { clocks++; continue; }
+            if (in[i] != 0x90) { broken++; continue; }
+            int a = -1, b = -1, j = i + 1;
+            while (j < got && in[j] == 0xf8) clocks++, j++;
+            if (j < got) a = in[j++];
+            while (j < got && in[j] == 0xf8) clocks++, j++;
+            if (j < got) b = in[j];
+            if (a < 0 || b < 0 || a >= 0x80 || b >= 0x80) { broken++; continue; }
+            notes++, i = j;
+        }
+        CHECK(!broken, "no message broken (%d)", broken);
+        CHECK(notes == sent_notes, "every note taken came out (%d of %d)", notes, sent_notes);
+        CHECK(clocks == sent_clocks, "every clock byte taken came out (%d of %d)", clocks, sent_clocks);
+        midi_stop();
+        close(sfd);
+        close(m);
+    }
+done:
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

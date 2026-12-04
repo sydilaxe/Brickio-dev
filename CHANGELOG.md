@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- **`midi`: every port of a multi-port interface.** An interface with several MIDI cables is one ALSA device
+  with a port (subdevice) per cable, and opening `/dev/snd/midiC*D*` gave only the first. Each port is now
+  opened on its own (asked for on the card's control file, as libasound does: still no libasound), up to 16
+  ports in all; a port with more cables one way is opened that way only. `midi_port_name` names each
+  ("UM-ONE", "MIDISPORT 2"). Port 0 is opened exactly as before, so a one-port device is unchanged.
+- **`midi`: output never waits behind input.** The reader held the one lock while it read and ran the hooks,
+  and every send (the clock out's ticks among them) waited for it. Now the reader takes the table's lock only
+  to add, drop or flush a port; the hooks have a lock of their own.
+- **`midi`: output the port can't take at once waits, in order, whole.** Ports are written without blocking,
+  and a write that went in part was dropped: on a busy 5-pin port, the end of a message went, and the next
+  message read wrong. Now what a port can't take waits for it (4 KB a port) and the reader writes it as the
+  port frees up; a message is taken whole or not at all (`midi_dropped` counts those), and a real-time byte
+  (clock, start, stop) goes ahead of anything waiting, as MIDI allows. `midi_send_to`: to one port.
+- **`midi`: a port plugged in is opened at once.** The port directory is watched (inotify); the two-second look
+  stays for what the watch misses. A USB MIDI device's autosuspend is turned off.
+- **`rtsys.h` (new, header only): the system around the audio**, used by `usbaudio` and on by default, each
+  step best effort and logged, each off by a setting: the process's memory locked as touched
+  (`mlockall(MCL_CURRENT | MCL_ONFAULT)`: nothing the audio thread touched is evicted and read back from the
+  SD card mid-period, and nothing untouched is made resident; `<APP>_MLOCK=0`, or 2 for new mappings too);
+  the cores kept out of deep idle while audio runs (`/dev/cpu_dma_latency`; `<APP>_NOIDLE=0`); the USB
+  interface's autosuspend off (`<APP>_USBPM=0`); its USB controller's interrupt moved to the input thread's
+  core (spare under DUPLEX, the one the interrupt wakes with two streams), off the core the screen and every
+  other interrupt share, and put back by `ua_stop` (`<APP>_IRQ=0`).
+- **`duplex`, `usbaudio`: an interface that can't run the rate stays on the direct path.** ALSA's rate plugin
+  converts it there (`DxConfig.resample`), where before DUPLEX failed and two streams converted it with the
+  same plugin plus the input's cushion. `<APP>_RESAMPLE=0` keeps the old way. The log says so, and
+  `UaStatus.resampling`.
+- **`duplex`, `usbaudio`: native format, on by default** (`DxConfig.native`; `<APP>_NATIVE=0` off): `hw:` in
+  the interface's own integer format (S32, S24_3, S24, S16), converted by brickio with one full scale both
+  ways, no plug layer; `plughw` as before when the interface won't (the rate, or a different period each way)
+  (`UaStatus.native`). `tests/test_dxconv.c`.
+- **Least latency by default:**
+  - `usbaudio`: AUTO on the direct path (DUPLEX / PLAYBACK) starts at **64 frames** (it was 256). An
+    interface that can't keep up grows a step as before, and where it settled is kept for that card
+    (`auto@<card>=` in `audio.txt`), so the next start begins there without the dropouts; choosing AUTO again
+    in SETUP forgets it. Two streams (the SDL path) start at 256 as before.
+  - `midi`, `link`: the readers at **real-time priority 70** by default (below the audio threads' 80-82), so a
+    note is read and stamped the moment it arrives; `midi_set_priority(0)` / `link_follow_priority(0)` as
+    before. Refused (no permission), they run as other threads do. An app that sets a priority keeps it.
+- **`usbaudio`: up to 32 channels on the direct path** (16 pairs; it was 8 everywhere). SDL's path stays at 8.
+- An app that takes this version and sets nothing gets the system steps, the direct-path conversion, the native
+  format, AUTO from 64 and the real-time readers; the rest is opt-in, and every setting above turns its step off.
+
 - **`mclockio`: the musical clock, wired** (new). `mcio_init` / `mcio_start` connect `mclock` to brickio's
   MIDI ports and to the Bricks on the USB clock link, both ways: clock bytes, song position and the link
   position go to `mclock` on the reader's thread as they arrive; a real-time thread steps the clock out every
