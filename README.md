@@ -125,7 +125,7 @@ warnings as errors, and the device tools (`make tools`: `blink-test`, `probe-iso
 A change to a shared protocol needs a new golden file and a note in [CHANGELOG.md](CHANGELOG.md) on how
 old and new apps get along. Versions are tags (`v0.1.0`); `VERSION`, `src/brickio.h` and the changelog
 move together.
-Merging a new `VERSION` into `main` releases it: `.github/workflows/release.yml` runs the tests and the
+Merging a new `VERSION` into `main` releases it (and a push that fixes a failed release releases it then): `.github/workflows/release.yml` runs the tests and the
 Brick build on that commit, then tags it and publishes a GitHub release with the changelog's section as notes,
 plus the source, the driver module, its script and the Brick tools. A version released late is made from
 Actions > release > Run workflow, with its commit.
