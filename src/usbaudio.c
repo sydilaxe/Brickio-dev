@@ -18,6 +18,7 @@
 
 #include "aring.h"
 #include "duplex.h"
+#include "tune.h"
 
 static int rate_hz = 48000; /* UaConfig.rate */
 #define RATE rate_hz
@@ -85,7 +86,8 @@ static uint64_t now_ns(void)
 static void go_realtime(atomic_int *flag, int prio, int core)
 {
     if (atomic_load_explicit(flag, memory_order_relaxed)) return;
-    struct sched_param sp = {.sched_priority = prio};
+    /* the audio mode: above MustardOS's PipeWire (88), which otherwise can take the core from us */
+    struct sched_param sp = {.sched_priority = prio + (tune_on() ? 10 : 0)};
     atomic_store(flag, pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0 ? 1 : -1);
     if (core >= 0) { /* a core of its own: neither the screen nor the other audio thread makes it wait */
         cpu_set_t set;
@@ -101,11 +103,8 @@ static void go_realtime(atomic_int *flag, int prio, int core)
  * effects at small buffers: the capture side overran, and an interface whose playback follows its
  * capture (implicit feedback) slowed its output too */
 static char pin_note[160]; /* logged once the log is set up (ua_start) */
-void ua_pin(const char *app)
+static void pin_cores(const char *app)
 {
-    static int done;
-    if (done) return;
-    done = 1;
     char envn[64];
     snprintf(envn, sizeof envn, "%s_PIN", app);
     const char *e = getenv(envn);
@@ -123,6 +122,34 @@ void ua_pin(const char *app)
     out_core = oc, in_core = ic;
     snprintf(pin_note, sizeof pin_note, "output thread on core %d, input thread on core %d, the rest on the others (%s_PIN=0 turns this off)",
              out_core, in_core, app);
+}
+
+/* <app>_TUNE=1: the audio mode (tune.c) for as long as the app runs: the processor at full speed, the
+ * USB host's interrupts on the input thread's core (DUPLEX leaves it free; in two streams the input
+ * thread is the one they wake) and every other interrupt off both audio cores, USB never suspended,
+ * Wi-Fi off unless <app>_WIFI=1 (HI5S sync), and the audio threads above PipeWire. All put back when
+ * the app ends, however it ends */
+static void tune_for(const char *app)
+{
+    char envn[64];
+    snprintf(envn, sizeof envn, "%s_TUNE", app);
+    const char *e = getenv(envn);
+    if (!e || *e != '1') return;
+    snprintf(envn, sizeof envn, "%s_WIFI", app);
+    const char *w = getenv(envn);
+    TuneConfig t = {.irq_core = in_core, .keep_off = 0, .keep_wifi = w && *w == '1'};
+    if (out_core >= 0) t.keep_off |= 1u << out_core;
+    if (in_core >= 0) t.keep_off |= 1u << in_core;
+    tune_start(&t);
+}
+
+void ua_pin(const char *app)
+{
+    static int done;
+    if (done) return;
+    done = 1;
+    pin_cores(app);
+    tune_for(app);
 }
 
 int ua_cores(int *out, int *in)
@@ -395,7 +422,7 @@ static int read_hw(int card, int capture, char *out, int n, int *period)
     return ok;
 }
 
-static int valid_buffer(int b) { return b == 64 || b == 128 || b == 256 || b == 512 || b == 1024 || b == 2048; }
+static int valid_buffer(int b) { return b == 32 || b == 64 || b == 128 || b == 256 || b == 512 || b == 1024 || b == 2048; }
 
 /* ---------------------------------------------------------------- choosing and opening */
 static const char *pick(int capture)
@@ -465,7 +492,7 @@ static void open_out(const char *name)
     char rates[96];
     int ch = native_channels(name, 0, rates, sizeof rates);
     SDL_AudioSpec want = {0}, have;
-    want.freq = RATE, want.format = AUDIO_F32SYS, want.channels = (Uint8)ch, want.samples = (Uint16)buffer, want.callback = out_cb;
+    want.freq = RATE, want.format = AUDIO_F32SYS, want.channels = (Uint8)ch, want.samples = (Uint16)(buffer < 64 ? 64 : buffer), want.callback = out_cb; /* 32: DUPLEX only */
     out_dev = open_direct(name, 0, &want, &have);
     direct_out = out_dev != 0;
     if (!out_dev) out_dev = SDL_OpenAudioDevice(name, 0, &want, &have, 0);
@@ -500,7 +527,7 @@ static void open_in(const char *name)
     char rates[96];
     int ch = native_channels(name, 1, rates, sizeof rates);
     SDL_AudioSpec want = {0}, have;
-    want.freq = RATE, want.format = AUDIO_F32SYS, want.channels = (Uint8)ch, want.samples = (Uint16)buffer, want.callback = in_cb;
+    want.freq = RATE, want.format = AUDIO_F32SYS, want.channels = (Uint8)ch, want.samples = (Uint16)(buffer < 64 ? 64 : buffer), want.callback = in_cb;
     in_dev = open_direct(name, 1, &want, &have);
     direct_in = in_dev != 0;
     if (!in_dev) in_dev = SDL_OpenAudioDevice(name, 1, &want, &have, 0);
@@ -681,6 +708,7 @@ void ua_start(const UaConfig *c)
     ring.rate = rate_hz;
     ua_pin(cfg.app); /* (if the app didn't before SDL_Init) */
     if (*pin_note) lg("AUDIO", "%s", pin_note);
+    if (*tune_note()) lg("AUDIO", "audio mode: %s", tune_note());
     load();
     char envn[64];
     snprintf(envn, sizeof envn, "%s_BUFFER", cfg.app);
@@ -843,6 +871,7 @@ void ua_stop(void)
     if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
     if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
     started = 0;
+    tune_stop(); /* (and if the app never gets here, the keeper puts it back as it ends) */
 }
 
 void ua_cycle_device(int capture, int dir)
@@ -872,11 +901,11 @@ void ua_cycle_pair(int capture, int dir)
 
 void ua_cycle_buffer(int dir)
 {
-    static const int B[7] = {0, 64, 128, 256, 512, 1024, 2048};
+    static const int B[8] = {0, 32, 64, 128, 256, 512, 1024, 2048};
     int k = 0;
-    for (int i = 0; i < 7; i++) if (B[i] == buf_user) k = i;
+    for (int i = 0; i < 8; i++) if (B[i] == buf_user) k = i;
     k += dir;
-    if (k < 0 || k > 6) return; /* the ends: AUTO and 2048 (no wrapping round from AUTO to 2048) */
+    if (k < 0 || k > 7) return; /* the ends: AUTO and 2048 (no wrapping round from AUTO to 2048) */
     buf_user = B[k];
     buffer = buf_user ? buf_user : 256;
     matched_period = 0;

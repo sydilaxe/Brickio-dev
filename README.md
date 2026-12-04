@@ -28,6 +28,7 @@ apps' own code. Anything new is opt-in: an app that takes brickio and sets nothi
 | `sync.c/h` | **HI5S**, the Wi-Fi sync: tempo, bar phase and transport over UDP, one unit leading | RadioScan's (the others' copies, decoupled) |
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
+| `tune.c/h` | **The audio mode:** the system set for sound while the app runs: the processor at full speed, the USB host's interrupts on a core of their own and the rest off the audio cores, USB never suspended, Wi-Fi off (unless the app syncs over HI5S). All put back when the app ends, a crash included, by a keeper process | new |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -80,13 +81,15 @@ int main(void)
 
 | | |
 |---|---|
-| `<APP>_BUFFER` | 64-2048 frames, for every interface (otherwise chosen in the app, per interface) |
+| `<APP>_BUFFER` | 32-2048 frames, for every interface (otherwise chosen in the app, per interface). 32 on the direct thread (DUPLEX) only: 64 elsewhere |
 | `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
 | `<APP>_PERIODS=3` | a period more queued on the direct path, for an interface that drops out at 2 |
 | `<APP>_PIN=0`, `<APP>_CORES=out,in` | the audio threads' cores: off, or chosen (3,2 by default on four cores) |
 | `<APP>_LINK=0` | leave the bottom USB port alone (no clock link) |
+| `<APP>_TUNE=1` | the audio mode (`tune.c`), and the audio threads above PipeWire's priority (MustardOS runs it at 88): for the smallest buffers |
+| `<APP>_WIFI=1` | with `_TUNE=1`, Wi-Fi left on: for an app syncing over HI5S (RadioScan) |
 
 ## A newer USB audio driver, for the Brick's kernel
 

@@ -12,7 +12,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aring test_blink test_blinkauto test_duplex test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_sync
+TESTS    := test_aring test_blink test_blinkauto test_duplex test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_sync test_tune
 
 .PHONY: test check cross tools version
 test: $(addprefix build/,$(TESTS))
@@ -51,6 +51,9 @@ build/test_perflog: tests/test_perflog.c tests/fake_clock.h src/perflog.c $(HDR)
 build/test_sync: tests/test_sync.c src/sync.c src/aclock.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_sync.c src/sync.c src/aclock.c -lm
+build/test_tune: tests/test_tune.c src/tune.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tune.c src/tune.c
 
 # every module on its own, as an app compiles it
 check:

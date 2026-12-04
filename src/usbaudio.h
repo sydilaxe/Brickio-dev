@@ -47,7 +47,8 @@ typedef struct {
 } UaConfig;
 
 /* first thing, before SDL_Init: the audio threads get cores of their own, and every thread started
- * from here on (SDL's own: its device watch, its video) keeps to the others. app: the settings prefix */
+ * from here on (SDL's own: its device watch, its video) keeps to the others. With <app>_TUNE=1 the
+ * audio mode starts here too (tune.h). app: the settings prefix */
 void ua_pin(const char *app);
 /* the cores ua_pin gave the output and input threads (-1: none); 1 if pinned. An app with threads of
  * its own to place (a render-ahead thread, say) keeps them off these. <app>_CORES=out,in chooses them */
@@ -66,7 +67,7 @@ void ua_stop(void);
 /* SETUP */
 void ua_cycle_device(int capture, int dir); /* AUTO (USB first), then each device */
 void ua_cycle_pair(int capture, int dir);   /* channels 1-2, 3-4... of a multichannel interface */
-void ua_cycle_buffer(int dir);              /* AUTO, 64, 128, 256, 512, 1024, 2048 */
+void ua_cycle_buffer(int dir);              /* AUTO, 32 (DUPLEX only: 64 elsewhere), 64, 128, ... 2048 */
 
 /* the round trip, measured: needs a cable from the output to the input (the effects go quiet for
  * about 2 s). ua_latency_result: 1 running, 2 done (ms set), -1 nothing came back, 0 not run */

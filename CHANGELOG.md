@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`tune`: the audio mode** (new, opt-in: `<APP>_TUNE=1`). While the app runs: every cpufreq policy at
+  `performance` (MustardOS runs `ondemand`); the USB host's interrupts on the input thread's core (free under
+  DUPLEX) and every other interrupt off both audio cores (MustardOS's `irq.sh` spreads them over cores 1-3);
+  USB autosuspend off; Wi-Fi off through MustardOS's own network script, unless `<APP>_WIFI=1` (HI5S); and
+  the audio threads at 90 / 92, above MustardOS's PipeWire (88). What it changes is read first and put back
+  by a keeper process when the app ends, however it ends (the pipe to it closes on a crash too).
+  `tests/test_tune.c` on a stand-in `/sys` and `/proc`, a crash included.
+- **32-frame buffers** (0.67 ms at 48 kHz) on the direct thread (DUPLEX): `<APP>_BUFFER=32`, or in SETUP. The
+  SDL paths keep 64 at least. For a high-speed (USB 2.0) interface; a full-speed one (the bluebox) moves its
+  audio in 1 ms packets, and is unlikely to keep up.
 - **`kmod/snd-usb-audio-bk`: Linux 5.15's USB audio driver for the Brick's 4.9 kernel** (new, built, not yet run
   on a Brick). A module that loads beside the driver built into TrimUI's kernel; `bk-usb-audio.sh take` moves an
   interface over to it, `give` back. Brings 5.15's low-latency playback (for `snd_pcm_writei`, as brickio's direct
