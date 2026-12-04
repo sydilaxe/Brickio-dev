@@ -12,7 +12,9 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 all:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) modules
 
+# Kbuild's own clean deletes every .ko under this folder, prebuilt/ included: remove only what a build
+# leaves (the .gitignore's list), so the module shipped with brickio stays
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) clean
+	rm -rf *.o *.ko *.mod.c .*.cmd src/*.o src/.*.cmd .tmp_versions Module.symvers modules.order
 
 .PHONY: all clean
