@@ -1,0 +1,142 @@
+name: release
+
+# A GitHub release for each brickio version, made by itself:
+#   - push to main that changes VERSION (merging a version bump): v<VERSION> is released, unless that
+#     release already exists
+#   - run by hand (Actions > release > Run workflow): any commit or branch, for a version released late
+#     (v0.3.0 is commit 052d57f)
+# Before anything is published, the tests and the Brick build of every module run on exactly that
+# commit, the version must agree in VERSION, src/brickio.h and CHANGELOG.md, and the driver module
+# must be the one the kmod README names (by sha256).
+#
+# The release: the CHANGELOG's section for that version as its notes, and
+#   brickio-<version>.tar.gz   src/, tools/brickio-sync.sh, the driver (kmod/), README, CHANGELOG, LICENSE
+#   snd-usb-audio-bk.ko        the newer USB audio driver for TrimUI's 4.9.191 kernel (Brick, Brick Pro)
+#   bk-usb-audio.sh            the script that moves interfaces to it by hand
+#   blink-test, probe-iso      the Brick tools (aarch64)
+#   SHA256SUMS
+# It is made a draft first and published once every file is in place, so nobody sees it half done.
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION, .github/workflows/release.yml]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The commit, branch or tag to release (its VERSION names the release)"
+        required: true
+        default: main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, build and publish the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Which version, and is it out already
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(tr -d ' \n' < VERSION)
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::VERSION isn't x.y.z: '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q ".[] | select(.tag_name == \"v$v\") | if .draft then \"draft\" else \"out\" end" | head -n1)
+          echo "state=${state:-none}" >> "$GITHUB_OUTPUT"
+          if [ "$state" = out ]; then echo "::notice::v$v is released already: nothing to do"; fi
+
+      - name: The version moves together
+        if: steps.v.outputs.state != 'out'
+        run: |
+          v=${{ steps.v.outputs.version }}
+          grep -q "#define BRICKIO_VERSION \"$v\"" src/brickio.h || { echo "::error::src/brickio.h isn't $v"; exit 1; }
+          grep -q "^## $v\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v'"; exit 1; }
+
+      - name: Tests (ASan / UBSan)
+        if: steps.v.outputs.state != 'out'
+        run: |
+          sudo apt-get update -q && (sudo apt-get install -y -q libasound2t64 || sudo apt-get install -y -q libasound2)
+          make test
+
+      - name: Every module for the host and for the Brick, and the Brick tools
+        if: steps.v.outputs.state != 'out'
+        run: |
+          pip install ziglang==0.14.1
+          make check
+
+      - name: The driver module is the one the README names
+        if: steps.v.outputs.state != 'out'
+        run: |
+          ko=kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko
+          if [ ! -f "$ko" ]; then echo "no driver module in this version"; exit 0; fi
+          want=$(grep -o 'sha256 [0-9a-f]\{64\}' kmod/snd-usb-audio-bk/README.md | head -n1 | cut -d' ' -f2)
+          have=$(sha256sum "$ko" | cut -d' ' -f1)
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "::error::$ko is $have, the README says ${want:-nothing}"; exit 1; }
+
+      - name: The release's files
+        if: steps.v.outputs.state != 'out'
+        run: |
+          v=${{ steps.v.outputs.version }}
+          mkdir -p dist "stage/brickio-$v"
+          cp -r src tools LICENSE README.md CHANGELOG.md VERSION "stage/brickio-$v/"
+          [ -d kmod ] && cp -r kmod "stage/brickio-$v/"
+          tar -C stage -czf "dist/brickio-$v.tar.gz" "brickio-$v"
+          ko=kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko
+          [ -f "$ko" ] && cp "$ko" kmod/snd-usb-audio-bk/bk-usb-audio.sh dist/
+          for t in blink-test probe-iso; do [ -f "build/aarch64/$t" ] && cp "build/aarch64/$t" dist/; done
+          (cd dist && sha256sum * > SHA256SUMS)
+          # the notes: CHANGELOG.md's section for this version
+          awk -v h="## $v" '$0 == h {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          printf '\n---\nBuilt and tested from %s. Take it into an app with `tools/brickio-sync.sh v%s`.\n' \
+            "${{ steps.v.outputs.sha }}" "$v" >> notes.md
+          ls -l dist
+
+      - name: Publish
+        if: steps.v.outputs.state != 'out'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/releases"
+          # the tag: made on this commit, or already there (made by hand) and on this commit
+          if t=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q .object.sha 2>/dev/null); then
+            c=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$t" -q .object.sha 2>/dev/null || echo "$t")
+            [ "$c" = "$SHA" ] || { echo "::error::$TAG is on $c already, not $SHA"; exit 1; }
+          fi
+          # a draft left by an earlier run is taken up again
+          id=$(gh api "$api" --paginate -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
+          if [ -z "$id" ]; then
+            id=$(gh api -X POST "$api" -f tag_name="$TAG" -f target_commitish="$SHA" -f name="$TAG" \
+                   -F body=@notes.md -F draft=true -q .id)
+          else
+            gh api -X PATCH "$api/$id" -F body=@notes.md > /dev/null
+          fi
+          case "$id" in ''|*[!0-9]*) echo "::error::no release for $TAG (got '$id')"; exit 1;; esac
+          for f in dist/*; do
+            n=$(basename "$f")
+            for a in $(gh api "$api/$id/assets" --paginate -q ".[] | select(.name == \"$n\") | .id"); do
+              gh api -X DELETE "$api/assets/$a"
+            done
+            for try in 1 2 3 4; do
+              gh api -X POST "https://uploads.github.com/$api/$id/assets?name=$n" \
+                -H "Content-Type: application/octet-stream" --input "$f" > /dev/null && break
+              [ $try = 4 ] && { echo "::error::couldn't upload $n"; exit 1; }
+              sleep $((try * 5))
+            done
+          done
+          # published; "legacy" keeps the highest version as Latest when an older one is released late
+          gh api -X PATCH "$api/$id" -F draft=false -f make_latest=legacy -q .html_url
