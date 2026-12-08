@@ -131,6 +131,51 @@ int main(void)
     kd_guard_clear();
     if (*here && chdir(here)) {}
 
+    /* 5.15's low-latency playback: which cards get it, and why not */
+    char why[200];
+    snprintf(cmd, sizeof cmd, "rm -rf %s/sys", R);
+    if (system(cmd)) {}
+    snprintf(cmd, sizeof cmd, "rm -rf %s/proc", R);
+    if (system(cmd)) {}
+    mk(D "snd-usb-audio-bk");
+    mk(D "snd-usb-audio");
+    mk("/sys/class/sound/card1/device");
+    mk("/proc/asound/card1/pcm0p/sub0");
+    mk("/sys/module/snd_usb_audio_bk/parameters");
+    char lp[512], tg[256];
+    snprintf(lp, sizeof lp, "%s/sys/class/sound/card1/device/driver", R);
+    CHECK(kd_lowlat(1, why, sizeof why) == -1, "no driver link: not known");
+    snprintf(tg, sizeof tg, "../../../../bus/usb/drivers/snd-usb-audio");
+    if (symlink(tg, lp)) {}
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "on snd-usb-audio: no low-latency"), "the built-in driver: off (%s)", why);
+    unlink(lp);
+    snprintf(tg, sizeof tg, "../../../../bus/usb/drivers/snd-usb-audio-bk");
+    if (symlink(tg, lp)) {}
+    put("/proc/asound/card1/pcm0p/sub0/hw_params", "closed\n");
+    CHECK(kd_lowlat(1, why, sizeof why) == -1, "the playback closed: not known yet");
+    const char *hwp = "access: %s\nformat: S24_3LE\nsubformat: STD\nchannels: 2\nrate: 48000 (48000/1)\nperiod_size: 128\nbuffer_size: 256\n";
+    char hb[256];
+    snprintf(hb, sizeof hb, hwp, "MMAP_INTERLEAVED");
+    put("/proc/asound/card1/pcm0p/sub0/hw_params", hb);
+    put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y\n");
+    /* an explicit feedback endpoint (0x81) that isn't the capture's data endpoint (0x82) */
+    const char *explicit_fb = "1010music bluebox desktop at usb-sunxi-ehci-1.2, full speed : USB Audio\n\nPlayback:\n  Interface 1\n    Altset 1\n"
+        "    Format: S24_3LE\n    Channels: 2\n    Endpoint: 0x01 (1 OUT) (ASYNC)\n    Rates: 48000\n    Sync Endpoint: 0x81 (1 IN)\n"
+        "\nCapture:\n  Interface 2\n    Altset 1\n    Format: S24_3LE\n    Channels: 2\n    Endpoint: 0x82 (2 IN) (ASYNC)\n    Rates: 48000\n";
+    put("/proc/asound/card1/stream0", explicit_fb);
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "OFF") && strstr(why, "MMAP_INTERLEAVED"), "mmap (plughw converting): off (%s)", why);
+    snprintf(hb, sizeof hb, hwp, "RW_INTERLEAVED");
+    put("/proc/asound/card1/pcm0p/sub0/hw_params", hb);
+    CHECK(kd_lowlat(1, why, sizeof why) == 1 && strstr(why, "ON (written with writei"), "writei: on (%s)", why);
+    put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "N\n");
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "lowlatency=0"), "lowlatency=0: off (%s)", why);
+    put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y\n");
+    /* implicit feedback: the playback synced to the capture's own data endpoint */
+    const char *implicit = "x : USB Audio\n\nPlayback:\n  Interface 1\n    Endpoint: 0x01 (1 OUT) (ASYNC)\n    Sync Endpoint: 0x82 (2 IN)\n"
+        "\nCapture:\n  Interface 2\n    Endpoint: 0x82 (2 IN) (ASYNC)\n";
+    put("/proc/asound/card1/stream0", implicit);
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "implicit feedback"), "implicit feedback: off (%s)", why);
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
     printf("\n%d checks, %d failed\n", checks, fails);

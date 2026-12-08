@@ -82,12 +82,23 @@ about 18 ms more than that, so linked apps on different paths would sit that far
 ```c
 UaStatus st;
 ua_status(&st);
-aclock_init(st.rate, (int)(st.latency_ms * st.rate / 1000.f)); /* the output's real queue */
+aclock_init(st.rate, (int)(st.latency_ms * st.rate / 1000.f)); /* once, as the audio opens */
 midi_set_latency(st.latency_ms / 1000.f);
 ```
 
-Update them when `ua_tick` reports a reopen (the buffer or the device changed). For the true figure,
-interface included, measure once with a cable: `ua_latency_test()`.
+When the figure changes later (a reopen, the DUPLEX measurement settling after 3 s, the input's cushion
+settling), pass it on with **`aclock_set_latency`**, never `aclock_init` again: `aclock_init` starts the
+audio clock's loop over, and until it settles (seconds) everything timed by it, the clock out first, follows
+the callbacks' raw jitter. `aclock_set_latency` takes the new figure gradually and never jumps:
+
+```c
+aclock_set_latency((int)(st.latency_ms * st.rate / 1000.f));  /* (0.6.1) */
+midi_set_latency(st.latency_ms / 1000.f);
+```
+
+`ua_status` keeps the figure steady (0.6.1): it moves with the path, the buffer and the measurement, not
+with each callback, and `in_ms` / `out_ms` give its two parts. For the true figure, interface included,
+measure once with a cable: `ua_latency_test()`.
 
 ## 4. MIDI, when the app has MIDI code of its own
 
@@ -157,7 +168,7 @@ mclock_set_relay(1);                       /* following, pass the clock on (from
 
 The host's functions are plain reads and writes: `mclockio` holds the app's lock around every `set_*`. Run
 `aclock` in the audio callback (`aclock_request` first thing, `aclock_made` after rendering) and keep
-`mclock_set_latency` and `aclock_init` on the output's real queue (below): every Brick then times its clock
+`mclock_set_latency` and `aclock_init` (then `aclock_set_latency`) on the output's real queue (above): every Brick then times its clock
 to its own heard sound, so Bricks with different interfaces (a MixPre on one, a bluebox on another) meet at
 the speakers, not just at their USB ports.
 

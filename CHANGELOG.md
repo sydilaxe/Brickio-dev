@@ -1,5 +1,40 @@
 # Changes
 
+## 0.6.1
+
+**Taking it into an app:** an app that passes brickio's latency to the audio clock while the sound runs
+(Columbia Street's `bio_latency`) calls `aclock_set_latency` for every change after the first, not
+`aclock_init` ([docs/integrating.md](docs/integrating.md), section 3). Nothing else to change.
+
+- **DUPLEX starts on more interfaces.** `dx_start` tries native (`hw:`), then `plughw`, each with the two
+  streams linked and then not, and keeps the first that starts. Before, a refusal at the start (the
+  1010music bluebox at 48 kHz: "could not start the streams") went straight to two streams. Each way that
+  failed is logged with the step and ALSA's own error (`DUPLEX: before this way, hw: start: ...`), and so is
+  the whole list when none starts.
+- **A converted rate on whole periods.** When ALSA converts the rate (H3000's 44.1 kHz on a 48 kHz
+  interface), the period is one that is whole frames at both rates: 147 frames (160 at 48 kHz), 294...
+  128 frames were 139.3 at the interface, rounded to 140: ALSA refused the period ("input: Invalid
+  argument") and the two streams that followed ticked at different rates (343 calls a second of 128 frames
+  where 344.5 were needed: a dropout counted every 2-3 s). An interface that won't take the buffer's size
+  is asked for the number of periods instead.
+- **A steady latency figure.** With two streams `ua_status` reported the input cushion's level at that
+  instant, a saw-tooth a capture buffer deep: the figure jumped by a buffer several times a second, the log
+  had a LATENCY line for each (8,700 in 12 minutes), and an app timing its clock out by it restarted its
+  audio clock as often. It now reports the level the ring holds (`ARing.target`). DUPLEX's measurement
+  (`dx_held`) is averaged. `UaStatus.in_ms` / `out_ms` (new) give the two parts.
+- **`aclock_set_latency`** (new): a new latency taken gradually (1/64 of the time going by), the heard
+  position never jumping or stalling. `test_aclock` (new): the old way (`aclock_init` on each change) moved
+  the position unevenly, steps of 0.04 to 0.13 where 0.043 is even; this way within 5 %.
+- **Whether 5.15's low-latency playback is on** (`kd_lowlat`, new). Once the playback has started, an
+  AUDIO line says so, or why not: `driver: card 1 on snd-usb-audio-bk, low-latency playback ON (written with
+  writei, RW_INTERLEAVED)`, or OFF with the reason: the built-in driver, the module's `lowlatency=0`, implicit
+  feedback, or the card written by mmap (`MMAP_INTERLEAVED`; ALSA's plug layer does that when it converts the
+  format, which an interface that takes only S24_3LE, like the bluebox, needs). Read from the card's
+  `hw_params`, `stream0`, its driver in `/sys` and the module's parameter. `test_kdrv` checks each case.
+- **The log:** LATENCY as the path opens or changes, then only when it has moved by a period, at most every
+  10 s; with an input it says the two parts (`round trip ~12.3 ms estimated: in 6.9 + out 5.3`). SUMMARY
+  adds the run's range. The path line names the period DUPLEX runs (147, not the 128 asked).
+
 ## 0.6.0
 
 **Taking it into an app:** nothing to change; `blocktime.h` is header only. A synth or sampler moves its MIDI

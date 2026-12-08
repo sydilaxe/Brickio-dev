@@ -3,6 +3,8 @@
  * opens, configures (float, 48 kHz, the period), runs the period callback with the channels as
  * asked, stops, and starts again. Skipped where there is no libasound. */
 #include <dlfcn.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +32,14 @@ static void period32(const float *cap, float *play, int frames, void *ud)
     for (int i = 0; i < frames * 2; i++) play[i] = 0.f;
     periods++;
 }
+static volatile int any_frames;
+static void period_any(const float *cap, float *play, int frames, void *ud)
+{
+    (void)ud, (void)cap;
+    any_frames = frames;
+    for (int i = 0; i < frames * 2; i++) play[i] = 0.f;
+    periods++;
+}
 static void lg(const char *tag, const char *fmt, ...)
 {
     va_list ap;
@@ -40,6 +50,27 @@ static void lg(const char *tag, const char *fmt, ...)
 
 int main(void)
 {
+    /* whole periods across a rate conversion */
+    CHECK(dx_whole_period(128, 44100, 48000) == 147, "44.1 on 48 kHz: 128 -> 147 (%lu)", dx_whole_period(128, 44100, 48000));
+    CHECK(dx_whole_period(256, 44100, 48000) == 294, "44.1 on 48 kHz: 256 -> 294 (%lu)", dx_whole_period(256, 44100, 48000));
+    CHECK(dx_whole_period(147, 44100, 48000) == 147, "147 stays (%lu)", dx_whole_period(147, 44100, 48000));
+    CHECK(dx_whole_period(64, 48000, 96000) == 64, "48 on 96 kHz: 64 stays (%lu)", dx_whole_period(64, 48000, 96000));
+    CHECK(dx_whole_period(128, 48000, 48000) == 128, "the same rate: as asked (%lu)", dx_whole_period(128, 48000, 48000));
+    CHECK(dx_whole_period(128, 44100, 44099) == 128, "no whole period near: as asked (%lu)", dx_whole_period(128, 44100, 44099));
+    /* an interface like the bluebox (48 kHz only, S24_3LE): ALSA's plug over the null device, from a
+     * configuration of our own (HOME/.asoundrc, read at the first open) */
+    char home[] = "/tmp/brickio-dx-XXXXXX";
+    int have_home = mkdtemp(home) != NULL;
+    if (have_home) {
+        char rc[96];
+        snprintf(rc, sizeof rc, "%s/.asoundrc", home);
+        FILE *f = fopen(rc, "w");
+        if (f) {
+            fputs("pcm.bb48 { type plug; slave { pcm { type null } rate 48000 format S24_3LE channels 2 } }\n", f);
+            fclose(f);
+            setenv("HOME", home, 1);
+        }
+    }
     void *l = dlopen("libasound.so.2", RTLD_NOW);
     if (!l) { printf("no libasound here: skipped\n"); return 0; }
     dlclose(l);
@@ -100,9 +131,34 @@ int main(void)
         CHECK(r || (periods > 0 && !bad_frames), "native: periods came through (%d)", periods);
         dx_stop();
     }
+    /* 44.1 kHz on the 48 kHz-only device: converted, on a whole period (147, not 128) */
+    if (have_home) {
+        char err[200] = "";
+        periods = 0, any_frames = 0;
+        DxConfig c = {"pcm:bb48", 2, 2, 128, 3, NULL, period_any, NULL, lg, 44100, 1, 0};
+        int r = dx_start(&c, err, sizeof err);
+        CHECK(r == 0, "44.1 kHz on a 48 kHz interface: starts (%s)", err);
+        struct timespec ts = {0, 100 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+        CHECK(r || (dx_resampling() && dx_frames() == 147 && any_frames == 147), "converted, 147 frames a period (%d, %d)", dx_frames(), any_frames);
+        dx_stop();
+        /* the same at 48 kHz: no conversion, the period as asked */
+        c.rate = 48000;
+        r = dx_start(&c, err, sizeof err);
+        CHECK(r == 0 && !dx_resampling() && dx_frames() == 128, "48 kHz on it: as asked (%s, %d)", err, dx_frames());
+        dx_stop();
+    }
     char err[200] = "";
     DxConfig bad = {"no-such-card-xyz", 2, 2, 64, 2, NULL, period, NULL, lg, 48000};
     CHECK(dx_start(&bad, err, sizeof err) < 0 && *err, "a card that isn't there fails cleanly (%s)", err);
+    bad.native = 1;
+    CHECK(dx_start(&bad, err, sizeof err) < 0 && strstr(err, "hw: ") && strstr(err, "plughw: ") && strstr(err, "plughw not linked: ") && strstr(err, "open"),
+          "...and says what each way said (%s)", err);
+    if (have_home) {
+        char rc[96];
+        snprintf(rc, sizeof rc, "%s/.asoundrc", home);
+        unlink(rc), rmdir(home);
+    }
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
