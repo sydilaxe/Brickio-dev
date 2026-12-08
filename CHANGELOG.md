@@ -25,6 +25,12 @@
 - **`aclock_set_latency`** (new): a new latency taken gradually (1/64 of the time going by), the heard
   position never jumping or stalling. `test_aclock` (new): the old way (`aclock_init` on each change) moved
   the position unevenly, steps of 0.04 to 0.13 where 0.043 is even; this way within 5 %.
+- **Whether 5.15's low-latency playback is on** (`kd_lowlat`, new). Once the playback has started, an
+  AUDIO line says so, or why not: `driver: card 1 on snd-usb-audio-bk, low-latency playback ON (written with
+  writei, RW_INTERLEAVED)`, or OFF with the reason: the built-in driver, the module's `lowlatency=0`, implicit
+  feedback, or the card written by mmap (`MMAP_INTERLEAVED`; ALSA's plug layer does that when it converts the
+  format, which an interface that takes only S24_3LE, like the bluebox, needs). Read from the card's
+  `hw_params`, `stream0`, its driver in `/sys` and the module's parameter. `test_kdrv` checks each case.
 - **The log:** LATENCY as the path opens or changes, then only when it has moved by a period, at most every
   10 s; with an input it says the two parts (`round trip ~12.3 ms estimated: in 6.9 + out 5.3`). SUMMARY
   adds the run's range. The path line names the period DUPLEX runs (147, not the 128 asked).

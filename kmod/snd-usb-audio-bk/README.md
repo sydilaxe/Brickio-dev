@@ -76,7 +76,11 @@ over SSH, as root. Run each step and keep its output; `dmesg | tail -30` after a
    S16_LE -r 48000 -c 2 -d 5 /tmp/t.wav`, `aplay -D plughw:N /tmp/t.wav`.
 4. TrimFX (or any brickio app) on the interface: its log (`ua_status`, the performance log), and
    `ua_latency_test` at 64 frames. Then the same with `./bk-usb-audio.sh give` (the built-in driver),
-   to compare. `load lowlatency=0` (after `unload`) gives 5.15 without the low-latency mode.
+   to compare. `load lowlatency=0` (after `unload`) gives 5.15 without the low-latency mode. From brickio
+   0.6.1 the log says whether the mode is on for the playback, or why not (`AUDIO driver: card N on
+   snd-usb-audio-bk, low-latency playback ON` / `OFF: ...`); by hand: `access:` in
+   `/proc/asound/cardN/pcm0p/sub0/hw_params` while it plays (`RW_INTERLEAVED` qualifies, `MMAP_INTERLEAVED`
+   doesn't).
 5. MIDI, if the interface has it: `amidi -l`, and a brickio app taking clock.
 6. Unplug the interface while it plays, plug it back, `take` again.
 7. `./bk-usb-audio.sh unload` (everything back to the built-in driver, module out).
