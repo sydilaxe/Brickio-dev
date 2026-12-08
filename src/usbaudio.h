@@ -122,7 +122,8 @@ typedef struct {
     int rt;                           /* the audio threads: 1 real-time, -1 refused, 0 not yet */
     char hw_in[64], hw_out[64];       /* "S24_3LE 48000 Hz 2 ch, period 1024" */
     unsigned underruns, skips, dropouts, in_clips, out_clips, reopens;
-    unsigned cushion, margin;         /* frames */
+    unsigned cushion, margin;         /* frames: the input's cushion as the ring holds it (0.6.1: the level it
+                                       * steers to, not the level this instant), and its margin for jitter */
     int drift_ppm;
     int exact;                        /* the input read sample for sample (one interface, one clock) */
     unsigned slips;                   /* exact: whole-frame corrections, crossfaded */

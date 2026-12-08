@@ -1280,7 +1280,8 @@ void ua_status(UaStatus *s)
      * burst, and a latency that jumps several times a second moves everything timed by it (an app's clock
      * out, its sampler's input) */
     unsigned tgt = atomic_load(&ring.target);
-    s->in_ms = in_dev ? (float)(tgt ? tgt : s->cushion) * 1000.f / RATE : 0.f;
+    if (tgt && in_dev) s->cushion = tgt; /* (so latency_ms less the cushion is the output's part, as before) */
+    s->in_ms = in_dev ? (float)s->cushion * 1000.f / RATE : 0.f;
     s->out_ms = outbuf * 1000.f / RATE;
     s->latency_ms = s->in_ms + s->out_ms;
     if (duplex_on) { /* a period in, what the output queues: no cushion */
