@@ -12,12 +12,15 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
 
 .PHONY: test check cross tools version
 test: $(addprefix build/,$(TESTS))
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
 
+build/test_aclock: tests/test_aclock.c src/aclock.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_aclock.c src/aclock.c -lm
 build/test_aring: tests/test_aring.c src/aring.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_aring.c src/aring.c -lm
