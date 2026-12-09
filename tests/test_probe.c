@@ -247,6 +247,64 @@ int main(void)
         CHECK(pr_fixed_delay(rr, 3, 1, &md, &mn, &mx) == 0, "none on the other driver");
     }
 
+    /* a bluebox's own counters (the metrics add-on's reply, layout 1) */
+    {
+        uint32_t w[PB_COUNT], a[PB_COUNT], z[PB_COUNT];
+        uint8_t buf[PB_COUNT * 4];
+        char why[96];
+        memset(a, 0, sizeof a);
+        a[PB_MAGIC] = PR_BBM_MAGIC, a[PB_LAYOUT] = 1u | (PB_COUNT * 4u) << 16, a[PB_TICK] = 10000, a[PB_RATE] = 48000, a[PB_FB] = 48000u * 16384 / 1000;
+        a[PB_P_WRITE] = 600, a[PB_P_READ] = 0, a[PB_C_WRITE] = 0x8f0, a[PB_C_READ] = 0x10; /* 100 frames; (0x8e0)/6 = 378 */
+        a[PB_OUT_DROPS] = 5, a[PB_WIN_OUT_DROPS] = 2, a[PB_BLOCKS] = 1000, a[PB_BUSY_SUM] = 0, a[PB_PERIOD_SUM] = 0;
+        a[PB_PMIN] = 9999, a[PB_CAP_MIN] = 0x900, a[PB_CONNECTS] = 1;
+        memcpy(buf, a, sizeof buf);
+        CHECK(pr_bbm_parse(buf, sizeof buf, w, why, sizeof why) == 0 && w[PB_RATE] == 48000, "a reply read");
+        CHECK(pr_bbm_parse(buf, 100, w, why, sizeof why) < 0 && strstr(why, "layout"), "a cut reply refused (%s)", why);
+        buf[0] ^= 1;
+        CHECK(pr_bbm_parse(buf, sizeof buf, w, why, sizeof why) < 0 && strstr(why, "not a metrics"), "the magic checked");
+        memcpy(z, a, sizeof z);
+        z[PB_TICK] = 12000, z[PB_P_WRITE] = 300, z[PB_P_READ] = 0;                /* 50 frames */
+        z[PB_OUT_DROPS] = 7, z[PB_WIN_OUT_DROPS] = 1;                                /* a window ended: 8 - 7 = 1 */
+        z[PB_SILENT] = 3, z[PB_CAP_DROP_BYTES] = 60, z[PB_TRIMS] = 2;
+        z[PB_BLOCKS] = 1000 + 3000, z[PB_PERIOD_SUM] = 3000u * 320000, z[PB_BUSY_SUM] = 3000u * 32000; /* 480 MHz, 10 % */
+        z[PB_BUSY_MAX] = 48000, z[PB_PERIOD_MAX] = 480000, z[PB_PMIN] = 40, z[PB_PMAX] = 120, z[PB_CAP_MIN] = 60, z[PB_CAP_MAX] = 600;
+        PrBbm b;
+        memset(&b, 0, sizeof b);
+        PrBbmSum s;
+        pr_bbm_add(&b, a);
+        CHECK(!pr_bbm_sum(&b, &s), "one snapshot: nothing to say");
+        pr_bbm_add(&b, z);
+        CHECK(pr_bbm_sum(&b, &s) && fabs(s.secs - 2) < 1e-9, "two snapshots, 2 s apart (%f)", s.secs);
+        CHECK(s.out_drops == 1 && s.silent == 3 && s.cap_drop_frames == 10 && s.trims == 2, "losses (%u %u %u %u)", s.out_drops, s.silent, s.cap_drop_frames, s.trims);
+        CHECK(fabs(s.mhz - 480) < 1e-6 && fabs(s.load_pct - 10) < 1e-6 && fabs(s.busy_peak_us - 100) < 1e-6 && fabs(s.gap_peak_us - 1000) < 1e-6,
+              "the engine: %f MHz, %f %%, %f us, %f us", s.mhz, s.load_pct, s.busy_peak_us, s.gap_peak_us);
+        CHECK(s.play_min == 40 && s.play_max == 120 && s.cap_min == 10 && s.cap_max == 100, "the run's low and high (%d %d %d %d)", s.play_min, s.play_max, s.cap_min, s.cap_max);
+        CHECK(b.play_lo == 50 && b.play_hi == 100 && b.cap_lo == 378 && fabs(b.fb_lo - 48000) < 1e-6, "sampled fills (%d %d %d, %f)", b.play_lo, b.play_hi, b.cap_lo, b.fb_lo);
+        PrBuf t = {0};
+        pr_bbm_text(&t, &b);
+        CHECK(t.s && strstr(t.s, "load 10.0 %") && strstr(t.s, "dropped (ring full) 1") && strstr(t.s, "~480 MHz"), "the report's lines:\n%s", t.s ? t.s : "");
+        pr_free(&t);
+        /* 30 s at 400 MHz: the cycle sums wrap (twice), and the silent blocks start again with each 1.6 s window */
+        memset(&b, 0, sizeof b);
+        uint32_t c[PB_COUNT];
+        memcpy(c, a, sizeof c);
+        c[PB_SILENT] = 150, c[PB_PERIOD_SUM] = 4000000000u, c[PB_BUSY_SUM] = 4100000000u;
+        pr_bbm_add(&b, c);
+        for (int i = 0; i < 300; i++) {
+            c[PB_TICK] += 100, c[PB_BLOCKS] += 150, c[PB_PERIOD_SUM] += 150u * 266667, c[PB_BUSY_SUM] += 150u * 120000;
+            c[PB_SILENT] = (i % 16 == 15) ? 0 : c[PB_SILENT] + (i == 3);
+            pr_bbm_add(&b, c);
+        }
+        CHECK(pr_bbm_sum(&b, &s) && fabs(s.secs - 30) < 1e-9 && fabs(s.mhz - 400) < 0.01 && fabs(s.load_pct - 45) < 0.01,
+              "wrapped cycle sums: %f s, %f MHz, %f %%", s.secs, s.mhz, s.load_pct);
+        CHECK(s.silent == 1, "a window starting again isn't a loss (%u silent)", s.silent);
+        memset(&b, 0, sizeof b);
+        b.state = -1, snprintf(b.why, sizeof b.why, "none (stalled)");
+        pr_bbm_text(&t, &b);
+        CHECK(t.s && strstr(t.s, "none (stalled)"), "no add-on: said so");
+        pr_free(&t);
+    }
+
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

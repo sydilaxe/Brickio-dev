@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/usbdevice_fs.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
@@ -1291,6 +1293,7 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         } else pr_printf(b, "   USB packets: %s\n", *m->why ? m->why : "not read");
         if (*r->sched) pr_printf(b, "   the host controller's schedule, mid-run:\n%s", r->sched);
     }
+    pr_bbm_text(b, &r->bbm);
 }
 
 /* the firmware test's own table beside the report, and the last one before it, compared */
@@ -1322,7 +1325,7 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         if (l && sscanf(l + 1, "%*[^,],%95[^,]", oldlabel) != 1) oldlabel[0] = 0;
     }
     FILE *f = fopen(path, "w");
-    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors\n");
+    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors,bb_out_drops,bb_out_missed,bb_silent,bb_cap_drop_frames,bb_cap_missed,bb_fb_missed,bb_play_min,bb_load_pct,bb_busy_peak_us\n");
     pr_printf(s, "\nThe firmware test%s%s%s:\n", *e->label ? " of \"" : "", e->label, *e->label ? "\"" : "");
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
@@ -1332,9 +1335,14 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         double per = 0, gap = 0;
         pr_events_period(r, &per, &gap);
         unsigned ue = r->mon.errs[0] + r->mon.errs[1] + r->mon.errs[2];
-        if (f)
-            fprintf(f, "%s%s,%s,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.4f,%.1f,%u,%.2f,%u\n", key, r->debug ? " debug" : "", *e->label ? e->label : "-", pr_state_name(r->state),
+        PrBbmSum bs;
+        int bb = pr_bbm_sum(&r->bbm, &bs);
+        if (f) {
+            fprintf(f, "%s%s,%s,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.4f,%.1f,%u,%.2f,%u", key, r->debug ? " debug" : "", *e->label ? e->label : "-", pr_state_name(r->state),
                     r->xruns, r->gap_max_ms, r->lat_med, r->lat_min, r->lat_max, r->fb_mean, r->fb_sd, r->ppm, r->nev_all, per, ue);
+            if (bb) fprintf(f, ",%u,%u,%u,%u,%u,%u,%d,%.2f,%.0f\n", bs.out_drops, bs.out_missed, bs.silent, bs.cap_drop_frames, bs.cap_missed, bs.fb_missed, bs.play_min, bs.load_pct, bs.busy_peak_us);
+            else fprintf(f, ",,,,,,,,,\n");
+        }
         pr_printf(s, "  %-8s %-12s %3dx%d: ", r->driver ? "newer" : "built-in", dx_way_name(r->way), r->frames, r->periods);
         if (r->state != PR_DONE) pr_printf(s, "%s", pr_state_name(r->state));
         else {
@@ -1344,6 +1352,12 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
             if (r->ppm_secs > 0) pr_printf(s, ", clock %+.0f ppm", r->ppm);
             if (r->nev_all) pr_printf(s, ", %u stalls%s", r->nev_all, per > 0 ? " (regular)" : "");
             if (ue) pr_printf(s, ", %u USB errors", ue);
+            if (bb) {
+                unsigned lost = bs.out_drops + bs.out_missed + bs.silent + bs.cap_drop_frames + bs.cap_missed + bs.fb_missed;
+                pr_printf(s, ", bluebox %s, load %.0f %%", lost ? "LOST" : "nothing lost", bs.load_pct);
+                if (lost) pr_printf(s, " (out %u dropped %u missed %u silent, in %u frames dropped %u missed, feedback %u missed)", bs.out_drops, bs.out_missed, bs.silent,
+                                    bs.cap_drop_frames, bs.cap_missed, bs.fb_missed);
+            }
         }
         /* against the last test */
         const char *o = NULL;
@@ -1718,6 +1732,51 @@ static void sched_snapshot(void)
     if (!w) snprintf(me->sched, sizeof me->sched, "(no host controller schedule in debugfs)\n");
 }
 
+/* a bluebox with the metrics add-on: its counters, through usbfs (a device request: no interface claimed, the
+ * audio driver keeps its own). Opened only for 368e:0018: the request means nothing to anything else. -1 if not one */
+static int bbm_open(void)
+{
+    char p[96], t[64];
+    unsigned vid = 0, pid = 0;
+    int bus = 0, devn = 0;
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbid", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%x:%x", &vid, &pid) != 2 || vid != PR_BBM_VID || pid != PR_BBM_PID) return -1;
+    me->bbm.state = -1;
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) {
+        snprintf(me->bbm.why, sizeof me->bbm.why, "the card's USB bus unknown");
+        return -1;
+    }
+    snprintf(p, sizeof p, "/dev/bus/usb/%03d/%03d", bus, devn);
+    int fd = open(p, O_RDWR | O_CLOEXEC);
+    if (fd < 0) snprintf(me->bbm.why, sizeof me->bbm.why, "%.24s: %.60s", p, strerror(errno));
+    return fd;
+}
+
+/* one snapshot (reset: its peaks cleared after it). 0, or -1 with why (and no more asked) */
+static int bbm_read(int fd, int reset)
+{
+    uint8_t buf[256];
+    uint32_t w[PB_COUNT];
+    struct usbdevfs_ctrltransfer c = {.bRequestType = 0xC0, .bRequest = PR_BBM_REQ, .wValue = reset ? 1 : 0, .wIndex = 0, .wLength = sizeof buf, .timeout = 200, .data = buf};
+    int n = ioctl(fd, USBDEVFS_CONTROL, &c);
+    if (n < 0) {
+        if (!me->bbm.n) {
+            me->bbm.state = -1;
+            if (errno == EPIPE) snprintf(me->bbm.why, sizeof me->bbm.why, "none (the request stalled: firmware without the metrics add-on)");
+            else snprintf(me->bbm.why, sizeof me->bbm.why, "the request failed (%s)", strerror(errno));
+        }
+        return -1;
+    }
+    char why[96];
+    if (pr_bbm_parse(buf, n, w, why, sizeof why)) {
+        if (!me->bbm.n) me->bbm.state = -1, snprintf(me->bbm.why, sizeof me->bbm.why, "%s", why);
+        return -1;
+    }
+    pr_bbm_add(&me->bbm, w);
+    return 0;
+}
+
 int pr_child_main(const char *path)
 {
     int fd = open(path, O_RDWR | O_CLOEXEC);
@@ -1751,6 +1810,7 @@ int pr_child_main(const char *path)
     int mon_on = 0;
     char sp[64];
     snprintf(sp, sizeof sp, "/proc/asound/card%d/stream0", me->cardnum);
+    int bbfd = me->cardnum >= 0 ? bbm_open() : -1;
     while (alive) {
         usleep(100000);
         double el = (double)(now_ns() - t_start) / 1e9;
@@ -1772,6 +1832,8 @@ int pr_child_main(const char *path)
                 }
             }
         }
+        /* a bluebox's own counters, from the same half second on (the first read clears its peaks) */
+        if (bbfd >= 0 && el > 0.5 && bbm_read(bbfd, !me->bbm.n) < 0 && me->bbm.n == 0) close(bbfd), bbfd = -1;
         if (me->deep && !deep_done && el >= 1.0 && me->cardnum >= 0) {
             deep_done = 1;
             sched_snapshot();
@@ -1782,6 +1844,7 @@ int pr_child_main(const char *path)
         if (el >= me->secs) break;
     }
     if (mon_on) pthread_join(mon_th, NULL);
+    if (bbfd >= 0) close(bbfd);
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));
     if (clk_t1 > clk_t0 + 2000000000ull && clk_f1 > clk_f0) {
         double secs = (double)(clk_t1 - clk_t0) / 1e9;

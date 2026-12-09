@@ -82,6 +82,53 @@ typedef struct {
  * at the nominal rate (288 for 48 kHz, 2 x 24 bit) */
 void pr_usbmon_line(PrUsbmon *m, const char *line, const char *dev, int nominal);
 
+/* ---------------------------------------------------------------- the bluebox's own counters */
+/* 1010music's bluebox (368e:0018) with the metrics add-on (firmware 1.5.3u, 1010Bluebox-patching-dev's
+ * addons/metrics.json) answers a vendor request (device, IN, bRequest 0xB1; wValue 1 resets its peaks) with a
+ * 172-byte snapshot of its counters: its ring fills, packets dropped or missed, its audio engine's load. The
+ * layout is that repository's docs/metrics.md (layout 1); host/bbstat.c there reads it the same way */
+#define PR_BBM_VID 0x368e
+#define PR_BBM_PID 0x0018
+#define PR_BBM_REQ 0xB1
+#define PR_BBM_MAGIC 0x314D4242u /* "BBM1" */
+enum { /* word index in the reply */
+    PB_MAGIC, PB_LAYOUT, PB_TICK, PB_RATE, PB_FB, PB_INTEG, PB_TREND, PB_SILENT,
+    PB_WIN_OUT_DROPS, PB_WIN_PMIN, PB_WIN_PMAX, PB_WIN_CAP_INC, PB_WIN_FB_INC,
+    PB_P_WRITE, PB_P_READ, PB_P_ALT, PB_P_RUN, PB_C_WRITE, PB_C_READ, PB_C_ALT, PB_C_RUN,
+    PB_CONNECTS, PB_CAP_DROP_BYTES, PB_CAP_DROP_EVENTS, PB_TRIMS, PB_CAP_MIN, PB_CAP_MAX, PB_OUT_INC,
+    PB_OUT_DROPS, PB_CAP_INC, PB_FB_INC, PB_PMIN, PB_PMAX, PB_PMIN_LAST, PB_PMAX_LAST, PB_WINDOWS,
+    PB_BLOCKS, PB_BUSY_LAST, PB_BUSY_MAX, PB_BUSY_SUM, PB_PERIOD_LAST, PB_PERIOD_SUM, PB_PERIOD_MAX,
+    PB_COUNT
+};
+typedef struct {
+    int state;               /* 0 not asked (not a bluebox), 1 read, -1 asked and not read (why) */
+    char why[96];
+    int n;                   /* snapshots taken */
+    uint32_t first[PB_COUNT], last[PB_COUNT]; /* the first (its peaks reset by it) and the last */
+    uint64_t acc[PB_COUNT];  /* each count's growth, added up a read at a time: the cycle sums wrap every ~10 s, and
+                              * the silent blocks and the window counts start again every 1.6 s */
+    int play_lo, play_hi, cap_lo, cap_hi; /* the rings' fills, frames, as sampled */
+    double fb_lo, fb_hi;     /* the feedback it sends, Hz, as sampled */
+} PrBbm;
+/* a raw reply: checked (magic, layout 1, length) and copied into w. 0, or -1 with why */
+int pr_bbm_parse(const uint8_t *buf, int n, uint32_t *w, char *why, size_t wn);
+/* a snapshot taken during the run */
+void pr_bbm_add(PrBbm *b, const uint32_t *w);
+/* what the run did to it, first to last snapshot */
+typedef struct {
+    double secs;             /* between the two */
+    unsigned out_drops, out_missed, silent; /* playback packets dropped (ring full), missed; engine blocks played silent */
+    unsigned cap_drop_frames, cap_missed, trims, fb_missed;
+    int play_min, play_max;  /* its playback ring's low and high, frames (-1: no 1.6 s window ended) */
+    int cap_min, cap_max;
+    double load_pct;         /* its audio engine's busy time against the time between blocks */
+    double busy_peak_us, gap_peak_us, mhz;
+    double fb_hz;            /* the feedback it last sent */
+} PrBbmSum;
+int pr_bbm_sum(const PrBbm *b, PrBbmSum *s); /* 0 if there's nothing (fewer than 2 snapshots) */
+/* the report's lines for it (indented 3), nothing if not asked */
+void pr_bbm_text(PrBuf *out, const PrBbm *b);
+
 /* ---------------------------------------------------------------- /proc/asound/cardN/streamM */
 /* the playback side's momentary rate, Hz (from its "Momentary freq" line, exact: the 16.16 frames a packet),
  * and its feedback format; 0 when not running or not there. full_speed: a packet a ms, else 8 */
@@ -135,6 +182,7 @@ typedef struct {
     char ev_kind[32];        /* 'x' an xrun, 'g' a callback gap over two periods */
     char sched[1024];        /* the host controller's periodic schedule / bandwidth (debugfs), mid-run */
     PrUsbmon mon;            /* a second and a half of the interface's packets (usbmon), mid-run */
+    PrBbm bbm;               /* a bluebox's own counters, read every 100 ms (with its metrics add-on) */
 } PrRun;
 #define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2" */
