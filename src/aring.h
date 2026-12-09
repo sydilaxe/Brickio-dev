@@ -20,7 +20,7 @@
  *   - far too full (after a stall): skips back to the cushion with a crossfade
  *   - channels: the writer takes one pair from a multichannel interface (or both sides from a mono
  *     one); or, with ch set (new in 0.7), every channel (up to AR_MAXCH) in the same memory: the ring
- *     then holds AR_FRAMES * 2 / ch frames (8 channels: 8192, 0.17 s at 48 kHz) */
+ *     then holds AR_FRAMES * 4 / ch frames, AR_FRAMES at most (8 channels: 16384, four of the largest buffer, 4096) */
 #pragma once
 #include <stdatomic.h>
 #include <stdint.h>
@@ -30,7 +30,7 @@
 #define AR_ALL (-1)     /* ar_push's pair: every channel, as ch says */
 
 typedef struct {
-    float buf[AR_FRAMES * 2];
+    float buf[AR_FRAMES * 4]; /* (stereo uses half: every channel needs room for a 4096-frame buffer) */
     atomic_uint w;            /* frames written (the writer) */
     atomic_uint r;            /* frames the reader is past (published for the writer) */
     atomic_int reset;         /* set by the owner while the writer is stopped: the reader starts over */

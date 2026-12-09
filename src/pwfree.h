@@ -4,7 +4,7 @@
  * (EBUSY: the app falls back to the shared path, ~18 ms more). Header only (static), so a module that uses
  * it adds no file to an app's build; its state is that module's own (one includer: usbaudio.c, the probe).
  *
- *   pwf_held       1 if a pipewire or wireplumber process has the card's PCM open (that way, or either: -1)
+ *   pwf_held       1 if a pipewire or wireplumber process has one of the card's PCMs open (that way, or either: -1)
  *   pwf_release    asks PipeWire to let go: WirePlumber's tool turns the device's profile off
  *                  (`wpctl set-profile <id> 0`), its profile noted first, to give back. 1 let go (or
  *                  already), 0 PipeWire doesn't have it, -1 it couldn't be asked (no wpctl, not listed)
@@ -137,7 +137,9 @@ static inline int pwf_device_ids(const char *status, int *ids, int max, char *se
             size_t len = e ? (size_t)(e - l) : strlen(l);
             char line[256];
             snprintf(line, sizeof line, "%.*s", (int)(len < 255 ? len : 255), l);
-            if (strchr(line, ':')) break; /* (the next section) */
+            size_t ll = strlen(line);
+            while (ll && (line[ll - 1] == ' ' || line[ll - 1] == '\t')) line[--ll] = 0;
+            if (ll && line[ll - 1] == ':') break; /* (the next section, "Sinks:": a device's name may have a ':' in it) */
             char *d = line + strcspn(line, "0123456789");
             int id = atoi(d);
             if (id > 0 && strchr(d, '.')) {
@@ -183,12 +185,12 @@ static inline int pwf_dump_device(const char *dump, int card)
     return 0;
 }
 
-/* 1 if a pipewire / wireplumber process has /dev/snd/pcmC<card>D0<p|c> open (capture -1: either way) */
+/* 1 if a pipewire / wireplumber process has /dev/snd/pcmC<card>D<any><p|c> open (capture -1: either way; every PCM
+ * device of the card: an interface's other streams are on D1, D2...) */
 static inline int pwf_held(int card, int capture)
 {
-    char want[2][48];
-    snprintf(want[0], sizeof want[0], "/dev/snd/pcmC%dD0p", card);
-    snprintf(want[1], sizeof want[1], "/dev/snd/pcmC%dD0c", card);
+    char want[48];
+    size_t wl = (size_t)snprintf(want, sizeof want, "/dev/snd/pcmC%dD", card);
     DIR *d = opendir("/proc");
     struct dirent *de;
     int held = 0;
@@ -210,7 +212,10 @@ static inline int pwf_held(int card, int capture)
             ssize_t k = readlink(lp, tgt, sizeof tgt - 1);
             if (k <= 0) continue;
             tgt[k] = 0;
-            held = (capture != 1 && !strcmp(tgt, want[0])) || (capture != 0 && !strcmp(tgt, want[1]));
+            if (strncmp(tgt, want, wl)) continue;
+            const char *q = tgt + wl + strspn(tgt + wl, "0123456789");
+            if (q == tgt + wl || q[1]) continue; /* (D<n> then one letter) */
+            held = (capture != 1 && *q == 'p') || (capture != 0 && *q == 'c');
         }
         if (f) closedir(f);
     }

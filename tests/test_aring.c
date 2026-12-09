@@ -128,13 +128,21 @@ static void channels(void)
     CHECK(ar_channels(r) == 6, "the ring holds 6 channels");
     while (!ar_pull(r, out6, 64, 64, 0)) ar_push(r, in6, 64, 6, AR_ALL, 0);
     int ok = 1;
-    for (int k = 0; k < 400 && ok; k++) { /* (past the ring's 8192 frames: it wraps cleanly) */
+    for (int k = 0; k < 400 && ok; k++) { /* (past the ring's 16384 frames: it wraps cleanly) */
         ar_push(r, in6, 64, 6, AR_ALL, 0);
         ok = ar_pull(r, out6, 64, 64, 0);
     }
     float d = 0.f;
     for (int c = 0; c < 6; c++) d = fmaxf(d, fabsf(out6[10 * 6 + c] - ((float)(c + 1) / 10.f + (float)(out6[10 * 6] - 0.1f))));
     CHECK(ok && d < 1e-5f && fabsf(out6[5] - out6[0] - 0.5f) < 1e-5f, "6 channels through, each where it was (%g)", d);
+    /* 8 channels: room for three of the largest buffer (4096) before the reader is late */
+    {
+        static float in8[8 * 4096];
+        ar_init(r);
+        atomic_store(&r->ch, 8);
+        for (int k = 0; k < 3; k++) ar_push(r, in8, 4096, 8, AR_ALL, 0);
+        CHECK(atomic_load(&r->overflows) == 0, "8 channels hold three 4096-frame buffers");
+    }
     /* fewer in than the ring holds: the rest silent */
     ar_init(r);
     atomic_store(&r->ch, 4);

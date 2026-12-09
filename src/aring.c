@@ -4,11 +4,11 @@
 #include <math.h>
 #include <string.h>
 
-/* the ring's frames for ch channels in the same memory (AR_FRAMES * 2 floats): a power of two */
+/* the ring's frames for ch channels in the same memory (AR_FRAMES * 4 floats, AR_FRAMES frames at most): a power of two */
 static unsigned cap_of(int ch)
 {
     unsigned c = AR_FRAMES;
-    while (c * (unsigned)ch > AR_FRAMES * 2u) c >>= 1;
+    while (c * (unsigned)ch > AR_FRAMES * 4u) c >>= 1;
     return c;
 }
 static int ch_of(const ARing *r)

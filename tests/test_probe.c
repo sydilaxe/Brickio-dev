@@ -193,6 +193,7 @@ int main(void)
     {
         const char *st = "PipeWire 'pipewire-0' [0.3.65]\n"
                          "Audio\n \xe2\x94\x9c\xe2\x94\x80 Devices:\n \xe2\x94\x82      42. audiocodec                          [alsa]\n"
+                         " \xe2\x94\x82      44. Foo: Bar 2i2                        [alsa]\n"
                          " \xe2\x94\x82      57. MixPre-6 II                         [alsa]\n \xe2\x94\x82\n"
                          " \xe2\x94\x9c\xe2\x94\x80 Sinks:\n \xe2\x94\x82  *   63. MixPre-6 II Analog Stereo           [vol: 1.00]\n";
         CHECK(pwf_device(st, "MixPre-6 II") == 57 && pwf_device(st, "audiocodec") == 42, "wpctl's device ids (%d)", pwf_device(st, "MixPre-6 II"));
@@ -200,7 +201,7 @@ int main(void)
         int ids[8];
         char seen[200];
         int nd = pwf_device_ids(st, ids, 8, seen, sizeof seen);
-        CHECK(nd == 2 && ids[0] == 42 && ids[1] == 57 && strstr(seen, "57. MixPre-6 II [alsa]"), "every device's id (%d: %s)", nd, seen);
+        CHECK(nd == 3 && ids[0] == 42 && ids[1] == 44 && ids[2] == 57 && strstr(seen, "57. MixPre-6 II [alsa]"), "every device's id (%d: %s)", nd, seen);
         CHECK(pwf_is_card("  * api.alsa.card = \"1\"\n    api.alsa.card.name = \"MixPre-6 II\"\n", 1) &&
                   !pwf_is_card("    api.alsa.card = \"0\"\n", 1) && pwf_is_card("\"api.alsa.card\": 1,", 1) &&
                   !pwf_is_card("    api.alsa.card = \"12\"\n", 1),
@@ -231,6 +232,10 @@ int main(void)
     CHECK(strstr(third, "auto@2ab6:0001=64\n") && !strstr(third, "periods3@2ab6") && strstr(third, "driver@2ab6:0001=new\n") &&
               !strstr(third, "=builtin") && strstr(third, "usbconfig@2ab6:0001=2\n"),
           "again: replaced, not added to (%s)", third);
+    char fourth[1024];
+    pr_apply_settings(third, "II", "2ab6:0001", 128, 2, -1, 0, fourth, sizeof fourth);
+    CHECK(strstr(fourth, "driver@2ab6:0001=new\n") && strstr(fourth, "auto@2ab6:0001=128\n") && !strstr(fourth, "usbconfig@"),
+          "a run that didn't compare the drivers: the driver chosen before kept (%s)", fourth);
     char tiny[10];
     pr_apply_settings(a, "desktop", NULL, 64, 2, -1, 0, tiny, sizeof tiny);
     CHECK(strlen(tiny) == 9, "cut at the buffer's end (%zu)", strlen(tiny));

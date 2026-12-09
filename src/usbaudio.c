@@ -274,7 +274,7 @@ static char cfg_note[300];
 static int usb_configs(char *note, size_t n)
 {
     char t[4096];
-    int moved = 0;
+    int moved = 0, cards = 0;
     size_t w = 0;
     note[0] = 0;
     if (usbcfg_env < 0) return 0;
@@ -289,6 +289,7 @@ static int usb_configs(char *note, size_t n)
             char key[24], dir[PATH_MAX];
             UadCfg c[8];
             int act = 0, nc = 0, want = 0;
+            cards++;
             if (uad_key(card, key, sizeof key) && uad_usbdir(card, dir, sizeof dir)) nc = uad_configs(dir, c, 8, &act);
             int k = nc > 1 ? devset_slot(key, 0) : -1;
             if (k >= 0 && devset[k].usbcfg > 0) want = devset[k].usbcfg;
@@ -310,13 +311,13 @@ static int usb_configs(char *note, size_t n)
         }
         l = e ? e + 1 : NULL;
     }
-    if (moved) /* its cards back (a moment: the interface is set up again) before anything lists them */
-        for (int i = 0; i < 30; i++) {
+    if (moved) /* its cards back, every one there was (a moment: the interface is set up again), before anything lists them */
+        for (int i = 0; i < 40; i++) {
             usleep(100000);
             int k = 0;
             FILE *g = fopen("/proc/asound/cards", "r");
             if (g) { while (fgets(t, sizeof t, g)) k += strstr(t, "USB-Audio") != NULL; fclose(g); }
-            if (k && i >= 5) break;
+            if (k >= cards && i >= 5) break;
         }
     return moved;
 }
@@ -663,6 +664,19 @@ static int native_channels(const char *dev, int capture, char *rates, int n, int
 
 /* an interface's identity for its settings (uadev.h: "0926:0206", the same whatever ALSA calls it), and its
  * ALSA id (what audio.txt used before 0.7); "" if none */
+/* an ALSA id many products share ("Device", "Audio_1"...): no older entry is taken by it (it could be another one's) */
+static int generic_id(const char *id)
+{
+    static const char *const G[] = {"Device", "Audio", "Codec", "Card", "Interface", "Headset", "Headphones", "Microphone",
+                                    "Speaker", "Adapter", "Set", "USB", "Generic", "Default", "Sound", "Microphon"};
+    size_t l = strlen(id);
+    const char *u = strrchr(id, '_');
+    if (u && u[1] && strspn(u + 1, "0123456789") == strlen(u + 1)) l = (size_t)(u - id); /* ("Device_1": a second one) */
+    for (size_t i = 0; i < sizeof G / sizeof G[0]; i++)
+        if (strlen(G[i]) == l && !strncasecmp(id, G[i], l)) return 1;
+    return 0;
+}
+
 static void dev_ids(const char *dev, char *key, char *id)
 {
     int usb, card = card_of(dev, &usb);
@@ -678,7 +692,7 @@ static int same_dev(char *stored, size_t n, const char *key, const char *id)
 {
     if (!*stored) return 0;
     if (*key && !strcmp(stored, key)) return 1;
-    if (*id && !strcmp(stored, id)) {
+    if (*id && !(*key && generic_id(id)) && !strcmp(stored, id)) { /* (a name many share: its key alone) */
         if (*key) snprintf(stored, n, "%s", key);
         return 1;
     }
@@ -1055,7 +1069,7 @@ static int follow_rate(void)
 
 static void follow(int force)
 {
-    if (rate_device && follow_rate()) force = 1;
+    if (rate_device && follow_rate()) buffer_for(pick(0)), matched_period = 0, force = 1; /* (the new interface's own buffer, at the new rate) */
     {
         const char *o = pick(0), *i = cfg.no_input ? NULL : pick(1);
         if (duplex_wanted(o, i)) {

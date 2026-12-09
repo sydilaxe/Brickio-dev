@@ -4,6 +4,7 @@
 
 **Taking it into an app:** nothing to change.
 
+- From the review before release: an interface plugged in at another rate (UA_RATE_DEVICE) gets its own buffer; PipeWire is asked to let go of an interface whichever of its PCM devices it holds; every-channel input through SDL keeps room for 4096-frame buffers (8 channels: 16384 frames); a Probe run that didn't compare the drivers keeps the driver chosen for the interface before; an older setting under a name many interfaces share ("Device", "Audio") isn't given to another interface; after a USB configuration change, every USB card is waited for; a PipeWire device with a ':' in its name no longer ends wpctl's list
 - The Probe app no longer quits at once when opened from the MustardOS menu: the menu passes the launcher its own arguments, which the launcher handed on and the probe refused. The launcher keeps them for the log only, and the probe ignores arguments it doesn't know. `probe.log` now says how far startup got, and names the step if the probe crashes.
 - The Probe, after its first runs on the Brick (a bluebox and an RK006):
   - each interface's runs are its own: the best setting for one interface is no longer tried on the next;

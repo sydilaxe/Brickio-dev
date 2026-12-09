@@ -500,7 +500,7 @@ size_t pr_apply_settings(const char *text, const char *card, const char *key, in
 #define PUT(...) do { if (w < n) { int k_ = snprintf(out + w, n - w, __VA_ARGS__); if (k_ > 0) w += (size_t)k_; if (w >= n) w = n - 1; } } while (0)
     /* the interface's lines, by its key (0.7) or by its ALSA id (before: dropped, written again by key) */
     static const char *const KIND[] = {"auto@", "buffer@", "periods3@", "driver@", "usbconfig@"};
-    int had_auto = 0;
+    int had_auto = 0, had_drv = 0;
     for (const char *l = text ? text : ""; *l;) {
         const char *e = strchr(l, '\n');
         size_t len = e ? (size_t)(e - l) : strlen(l);
@@ -516,11 +516,15 @@ size_t pr_apply_settings(const char *text, const char *card, const char *key, in
                        ((size_t)(eq - who) == strlen(card) && !strncmp(who, card, strlen(card)))))
                 kind = k;
         }
-        if (kind == 0) {
+        if (kind == 3 && driver < 0) { /* (a driver chosen before, by this run not compared: kept, by key) */
+            const char *v = strchr(line, '=') + 1;
+            if (!had_drv) PUT("driver@%s=%s\n", key, v);
+            had_drv = 1;
+        } else if (kind == 0) {
             if (!had_auto) PUT("auto@%s=%d\n", key, frames);
             had_auto = 1;
         } else if (kind == 1) PUT("buffer@%s=%d\n", key, frames);
-        else if (kind < 0 && *line) PUT("%s\n", line); /* (periods3, driver, usbconfig: written again below, if wanted) */
+        else if (kind < 0 && *line) PUT("%s\n", line); /* (periods3, usbconfig, a driver this run compared: written again below, if wanted) */
         if (!e) break;
         l = e + 1;
     }
