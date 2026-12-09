@@ -312,6 +312,7 @@ struct PrEngine {
     float loop_thr;
     double loop_ms;
     int app_way[2], base_rate, hung, confirms;
+    int first; /* this card's first run: the runs before it are another card's */
     int choice; /* index of the confirmed run (-1 none) */
     int safer;
     char unf[32][160];
@@ -686,9 +687,10 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
             r->state = PR_FROZE_BEFORE;
             snprintf(r->err, sizeof r->err, "the last probe started this run and never ended it: the Brick froze or was turned off");
         }
-    if (r->risky && !e->o.risky && phase != S_RISKY && r->state == PR_WAIT) {
+    if (r->risky && phase != S_RISKY && r->state == PR_WAIT) { /* (allowed or not: never before the report) */
         r->state = PR_SKIPPED;
-        snprintf(r->err, sizeof r->err, "below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)");
+        snprintf(r->err, sizeof r->err, e->o.risky ? "below one USB packet on a full-speed interface: can freeze the Brick (run last, after the report)"
+                                                   : "below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)");
     }
     e->nruns++;
     return r;
@@ -696,11 +698,19 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
 
 static int ways_started(const PrEngine *e, int driver, int way)
 {
-    for (int i = 0; i < e->nruns; i++)
+    for (int i = e->first; i < e->nruns; i++)
         if (e->runs[i].phase == S_WAYS + (driver != e->drv_app ? S_DRV_RUNS - S_WAYS : 0) && e->runs[i].driver == driver && e->runs[i].way == way &&
             e->runs[i].state == PR_DONE)
             return 1;
     return 0;
+}
+
+/* pr_pick over this card's runs only: the index into all the runs (-1 none) */
+static int pick(const PrEngine *e, int driver, int way, int rate, int *safer)
+{
+    int n = e->nruns - e->first, sf = -1, b = pr_pick(e->runs + e->first, n, driver, way, rate, safer ? &sf : NULL);
+    if (safer) *safer = sf < 0 ? -1 : e->first + sf;
+    return b < 0 ? -1 : e->first + b;
 }
 
 /* the way the apps take on this driver: the first that starts of hw: linked, plughw linked, plughw */
@@ -876,6 +886,33 @@ static int set_driver(PrEngine *e, int want)
 
 static void write_report(PrEngine *e);
 
+/* a hw: way that wouldn't start on the newer driver: once more with the driver's debug messages on, so the
+ * report says why. 1 if one was added */
+static int diag(PrEngine *e, int ways_phase, int phase)
+{
+    PrCard *c = card(e);
+    if (e->drv_now != 1 || !c) return 0;
+    for (int i = e->first, n0 = e->nruns; i < n0; i++) {
+        PrRun *r = e->runs + i;
+        if (r->phase == ways_phase && r->driver == 1 && (r->way == DX_WAY_HW_LINKED || r->way == DX_WAY_HW) && r->state == PR_FAILED) {
+            PrRun *d = add(e, r->way, r->rate, 128, 2, 2, phase);
+            if (d) d->debug = 1;
+            return d != NULL;
+        }
+    }
+    return 0;
+}
+
+/* hw: unlinked, where it starts and the apps' way is another: the low-latency playback candidate on the newer
+ * driver (writei, no plug layer), its sizes too */
+static void hw_sizes(PrEngine *e, int w, int R, int s, int phase)
+{
+    if (w == DX_WAY_HW || !ways_started(e, e->drv_now, DX_WAY_HW)) return;
+    static const int F[] = {128, 64, 32};
+    for (int i = 0; i < 3; i++)
+        for (int p = 2; p <= 3; p++) add(e, DX_WAY_HW, R, F[i], p, s, phase);
+}
+
 /* ---------------------------------------------------------------- planning: each stage's runs */
 static void plan(PrEngine *e)
 {
@@ -892,7 +929,14 @@ static void plan(PrEngine *e)
         case S_INIT: {
             e->base_rate = c->rate_ok[1] || c->num < 0 ? 48000 : c->rate_ok[0] ? 44100 : 48000;
             e->drv_app = e->drv_now = c->driver < 0 ? 0 : c->driver;
-            e->loop = 0, e->loop_thr = 0.02f, e->loop_ms = 0, e->confirms = 0, e->choice = e->safer = -1, e->hung = 0;
+            e->loop = 0, e->loop_thr = 0.02f, e->loop_ms = 0, e->confirms = 0, e->choice = e->safer = -1;
+            e->first = e->nruns;
+            if (!c->has_play || !c->has_cap) { /* (a MIDI-only interface, or one way only): no duplex to run */
+                pr_printf(&e->summary, "%s has %s: what it is, no runs.\n", c->id,
+                          c->has_play ? "output only" : c->has_cap ? "input only" : "no audio (MIDI only?)");
+                e->stage = S_REPORT;
+                continue;
+            }
             if (c->num >= 0) {
                 char note[200];
                 rts_usb_awake_kept(c->num, tune_remember);
@@ -930,19 +974,8 @@ static void plan(PrEngine *e)
             continue;
         }
         case S_DIAG: {
-            /* a hw: way that wouldn't start on the newer driver: once more with the driver's debug messages on,
-             * so the report says why */
             int n0 = e->nruns;
-            if (e->drv_now == 1)
-                for (int i = 0; i < n0; i++) {
-                    PrRun *r = e->runs + i;
-                    if (r->phase == S_WAYS && !strcmp(r->card, c->id) && r->driver == 1 && (r->way == DX_WAY_HW_LINKED || r->way == DX_WAY_HW) &&
-                        r->state == PR_FAILED) {
-                        PrRun *d = add(e, r->way, R, 128, 2, 2, S_DIAG);
-                        if (d) d->debug = 1;
-                        break;
-                    }
-                }
+            diag(e, S_WAYS, S_DIAG);
             e->app_way[e->drv_now] = app_way(e, e->drv_now);
             if (e->nruns > n0) return;
             continue;
@@ -955,6 +988,7 @@ static void plan(PrEngine *e)
             int n0 = e->nruns;
             for (int i = 0; i < nf; i++)
                 for (int p = 2; p <= 3; p++) add(e, w, R, F[i], p, s, S_SIZES);
+            hw_sizes(e, w, R, s, S_SIZES);
             if (e->nruns > n0) return;
             continue;
         }
@@ -988,24 +1022,27 @@ static void plan(PrEngine *e)
             add(e, DX_WAY_HW, R, 128, 2, s, S_DRV_RUNS);
             add(e, DX_WAY_HW_LINKED, R, 128, 2, s, S_DRV_RUNS);
             if (e->nruns > n0) { e->stage = S_DRV_RUNS; /* again: the sizes once the ways are known */ return; }
+            if (diag(e, S_DRV_RUNS, S_DRV_RUNS)) { e->stage = S_DRV_RUNS; return; }
             int w = e->app_way[e->drv_now] = app_way(e, e->drv_now);
             if (w) {
                 static const int FQ[] = {128, 64, 32}, FF[] = {256, 128, 64, 32};
                 const int *F = e->o.quick ? FQ : FF, nf = e->o.quick ? 3 : 4;
                 for (int i = 0; i < nf; i++)
                     for (int p = 2; p <= 3; p++) add(e, w, R, F[i], p, s, S_DRV_RUNS);
-                if (e->nruns > n0) { e->stage = S_DRV_RUNS; return; }
             }
+            hw_sizes(e, w, R, s, S_DRV_RUNS);
+            if (e->nruns > n0) { e->stage = S_DRV_RUNS; return; }
             continue;
         }
         case S_DRV_BACK:
             if (!set_driver(e, e->drv_app)) pr_printf(&e->summary, "Couldn't move %s back to its driver: restart the Brick before using it.\n", c->id);
             continue;
         case S_CONFIRM: {
+            if (e->hung) continue;
             if (e->drv_now != e->drv_app) set_driver(e, e->drv_app);
             int w = e->app_way[e->drv_app];
             int sf, b;
-            pr_pick(e->runs, e->nruns, e->drv_app, w, R, &sf);
+            pick(e, e->drv_app, w, R, &sf);
             /* the last confirmation: passed (that's the choice), or failed (that one rejected: try the next) */
             for (int i = e->nruns - 1; i >= 0; i--) {
                 PrRun *r = e->runs + i;
@@ -1019,7 +1056,7 @@ static void plan(PrEngine *e)
                 break;
             }
             if (e->choice >= 0 || e->confirms >= 3 || e->stopping) continue;
-            b = pr_pick(e->runs, e->nruns, e->drv_app, w, R, &sf);
+            b = pick(e, e->drv_app, w, R, &sf);
             if (b < 0) continue;
             PrRun want = e->runs[b];
             e->confirms++;
@@ -1028,7 +1065,11 @@ static void plan(PrEngine *e)
             continue;
         }
         case S_REPORT:
-            if (e->drv_now != e->drv_app) set_driver(e, e->drv_app);
+            /* (stuck: a driver change would wait on the stuck device for ever: left as it is till a restart) */
+            if (e->drv_now != e->drv_app && !e->hung) set_driver(e, e->drv_app);
+            if (e->hung)
+                pr_printf(&e->summary, "A run got stuck in the kernel: nothing more was run. Restart the Brick before using %s%s.\n", c->id,
+                          e->drv_now != e->drv_app ? " (it's still on the other driver)" : "");
             write_report(e);
             continue;
         case S_RISKY: {
@@ -1047,7 +1088,7 @@ static void plan(PrEngine *e)
         }
         case S_CARD_DONE:
             if (e->o.risky) write_report(e); /* (again, with the risky runs) */
-            if (e->ci + 1 < e->ncards && !e->stopping) {
+            if (e->ci + 1 < e->ncards && !e->stopping && !e->hung) {
                 e->ci++, e->stage = S_INIT;
                 continue;
             }
@@ -1114,7 +1155,7 @@ static void write_report(PrEngine *e)
     /* the other driver */
     for (int d = 0; d < 2; d++) {
         if (d == e->drv_app) continue;
-        int sf2, bo = pr_pick(e->runs, e->nruns, d, 0, e->base_rate, &sf2);
+        int sf2, bo = pick(e, d, 0, e->base_rate, &sf2);
         if (bo >= 0 && e->choice >= 0) {
             double a = pr_score(e->runs + e->choice), o2 = pr_score(e->runs + bo);
             pr_printf(s, "The %s driver: best %d x %d (%s), %.1f ms%s.\n", d ? "newer" : "built-in", e->runs[bo].frames, e->runs[bo].periods,

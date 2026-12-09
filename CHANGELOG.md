@@ -5,6 +5,12 @@
 **Taking it into an app:** nothing to change.
 
 - The Probe app no longer quits at once when opened from the MustardOS menu: the menu passes the launcher its own arguments, which the launcher handed on and the probe refused. The launcher keeps them for the log only, and the probe ignores arguments it doesn't know. `probe.log` now says how far startup got, and names the step if the probe crashes.
+- The Probe, after its first runs on the Brick (a bluebox and an RK006):
+  - each interface's runs are its own: the best setting for one interface is no longer tried on the next;
+  - an interface without both audio input and output (MIDI only, say) is described, and not run;
+  - risky runs (below one USB packet) always come last, after the report, even when allowed;
+  - after a run gets stuck in the kernel, the probe no longer changes the driver (that waited on the stuck device and froze the Brick): it writes the report and stops;
+  - on the newer driver, when hw: linked won't start, the debug re-run now happens when that driver is the one compared too, and the buffer sizes of hw: unlinked (the low-latency candidate) are run when it starts.
 
 - **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
   line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:
