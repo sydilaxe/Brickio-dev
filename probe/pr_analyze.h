@@ -157,8 +157,12 @@ int pr_fixed_delay(const PrRun *runs, int n, int driver, double *med, double *mn
 
 /* ---------------------------------------------------------------- the journal */
 /* the lines: "start <key>" before a run, "end <key> <state>" after. Given the journal's text, the keys started
- * and never ended (the Brick froze, or the probe was killed, during them), up to max, each n long */
+ * and never ended (the Brick froze, or the probe was killed, during them), or ended stuck in the kernel (state
+ * PR_HUNG: the Brick needed restarting), up to max, each n long */
 int pr_journal_unfinished(const char *text, char keys[][160], int max);
+/* 1 when one of the journal's unfinished (or stuck) runs is on this card and driver, at a size of at least one
+ * USB packet: that driver froze the Brick with the card (a risky size below a packet doesn't count) */
+int pr_froze_driver(char keys[][160], int n, const char *card, int driver);
 
 /* ---------------------------------------------------------------- an app's audio.txt */
 /* text (an audio.txt, possibly empty) with auto@<card>=frames set (AUTO starts there), a buffer@<card> that

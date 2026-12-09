@@ -178,6 +178,14 @@ int main(void)
     char keys[8][160];
     int u = pr_journal_unfinished(j, keys, 8);
     CHECK(u == 1 && !strcmp(keys[0], "desktop|new|hw: linked|48000|32x2"), "the run never ended (%d: %s)", u, u ? keys[0] : "");
+    {
+        const char *jh = "start desktop|new|hw:|48000|128x2\nend desktop|new|hw:|48000|128x2 5\nstart desktop|built-in|hw:|48000|32x2\n";
+        char hk[8][160];
+        int h = pr_journal_unfinished(jh, hk, 8);
+        CHECK(h == 2 && !strcmp(hk[0], "desktop|new|hw:|48000|128x2"), "a run stuck in the kernel counts as a freeze (%d)", h);
+        CHECK(pr_froze_driver(hk, h, "desktop", 1) && !pr_froze_driver(hk, h, "desktop", 0) && !pr_froze_driver(hk, h, "other", 1),
+              "the newer driver froze with desktop; the built-in only at a risky size");
+    }
     CHECK(pr_journal_unfinished("", keys, 8) == 0 && pr_journal_unfinished(NULL, keys, 8) == 0, "no journal: nothing");
 
     /* ---- audio.txt */

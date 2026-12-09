@@ -452,7 +452,9 @@ int pr_journal_unfinished(const char *text, char keys[][160], int max)
             /* "end <key> <state>": the key is everything up to the last space */
             char *sp = strrchr(line + 4, ' ');
             if (sp) *sp = 0;
-            for (int i = 0; i < k; i++)
+            /* stuck in the kernel (PR_HUNG): the Brick had to be restarted, as after a freeze: kept */
+            int hung = sp && atoi(sp + 1) == PR_HUNG;
+            for (int i = 0; i < k && !hung; i++)
                 if (!strcmp(keys[i], line + 4)) {
                     memmove(keys[i], keys[i + 1], (size_t)(k - i - 1) * 160);
                     k--;
@@ -463,6 +465,26 @@ int pr_journal_unfinished(const char *text, char keys[][160], int max)
         l = e + 1;
     }
     return k;
+}
+
+int pr_froze_driver(char keys[][160], int n, const char *card, int driver)
+{
+    char pre[100];
+    int pn = snprintf(pre, sizeof pre, "%s|%s|", card, driver ? "new" : "built-in");
+    for (int i = 0; i < n; i++) {
+        if (strncmp(keys[i], pre, (size_t)pn)) continue;
+        /* "<card>|<driver>|<way>|<rate>|<frames>x<periods>": a risky size (below one USB packet) doesn't count */
+        const char *r = strrchr(keys[i], '|');
+        int frames = r ? atoi(r + 1) : 0, rate = 0;
+        if (r) {
+            const char *q = r - 1;
+            while (q > keys[i] && *q != '|') q--;
+            rate = atoi(q + 1);
+        }
+        if (rate > 0 && frames > 0 && frames * 1000 < rate) continue;
+        return 1;
+    }
+    return 0;
 }
 
 /* ---------------------------------------------------------------- an app's audio.txt */

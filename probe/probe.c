@@ -86,7 +86,7 @@ static int cli(PrOptions *o, int inventory_only, int forget, int apply)
     fputs(pr_inventory_text(e), stdout);
     char unf[32][160];
     int nu = pr_unfinished(e, unf, 32);
-    for (int i = 0; i < nu; i++) printf("NOTE: a probe before this one started '%s' and never ended it: skipped (--forget to try again)\n", unf[i]);
+    for (int i = 0; i < nu; i++) printf("NOTE: a probe before this one started '%s' and never ended it (or it got stuck): skipped (--forget to try again)\n", unf[i]);
     if (!n) { printf("\nNo USB audio interface found.\n"); pr_free_engine(e); return 1; }
     if (inventory_only) { pr_free_engine(e); return 0; }
     printf("\n");
@@ -231,7 +231,7 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
         row++;
         text(1, row++, C_BAD, "A probe before this one never finished %d run%s (the Brick froze?):", nu, nu == 1 ? "" : "s");
         for (int i = 0; i < nu && i < 3; i++) text(3, row++, C_BAD, "%s", unf[i]);
-        text(3, row++, C_DIM, "they're skipped this time (Y forgets them)");
+        text(3, row++, C_DIM, "they're skipped, and a driver they froze isn't tried (Y forgets them)");
     }
     row++;
     text(1, row++, C_HI, "Settings");

@@ -708,7 +708,7 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     for (int i = 0; i < e->nunf; i++)
         if (!strcmp(e->unf[i], key)) {
             r->state = PR_FROZE_BEFORE;
-            snprintf(r->err, sizeof r->err, "the last probe started this run and never ended it: the Brick froze or was turned off");
+            snprintf(r->err, sizeof r->err, "a probe before this one froze the Brick on this run (or it got stuck in the kernel, or the Brick was turned off)");
         }
     if (r->risky && phase != S_RISKY && r->state == PR_WAIT) { /* (allowed or not: never before the report) */
         r->state = PR_SKIPPED;
@@ -1067,6 +1067,13 @@ static void plan(PrEngine *e)
         }
         case S_DRV_TO: {
             if (!e->o.drivers || c->num < 0 || geteuid() != 0) { e->stage = S_CONFIRM; continue; }
+            if (pr_froze_driver(e->unf, e->nunf, c->id, !e->drv_app)) {
+                /* a run on it froze the Brick (or got stuck in the kernel) before: not even loaded this time */
+                pr_printf(&e->summary, "The %s driver froze the Brick with %s last time: not tried this time (Y on the home screen, or --forget, to try it again).\n",
+                          e->drv_app ? "built-in" : "newer", c->id);
+                e->stage = S_CONFIRM;
+                continue;
+            }
             if (!kd_loaded() && (!find_ko(e) || kd_load(e->ko) != 0)) { e->stage = S_CONFIRM; continue; }
             if (!set_driver(e, !e->drv_app)) {
                 pr_printf(&e->summary, "Couldn't move %s to the %s driver: compared on one driver only.\n", c->id, e->drv_app ? "built-in" : "newer");
