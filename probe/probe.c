@@ -19,6 +19,7 @@
  * writes the choice into the apps' audio.txt, up / down scroll the runs. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +39,23 @@
 #endif
 
 static const char *const APPDIRS[] = {"/mnt/mmc/MUOS/application", "/mnt/sdcard/MUOS/application", ".."};
+
+/* ---------------------------------------------------------------- where it got to (probe.log: the launcher sends our output there) */
+static volatile const char *stage = "starting";
+static void step(const char *s)
+{
+    stage = s;
+    fprintf(stderr, "probe: %s\n", s);
+}
+static void crashed(int sig)
+{
+    char m[200];
+    const char *st = (const char *)stage;
+    int n = snprintf(m, sizeof m, "probe: CRASHED (signal %d, %s) while: %s\n", sig, strsignal(sig), st);
+    if (n > 0) (void)!write(2, m, (size_t)n);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 
 /* ---------------------------------------------------------------- the command line */
 static void run_short(char *o, size_t n, const PrRun *r)
@@ -278,24 +296,44 @@ static void draw_done(PrEngine *e, const Ui *u)
 
 static int app(PrOptions *o)
 {
-    if (sdl_load() < 0) return -1;
+    step("loading SDL");
+    if (sdl_load() < 0) { fprintf(stderr, "probe: SDL2 can't be loaded: %s\n", dlerror()); return -1; }
+    step("starting SDL (video, controllers)");
     if (S.Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) < 0) return -1;
+    step("opening the window");
     SDL_Window *win = S.CreateWindow("BrickIO Probe", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 1024, 768, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_SHOWN);
     if (!win) { S.Quit(); return -1; }
+    step("making the renderer");
     SDL_Renderer *ren = S.CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!ren) ren = S.CreateRenderer(win, -1, 0);
+    if (!ren) fprintf(stderr, "probe: no accelerated renderer (%s): the plain one\n", S.GetError()), ren = S.CreateRenderer(win, -1, 0);
     if (!ren) { S.DestroyWindow(win), S.Quit(); return -1; }
     S.ShowCursor(0);
-    if (S.GetRendererOutputSize(ren, &W, &H) < 0 || W <= 0) W = 1024, H = 768;
+    if (S.GetRendererOutputSize(ren, &W, &H) < 0 || W <= 0 || H <= 0) W = 1024, H = 768;
+    fprintf(stderr, "probe: screen %dx%d\n", W, H);
     SC = H >= 600 ? 2 : 1, CW = 6 * SC, CH = 10 * SC, COLS = W / CW, ROWS = H / CH;
+    step("making the texture");
     SDL_Texture *tex = S.CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
     px = calloc((size_t)W * (size_t)H, 4);
+    if (!tex || !px) {
+        fprintf(stderr, "probe: no texture (%s)\n", tex ? "no memory" : S.GetError());
+        if (tex) S.DestroyTexture(tex);
+        free(px), px = NULL;
+        S.DestroyRenderer(ren), S.DestroyWindow(win), S.Quit();
+        return -1;
+    }
+    step("opening the controllers");
     for (int i = 0; i < S.NumJoysticks(); i++) {
         if (S.IsGameController(i)) S.GameControllerOpen(i);
         else S.JoystickOpen(i);
     }
+    /* the first frame before the inventory: something on the screen at once */
+    fill(0, 0, W, H, C_BG);
+    text(1, 1, C_FG, "BrickIO Probe %s: looking at the USB audio interfaces...", PR_VERSION);
+    S.UpdateTexture(tex, NULL, px, W * 4), S.RenderClear(ren), S.RenderCopy(ren, tex, NULL, NULL), S.RenderPresent(ren);
+    step("the inventory");
     PrEngine *e = pr_new(o);
     pr_inventory(e);
+    step("the home screen");
     Ui u = {0};
     while (!u.quit) {
         SDL_Event ev;
@@ -357,7 +395,10 @@ static int app(PrOptions *o)
                 } else if (b == 5 || b == 7) u.quit = 1;
             }
         }
-        if (u.screen == RUN && !pr_step(e)) u.screen = DONE;
+        if (u.screen == RUN) {
+            stage = "running the tests";
+            if (!pr_step(e)) u.screen = DONE, step("the tests are done");
+        }
         fill(0, 0, W, H, C_BG);
         if (u.screen == HOME) draw_home(e, o, &u);
         else if (u.screen == RUN) draw_run(e);
@@ -378,6 +419,9 @@ static int app(PrOptions *o)
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--run")) return pr_child_main(argv[2]);
+    setvbuf(stdout, NULL, _IOLBF, 0), setvbuf(stderr, NULL, _IONBF, 0); /* (a crash leaves the log whole) */
+    signal(SIGSEGV, crashed), signal(SIGBUS, crashed), signal(SIGILL, crashed), signal(SIGFPE, crashed), signal(SIGABRT, crashed);
+    fprintf(stderr, "probe: brickio-probe %s\n", PR_VERSION);
     PrOptions o = {.quick = 1, .drivers = 1, .dir = "."};
     int use_cli = 0, inv = 0, forget = 0, apply = 0;
     for (int i = 1; i < argc; i++) {
@@ -394,17 +438,22 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--secs") && i + 1 < argc) o.secs = atoi(argv[++i]);
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
-        else {
+        else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--card id] [--secs n] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
-        }
+        } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }
     if (use_cli) {
         o.keep_wifi = 1; /* (over SSH: the network stays) */
         return cli(&o, inv, forget, apply);
     }
     if (app(&o) < 0) {
-        fprintf(stderr, "no screen (SDL: %s): on the command line instead\n", S.GetError ? S.GetError() : "not found");
+        fprintf(stderr, "probe: no screen (SDL: %s)\n", S.GetError ? S.GetError() : "not found");
+        if (!isatty(0)) { /* started from the menu: no tests run blind; what's there, into the log */
+            fprintf(stderr, "probe: started from the menu without a screen: only the inventory (run ./brickio-probe --cli over SSH for the tests)\n");
+            return cli(&o, 1, 0, 0);
+        }
+        fprintf(stderr, "probe: on the command line instead\n");
         o.keep_wifi = 1;
         return cli(&o, 0, forget, apply);
     }

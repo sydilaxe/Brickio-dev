@@ -4,6 +4,8 @@
 
 **Taking it into an app:** nothing to change.
 
+- The Probe app no longer quits at once when opened from the MustardOS menu: the menu passes the launcher its own arguments, which the launcher handed on and the probe refused. The launcher keeps them for the log only, and the probe ignores arguments it doesn't know. `probe.log` now says how far startup got, and names the step if the probe crashes.
+
 - **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
   line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:
   - **the inventory:** the interface's USB descriptors decoded (UAC 1 / 2, clock sources, the output's sync
