@@ -1,5 +1,14 @@
 # Changes
 
+## 0.7.1
+
+**Taking it into an app:** nothing to change.
+
+- The Probe on a multichannel interface:
+  - each run uses the channels the interface carries at that run's rate (an ADAT interface: 8 at 44.1 / 48 kHz, 4 at 88.2 / 96), where it used the most at any rate, and its runs at 96 kHz failed;
+  - each way on the ALSA PCM device with the most channels (uadev.h, as the apps do), not always the first;
+  - the inventory shows each way's channels by rate when they differ, and each run in the report says its channels (and PCM devices, past the first)
+
 ## 0.7.0
 
 **Taking it into an app:** nothing to change.

@@ -154,7 +154,8 @@ typedef struct {
     char card[32];
     int cardnum, driver;     /* driver: 0 built-in, 1 the newer (snd-usb-audio-bk) */
     int way, rate, frames, periods, secs;
-    int ch_in, ch_out;       /* the interface's channels (0 in: playback only) */
+    int ch_in, ch_out;       /* the interface's channels at this rate (0 in: playback only) */
+    int pcm_in, pcm_out;     /* the ALSA PCM device each way (0 the first) */
     int risky;               /* below a full-speed interface's packet: run last, only when allowed */
     int loop;                /* 1: a cable loop is there: clicks sent and timed */
     float min_thr;
