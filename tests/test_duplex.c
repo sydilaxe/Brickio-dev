@@ -54,6 +54,21 @@ int main(void)
     CHECK(dx_whole_period(128, 44100, 48000) == 147, "44.1 on 48 kHz: 128 -> 147 (%lu)", dx_whole_period(128, 44100, 48000));
     CHECK(dx_whole_period(256, 44100, 48000) == 294, "44.1 on 48 kHz: 256 -> 294 (%lu)", dx_whole_period(256, 44100, 48000));
     CHECK(dx_whole_period(147, 44100, 48000) == 147, "147 stays (%lu)", dx_whole_period(147, 44100, 48000));
+    {   /* full speed: from /proc/asound/cards, as the Brick's says it (the bluebox and the RK006 full speed) */
+        const char *cards = " 0 [audiocodec     ]: audiocodec - audiocodec\n"
+                            "                      audiocodec\n"
+                            " 1 [desktop        ]: USB-Audio - 1010music bluebox desktop\n"
+                            "                      1010music 1010music bluebox desktop at usb-sunxi-ehci-1.2, full speed\n"
+                            " 2 [Gen            ]: USB-Audio - Scarlett 2i2\n"
+                            "                      Focusrite Scarlett 2i2 at usb-sunxi-ehci-1.3, high speed\n";
+        CHECK(dx_full_speed_in(cards, "desktop") == 1, "the bluebox: full speed");
+        CHECK(dx_full_speed_in(cards, "Gen") == 0, "a high-speed interface: not");
+        CHECK(dx_full_speed_in(cards, "audiocodec") == 0, "the built-in codec: not");
+        CHECK(dx_full_speed_in(cards, "desk") == 0, "a card id's prefix is not the card");
+        CHECK(dx_full_speed_in(cards, "nothere") == 0 && dx_full_speed_in(NULL, "desktop") == 0, "no such card: not");
+        CHECK(dx_packet_frames(48000) == 64 && dx_packet_frames(44100) == 64 && dx_packet_frames(96000) == 128 &&
+              dx_packet_frames(32000) == 32, "a packet's frames: 64 at 48 / 44.1 kHz, 128 at 96, 32 at 32");
+    }
     CHECK(dx_whole_period(64, 48000, 96000) == 64, "48 on 96 kHz: 64 stays (%lu)", dx_whole_period(64, 48000, 96000));
     CHECK(dx_whole_period(128, 48000, 48000) == 128, "the same rate: as asked (%lu)", dx_whole_period(128, 48000, 48000));
     CHECK(dx_whole_period(128, 44100, 44099) == 128, "no whole period near: as asked (%lu)", dx_whole_period(128, 44100, 44099));

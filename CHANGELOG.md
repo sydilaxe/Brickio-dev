@@ -1,5 +1,22 @@
 # Changes
 
+## 0.6.2
+
+**Taking it into an app:** nothing to change.
+
+- **Full-speed interfaces never run below one USB packet.** A USB 1.1 interface (the 1010music bluebox, the
+  RK006: "full speed" in `/proc/asound/cards`) sends one packet a millisecond, 48 frames at 48 kHz. At 32
+  frames (0.67 ms) a period is shorter than a packet: the bluebox stopped the sound and froze the Brick as it
+  opened. DUPLEX now runs such an interface at a packet's worth at least, as a power of two (64 frames at
+  44.1 / 48 kHz, 128 at 96 kHz), and logs it (`DUPLEX: desktop is a full-speed USB interface (a packet a
+  millisecond): 64 frames a period, not 32`). A high-speed interface keeps 32. (`dx_full_speed_in`,
+  `dx_packet_frames`, new; `test_duplex`.)
+- **`hw:` isn't tried again on a card that wouldn't start on it.** The bluebox refuses the native way at its
+  start every time (`hw: start: Broken pipe`), and each reopen (a new buffer) tried it again: one more open and
+  start of the interface on the newer driver's low-latency path, which had never run on a Brick. Once it has
+  failed at the start on a card, the rest of the run goes straight to `plughw` (`DUPLEX: hw: not tried on
+  desktop again`). A failure in the setup (a format the interface lacks) doesn't count.
+
 ## 0.6.1
 
 **Taking it into an app:** an app that passes brickio's latency to the audio clock while the sound runs
