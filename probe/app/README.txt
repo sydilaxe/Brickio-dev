@@ -29,7 +29,7 @@ Settings
                    Each run also reports: the interface's feedback (the rate it asks for), its clock
                    against the Brick's (ppm), every stall with its time (and whether they're regular),
                    the USB packets themselves (usbmon) and the controller's schedule, if the kernel has them.
-  A bluebox        with the metrics add-on (firmware 1.5.3u, bcdDevice 1.55): every run also reads its
+  A bluebox        with the metrics add-on (patch 1.1.2 + metrics 1.0.1, bcdDevice 1.57): every run also reads its
                    own counters every 0.1 s (its buffers, packets it lost, its engine's load), says
                    for each dropout whether the bluebox lost packets just before it or only after, and
                    writes the run's timeline (every read, every dropout) beside the report.
