@@ -111,6 +111,13 @@ the one built in, with a script that moves an interface between the two: low-lat
 direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. See
 [its README](kmod/snd-usb-audio-bk/README.md).
 
+## The bluebox, from its side
+
+[docs/bluebox.md](docs/bluebox.md) covers the 1010music bluebox desktop (firmware 1.5.2) as a USB
+interface, read from its firmware: its descriptors and the latency it adds itself, ~9.5 ms of the round
+trip. An unofficial firmware patch that brings that down to ~5.5 ms is in its own repository,
+[sydilaxe/1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bluebox-patching-dev).
+
 ## Developing it
 
 `make test` runs the host tests under ASan / UBSan: the ring against jitter, bursts, drift and stalls;
