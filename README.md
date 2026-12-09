@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS: one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.6.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.7.0** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -110,6 +110,32 @@ int main(void)
 the one built in, with a script that moves an interface between the two: low-latency playback for brickio's
 direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. See
 [its README](kmod/snd-usb-audio-bk/README.md).
+
+## BrickIO Probe: testing an interface
+
+`probe/` is an app for MustardOS (`BrickIO-Probe.muxapp`, in each release) that tests the USB audio interface
+plugged in and finds the settings that run it best with brickio's apps. It runs the same audio path the apps
+do (`duplex.c`), each test in its own process, with a journal so that a setting that froze the Brick is known
+and skipped next time.
+
+- **What the interface is:** its USB descriptors decoded (UAC 1 or 2, its clock, the output's sync and
+  feedback, terminals, controls, MIDI jacks), its USB speed, which driver has it, what ALSA accepts each way
+  (formats, channels, rates, period and buffer sizes), its mixer controls, MIDI ports; and the Brick around it
+  (kernel, processor, idle states, real-time limits, PipeWire, the USB controllers' interrupts).
+- **What runs:** each way of opening it (`hw:` and `plughw`, linked or not), buffers of 512 down to 32 frames
+  with 2 and 3 periods, 44.1 / 48 / 96 kHz, and the same on the other driver. Each run counts xruns, missed
+  periods and late callbacks, and the kernel's messages during it are kept. A `hw:` way that won't start is
+  run again with the newer driver's debug messages on, so the report says why.
+- **Latency:** a cable from output 1 to input 1 and it's measured, with clicks, as an app passing its input
+  through would have it (converters included); without one it's estimated from what the streams hold.
+- **The choice:** the least latency that ran clean, confirmed by a long run, and a safer one beside it. On
+  the screen, A writes it into every app's `audio.txt` (`auto@<card>=<frames>`).
+- **Risky settings** (32 frames on a USB 1.1 interface, which froze the Brick with the bluebox) are off by
+  default; allowed, they run last, after the report is written.
+
+The report goes to `reports/<card>-<date>.txt` (and a `.csv` of the runs) in the app's folder. Over SSH:
+`./brickio-probe --cli` (`--full`, `--risky`, `--quiet`, `--card <id>`, `--inventory`; see `probe/probe.c`).
+`make app` builds the `.muxapp`; `make probe` runs it on the host against ALSA's null device.
 
 ## Developing it
 

@@ -423,6 +423,7 @@ static int open_streams(const char *dev, int native, unsigned rate, uframes *pp,
  * process (the bluebox refuses it every time, "start: Broken pipe", and each try opens and starts the
  * interface once more, on the newer driver's least-travelled path) */
 static char hw_refused[48];
+static int way_on;    /* DX_WAY_* running */
 static int start_failed; /* attempt(): the failure came at the start (prepare, fill, start), not in the setup */
 
 /* one way of running both: native (hw:) or plughw, the two streams linked (one start) or not. 0, or -1
@@ -512,7 +513,7 @@ int dx_start(const DxConfig *c, char *err, int n)
     periods = c->periods >= 3 ? 3 : 2;
     unsigned rate = c->rate > 0 ? (unsigned)c->rate : 48000u;
     const int real = strncmp(c->card, "pcm:", 4) != 0;
-    if (real && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
+    if (real && !c->any_period && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
         if (cfg.log) cfg.log("AUDIO", "DUPLEX: %s is a full-speed USB interface (a packet a millisecond): %d frames a period, not %d",
                              c->card, dx_packet_frames(rate), cfg.frames);
         cfg.frames = dx_packet_frames(rate);
@@ -521,21 +522,23 @@ int dx_start(const DxConfig *c, char *err, int n)
      * linked (both started at once, on the interface's one clock), then not (some interfaces won't start a
      * linked pair: the 1010music bluebox's input starts tens of ms after its output). The first that starts
      * is kept, and what the others said goes to the log */
-    static const struct { int native, link; } ways[] = {{1, 1}, {0, 1}, {0, 0}};
+    static const struct { int native, link, way; } ways[] = {{1, 1, DX_WAY_HW_LINKED}, {0, 1, DX_WAY_PLUG_LINKED}, {0, 0, DX_WAY_PLUG}, {1, 0, DX_WAY_HW}};
+    const unsigned nways = c->way ? 4 : 3; /* hw: not linked only when asked for */
     char why[400] = "";
     size_t wl = 0;
     int ok = 0;
-    const int skip_hw = real && *hw_refused && !strcmp(hw_refused, c->card);
+    const int skip_hw = real && !c->way && *hw_refused && !strcmp(hw_refused, c->card);
     if (c->native && skip_hw && cfg.log) cfg.log("AUDIO", "DUPLEX: hw: not tried on %s again (it wouldn't start earlier)", c->card);
-    for (unsigned k = c->native && !skip_hw ? 0 : 1; k < sizeof ways / sizeof ways[0] && !ok; k++) {
+    for (unsigned k = c->way || (c->native && !skip_hw) ? 0 : 1; k < nways && !ok; k++) {
         char e1[200] = "";
-        if (attempt(&cfg, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1; break; }
+        if (c->way && ways[k].way != c->way) continue; /* only the one asked for, native or not */
+        if (attempt(&cfg, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1, way_on = ways[k].way; break; }
         if (real && ways[k].native && start_failed) snprintf(hw_refused, sizeof hw_refused, "%s", c->card);
         if (wl < sizeof why)
             wl += (size_t)snprintf(why + wl, sizeof why - wl, "%s%s%s: %s", wl ? "; " : "", ways[k].native ? "hw" : "plughw",
                                    ways[k].link ? "" : " not linked", e1);
     }
-    if (!ok) { snprintf(err, (size_t)n, "%s", why); return -1; }
+    if (!ok) { snprintf(err, (size_t)n, "%s", *why ? why : "no such way"); return -1; }
     if (*why && cfg.log) cfg.log("AUDIO", "DUPLEX: before this way, %s", why);
     atomic_store(&run, 1), atomic_store(&alive, 1);
     if (pthread_create(&thr, NULL, loop, NULL) == 0) thr_on = 1;
@@ -574,6 +577,18 @@ int dx_alive(void) { return atomic_load(&alive); }
 int dx_native(void) { return native_on; }
 int dx_resampling(void) { return resampling; }
 int dx_frames(void) { return frames; }
+int dx_linked(void) { return linked; }
+int dx_way(void) { return way_on; }
+const char *dx_way_name(int way)
+{
+    switch (way) {
+    case DX_WAY_HW_LINKED: return "hw: linked";
+    case DX_WAY_PLUG_LINKED: return "plughw linked";
+    case DX_WAY_PLUG: return "plughw";
+    case DX_WAY_HW: return "hw:";
+    default: return "auto";
+    }
+}
 unsigned dx_xruns(void) { return atomic_load(&xruns); }
 unsigned dx_periods_done(void) { return atomic_load_explicit(&done, memory_order_relaxed); }
 int dx_held(int *out, int *in)

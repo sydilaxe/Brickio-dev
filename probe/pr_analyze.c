@@ -1,0 +1,499 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The probe's own reasoning: see pr_analyze.h */
+#define _GNU_SOURCE
+#include "pr_analyze.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---------------------------------------------------------------- text */
+void pr_printf(PrBuf *b, const char *fmt, ...)
+{
+    if (!b) return;
+    va_list ap;
+    va_start(ap, fmt);
+    char tmp[1024];
+    int k = vsnprintf(tmp, sizeof tmp, fmt, ap);
+    va_end(ap);
+    if (k < 0) return;
+    char *src = tmp, *big = NULL;
+    if ((size_t)k >= sizeof tmp) {
+        big = malloc((size_t)k + 1);
+        if (!big) return;
+        va_start(ap, fmt);
+        vsnprintf(big, (size_t)k + 1, fmt, ap);
+        va_end(ap);
+        src = big;
+    }
+    if (b->n + (size_t)k + 1 > b->cap) {
+        size_t c = b->cap ? b->cap : 4096;
+        while (c < b->n + (size_t)k + 1) c *= 2;
+        char *s = realloc(b->s, c);
+        if (!s) { free(big); return; }
+        b->s = s, b->cap = c;
+    }
+    memcpy(b->s + b->n, src, (size_t)k + 1);
+    b->n += (size_t)k;
+    free(big);
+}
+
+void pr_free(PrBuf *b)
+{
+    free(b->s);
+    b->s = NULL, b->n = b->cap = 0;
+}
+
+/* ---------------------------------------------------------------- USB descriptors */
+const char *pr_sync_name(int s)
+{
+    switch (s) {
+    case 0: return "no sync type";
+    case 1: return "asynchronous (the interface's own clock)";
+    case 2: return "adaptive (follows the Brick's)";
+    case 3: return "synchronous (the USB frame clock)";
+    default: return "none";
+    }
+}
+
+static const char *term_name(int t)
+{
+    switch (t) {
+    case 0x0101: return "USB streaming";
+    case 0x01ff: return "USB vendor specific";
+    case 0x0200: return "input";
+    case 0x0201: return "microphone";
+    case 0x0202: return "desktop microphone";
+    case 0x0204: return "omni microphone";
+    case 0x0205: return "microphone array";
+    case 0x0300: return "output";
+    case 0x0301: return "speaker";
+    case 0x0302: return "headphones";
+    case 0x0304: return "desktop speaker";
+    case 0x0305: return "room speaker";
+    case 0x0400: return "bidirectional";
+    case 0x0402: return "headset";
+    case 0x0600: return "external";
+    case 0x0601: return "analog connector";
+    case 0x0602: return "digital audio interface";
+    case 0x0603: return "line connector";
+    case 0x0604: return "legacy audio connector";
+    case 0x0605: return "S/PDIF";
+    case 0x0606: return "1394 DA stream";
+    case 0x0700: return "embedded";
+    case 0x0710: return "synthesizer";
+    case 0x0712: return "instrument";
+    default: return t >> 8 == 2 ? "an input kind" : t >> 8 == 3 ? "an output kind" : t >> 8 == 6 ? "an external kind" : "other";
+    }
+}
+
+static int le16(const uint8_t *p) { return p[0] | p[1] << 8; }
+static long le32(const uint8_t *p) { return (long)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24); }
+
+static const char *ep_type(int a)
+{
+    static const char *T[] = {"control", "isochronous", "bulk", "interrupt"};
+    return T[a & 3];
+}
+
+int pr_usb_desc(const uint8_t *d, size_t n, PrBuf *out, PrUsbSum *sum)
+{
+    PrUsbSum z;
+    if (!sum) sum = &z;
+    memset(sum, 0, sizeof *sum);
+    sum->out_sync = sum->in_sync = -1;
+    int count = 0;
+    int cls = -1, sub = -1, alt = 0, eps = 0, iface = -1;
+    int as_ch = 0, as_bits = 0, ep_seen_data = 0;
+    (void)ep_seen_data;
+    int last_data_dir = -1; /* the direction of the data endpoint just seen in this alternate setting */
+    for (size_t i = 0; i + 2 <= n;) {
+        int len = d[i], type = d[i + 1];
+        if (len < 2 || i + (size_t)len > n) {
+            pr_printf(out, "  (a descriptor cut short at byte %zu)\n", i);
+            break;
+        }
+        const uint8_t *p = d + i;
+        count++;
+        switch (type) {
+        case 1: /* device */
+            if (len >= 18) {
+                sum->usb_bcd = le16(p + 2);
+                pr_printf(out, "device: USB %x.%02x, class %d/%d, max packet (ep0) %d, id %04x:%04x, release %x.%02x, %d configuration%s\n",
+                          sum->usb_bcd >> 8, sum->usb_bcd & 0xff, p[4], p[5], p[7], le16(p + 8), le16(p + 10), le16(p + 12) >> 8,
+                          le16(p + 12) & 0xff, p[17], p[17] == 1 ? "" : "s");
+            }
+            break;
+        case 2: /* configuration */
+            if (len >= 9)
+                pr_printf(out, "configuration %d: %d interface%s, %s%s, up to %d mA\n", p[5], p[4], p[4] == 1 ? "" : "s",
+                          p[7] & 0x40 ? "self-powered" : "bus-powered", p[7] & 0x20 ? ", remote wake-up" : "", p[8] * 2);
+            break;
+        case 11: /* interface association */
+            if (len >= 8) pr_printf(out, "  function: interfaces %d-%d, class %d/%d\n", p[2], p[2] + p[3] - 1, p[4], p[5]);
+            break;
+        case 4: /* interface */
+            if (len >= 9) {
+                iface = p[2], alt = p[3], eps = p[4], cls = p[5], sub = p[6];
+                as_ch = as_bits = 0, ep_seen_data = 0, last_data_dir = -1;
+                const char *what = cls == 1 ? (sub == 1 ? "audio control" : sub == 2 ? "audio streaming" : sub == 3 ? "MIDI streaming" : "audio")
+                                   : cls == 3 ? "HID" : cls == 0xff ? "vendor specific" : cls == 0xfe ? "application specific" : "other";
+                pr_printf(out, "  interface %d alt %d: %s (class %d/%d, protocol %d), %d endpoint%s\n", iface, alt, what, cls, sub, p[7], eps,
+                          eps == 1 ? "" : "s");
+                if (cls == 1 && sub == 2 && eps > 0) sum->alt_settings++;
+            }
+            break;
+        case 5: /* endpoint */
+            if (len >= 7) {
+                int addr = p[2], at = p[3], mps = le16(p + 4), iv = p[6];
+                int dir_in = addr & 0x80, sync = (at >> 2) & 3, usage = (at >> 4) & 3;
+                int extra = (mps >> 11) & 3;
+                pr_printf(out, "    endpoint 0x%02x %s %s, %d bytes%s, interval %d", addr, dir_in ? "IN" : "OUT", ep_type(at), mps & 0x7ff,
+                          extra ? (extra == 1 ? " x2" : " x3") : "", iv);
+                if ((at & 3) == 1) {
+                    static const char *U[] = {"data", "feedback", "implicit feedback data", "reserved"};
+                    pr_printf(out, ", %s, %s", sync == 0 ? "no sync" : sync == 1 ? "async" : sync == 2 ? "adaptive" : "sync", U[usage]);
+                }
+                if (len >= 9 && cls == 1 && p[8]) pr_printf(out, ", sync endpoint 0x%02x", p[8]);
+                if (len >= 9 && cls == 1 && p[7]) pr_printf(out, ", refresh %d", p[7]);
+                pr_printf(out, "\n");
+                if (cls == 1 && sub == 2 && (at & 3) == 1) {
+                    if (last_data_dir == 0 && dir_in) { /* a second endpoint in a playback setting: where its clock comes from */
+                        if (usage == 1) sum->out_feedback = 1;
+                        else sum->out_implicit = 1;
+                    } else if (usage != 1) { /* data */
+                        if (dir_in) {
+                            sum->in_sync = sync, sum->in_interval = iv, sum->in_maxpacket = mps & 0x7ff;
+                            if (as_ch > sum->in_ch) sum->in_ch = as_ch, sum->in_bits = as_bits;
+                        } else {
+                            sum->out_sync = sync, sum->out_interval = iv, sum->out_maxpacket = mps & 0x7ff;
+                            if (as_ch > sum->out_ch) sum->out_ch = as_ch, sum->out_bits = as_bits;
+                            if (len >= 9 && p[8]) sum->out_feedback = 1;
+                        }
+                        if (usage == 2) sum->out_implicit = 1; /* this capture's data clocks a playback */
+                        ep_seen_data = 1, last_data_dir = dir_in ? 1 : 0;
+                    }
+                }
+            }
+            break;
+        case 0x24: /* class-specific interface */
+            if (len >= 3 && cls == 1 && sub == 1) { /* audio control */
+                int st = p[2];
+                if (st == 1 && len >= 5) {
+                    int adc = le16(p + 3);
+                    sum->uac = adc >= 0x0200 ? 2 : 1;
+                    pr_printf(out, "    audio control header: UAC %d (%x.%02x)\n", sum->uac, adc >> 8, adc & 0xff);
+                } else if (st == 2 && len >= 8) {
+                    int tt = le16(p + 4);
+                    int ch = sum->uac == 2 ? (len >= 11 ? p[8] : 0) : (len >= 8 ? p[7] : 0);
+                    pr_printf(out, "    input terminal %d: %s (0x%04x), %d channel%s", p[3], term_name(tt), tt, ch, ch == 1 ? "" : "s");
+                    if (sum->uac == 2 && len >= 8) pr_printf(out, ", clock %d", p[7]);
+                    pr_printf(out, "\n");
+                } else if (st == 3 && len >= 9) {
+                    int tt = le16(p + 4);
+                    pr_printf(out, "    output terminal %d: %s (0x%04x), from %d", p[3], term_name(tt), tt, p[7]);
+                    if (sum->uac == 2 && len >= 9) pr_printf(out, ", clock %d", p[8]);
+                    pr_printf(out, "\n");
+                } else if (st == 4) pr_printf(out, "    mixer unit %d\n", len >= 4 ? p[3] : 0);
+                else if (st == 5) pr_printf(out, "    selector unit %d\n", len >= 4 ? p[3] : 0);
+                else if (st == 6 && len >= 6) {
+                    /* the controls of the master channel: UAC1 a bitmap of bControlSize bytes; UAC2 4 bytes, 2 bits each */
+                    long c = sum->uac == 2 ? (len >= 9 ? le32(p + 5) : 0) : (p[5] >= 1 && len >= 7 ? p[6] | (p[5] >= 2 && len >= 8 ? p[7] << 8 : 0) : 0);
+                    int mute = sum->uac == 2 ? (c & 3) != 0 : (c & 1) != 0, vol = sum->uac == 2 ? ((c >> 2) & 3) != 0 : (c & 2) != 0;
+                    pr_printf(out, "    feature unit %d, from %d: %s%s%s\n", p[3], p[4], mute ? "mute " : "", vol ? "volume " : "",
+                              !mute && !vol ? "(per-channel controls only)" : "");
+                } else if (sum->uac == 2 && st == 10 && len >= 8) {
+                    int a = p[4];
+                    static const char *K[] = {"external", "internal, fixed", "internal, variable", "internal, programmable"};
+                    pr_printf(out, "    clock source %d: %s%s\n", p[3], K[a & 3], a & 4 ? ", synchronised to USB's start of frame" : "");
+                    if ((a & 3) == 0) sum->clock_external = 1;
+                    else sum->clock_internal = 1;
+                    if (a & 4) sum->clock_sof = 1;
+                } else if (sum->uac == 2 && st == 11) pr_printf(out, "    clock selector %d\n", len >= 4 ? p[3] : 0);
+                else if (sum->uac == 2 && st == 12) pr_printf(out, "    clock multiplier %d\n", len >= 4 ? p[3] : 0);
+                else if (st == 7 || st == 8 || st == 9) pr_printf(out, "    processing / extension unit %d\n", len >= 4 ? p[3] : 0);
+                else if (sum->uac == 2 && st == 13) pr_printf(out, "    sample rate converter %d\n", len >= 4 ? p[3] : 0);
+            } else if (len >= 3 && cls == 1 && sub == 2) { /* audio streaming */
+                int st = p[2];
+                if (st == 1) {
+                    if (sum->uac == 2 && len >= 16) {
+                        as_ch = p[10];
+                        pr_printf(out, "    stream: terminal %d, format type %d, formats 0x%08lx, %d channel%s\n", p[3], p[5], le32(p + 6), p[10],
+                                  p[10] == 1 ? "" : "s");
+                    } else if (len >= 7)
+                        pr_printf(out, "    stream: terminal %d, delay %d frame%s, format tag 0x%04x\n", p[3], p[4], p[4] == 1 ? "" : "s", le16(p + 5));
+                } else if (st == 2 && len >= 4) {
+                    if (sum->uac == 2 && len >= 6) {
+                        as_bits = p[5];
+                        pr_printf(out, "    format: type %d, %d bytes a sample, %d bits\n", p[3], p[4], p[5]);
+                    } else if (len >= 8) {
+                        as_ch = p[4], as_bits = p[6];
+                        pr_printf(out, "    format: type %d, %d channel%s, %d bytes a sample, %d bits, ", p[3], p[4], p[4] == 1 ? "" : "s", p[5], p[6]);
+                        int nf = p[7];
+                        if (nf == 0 && len >= 14) pr_printf(out, "rates %ld to %ld Hz\n", (long)(p[8] | p[9] << 8 | p[10] << 16), (long)(p[11] | p[12] << 8 | p[13] << 16));
+                        else {
+                            pr_printf(out, "rates");
+                            for (int k = 0; k < nf && 8 + 3 * k + 3 <= len; k++) {
+                                int r = p[8 + 3 * k] | p[9 + 3 * k] << 8 | p[10 + 3 * k] << 16;
+                                pr_printf(out, " %d", r);
+                                int dup = 0;
+                                for (int j = 0; j < sum->nrates; j++) dup |= sum->rates[j] == r;
+                                if (!dup && sum->nrates < 16) sum->rates[sum->nrates++] = r;
+                            }
+                            pr_printf(out, " Hz\n");
+                        }
+                    }
+                }
+            } else if (len >= 3 && cls == 1 && sub == 3) { /* MIDI streaming */
+                int st = p[2];
+                if (st == 2 && len >= 6) {
+                    sum->midi_in_jacks++;
+                    pr_printf(out, "    MIDI in jack %d (%s)\n", p[4], p[3] == 1 ? "embedded" : "external");
+                } else if (st == 3 && len >= 6) {
+                    sum->midi_out_jacks++;
+                    pr_printf(out, "    MIDI out jack %d (%s)\n", p[4], p[3] == 1 ? "embedded" : "external");
+                }
+            }
+            break;
+        case 0x25: /* class-specific endpoint */
+            if (cls == 1 && sub == 2 && len >= 3 && p[2] == 1) {
+                if (sum->uac == 2 && len >= 8)
+                    pr_printf(out, "      (the endpoint: controls 0x%02x, lock delay %d %s)\n", p[4], le16(p + 6),
+                              p[5] == 1 ? "ms" : p[5] == 2 ? "samples" : "units");
+                else if (len >= 7)
+                    pr_printf(out, "      (the endpoint:%s%s lock delay %d %s)\n", p[3] & 1 ? " rate control," : "", p[3] & 2 ? " pitch control," : "",
+                              le16(p + 5), p[4] == 1 ? "ms" : p[4] == 2 ? "samples" : "units");
+            } else if (cls == 1 && sub == 3 && len >= 4 && p[2] == 1)
+                pr_printf(out, "      (MIDI endpoint: %d jack%s)\n", p[3], p[3] == 1 ? "" : "s");
+            break;
+        default: break;
+        }
+        i += (size_t)len;
+    }
+    return count;
+}
+
+/* ---------------------------------------------------------------- the cable loop's latency */
+void prl_init(PrLat *l, int rate, float min_thr, int quiet)
+{
+    memset(l, 0, sizeof *l);
+    l->rate = rate > 0 ? rate : 48000;
+    l->min_thr = min_thr > 0 ? min_thr : 0.02f;
+    l->thr = l->min_thr;
+    l->next_emit = l->rate / 2; /* the first at half a second: the noise measured before it */
+    l->emit_pos = -1;
+    l->quiet = quiet;
+}
+
+static float click_at(int k)
+{
+    const double pi = 3.14159265358979323846;
+    double w = 0.5 - 0.5 * cos(2 * pi * (k + 0.5) / PR_CLICK);
+    return (float)(0.5 * w * sin(2 * pi * (k + 0.5) / PR_CLICK));
+}
+
+void prl_block(PrLat *l, const float *in, int ch_in, float *out, int ch_out, int frames, int64_t inpos)
+{
+    const int64_t noise_from = l->rate / 10, noise_to = l->rate * 4 / 10;
+    /* what came in: the noise before any click; a pending click coming back */
+    for (int i = 0; i < frames && ch_in > 0 && in; i++) {
+        float a = 0.f;
+        for (int c = 0; c < ch_in; c++) {
+            float x = fabsf(in[i * ch_in + c]);
+            if (x > a && x == x) a = x;
+        }
+        const int64_t pos = inpos + i;
+        if (pos >= noise_from && pos < noise_to && a > l->noise) l->noise = a;
+        if (l->emit_pos >= 0 && pos >= l->emit_pos) {
+            if (a > l->thr) {
+                if (l->found < PR_LAT_MAX) l->lat[l->found] = (int)(pos - l->emit_pos);
+                l->found++;
+                if (a > l->peak) l->peak = a;
+                l->emit_pos = -1;
+                /* the rest of this click's tail mustn't be taken for the next: the next is sent well after */
+            } else if (pos - l->emit_pos > l->rate * 3 / 10) l->emit_pos = -1; /* not back in 300 ms: lost */
+        }
+    }
+    if (inpos + frames >= noise_to) {
+        float t = l->noise * 4.f;
+        l->thr = t > l->min_thr ? t : l->min_thr;
+        if (l->thr > 0.1f) l->thr = 0.1f; /* a noisy input: a click at half scale still stands out */
+    }
+    /* what goes out: the rest of a click begun in the last block, or a new one when it's time */
+    if (l->quiet || !out || ch_out <= 0) return;
+    int o = 0;
+    if (l->click_left > 0) {
+        int k0 = PR_CLICK - l->click_left;
+        for (; o < frames && l->click_left > 0; o++, l->click_left--)
+            for (int c = 0; c < ch_out && c < 2; c++) out[o * ch_out + c] += click_at(k0 + o);
+        return;
+    }
+    if (l->emit_pos < 0 && inpos >= l->next_emit && inpos >= noise_to) {
+        l->emit_pos = inpos; /* out[0]: input position inpos */
+        l->sent++;
+        l->next_emit = inpos + l->rate / 2;
+        l->click_left = PR_CLICK;
+        for (o = 0; o < frames && l->click_left > 0; o++, l->click_left--)
+            for (int c = 0; c < ch_out && c < 2; c++) out[o * ch_out + c] += click_at(o);
+    }
+}
+
+static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+int prl_stats(const PrLat *l, double *mn, double *med, double *mx)
+{
+    int n = l->found < PR_LAT_MAX ? l->found : PR_LAT_MAX;
+    *mn = *med = *mx = 0;
+    if (n <= 0) return 0;
+    int v[PR_LAT_MAX];
+    memcpy(v, l->lat, sizeof(int) * (size_t)n);
+    qsort(v, (size_t)n, sizeof v[0], cmp_int);
+    const double k = 1000.0 / l->rate;
+    *mn = v[0] * k, *mx = v[n - 1] * k;
+    *med = (n & 1 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0) * k;
+    return n;
+}
+
+/* ---------------------------------------------------------------- runs */
+const char *pr_state_name(int st)
+{
+    switch (st) {
+    case PR_WAIT: return "waiting";
+    case PR_RUNNING: return "running";
+    case PR_DONE: return "done";
+    case PR_FAILED: return "wouldn't start";
+    case PR_TIMEOUT: return "stopped answering (killed)";
+    case PR_HUNG: return "stuck in the kernel";
+    case PR_SKIPPED: return "skipped";
+    case PR_FROZE_BEFORE: return "froze the Brick last time: skipped";
+    default: return "?";
+    }
+}
+
+static const char *way_short(int w)
+{
+    switch (w) {
+    case 1: return "hw: linked";
+    case 2: return "plughw linked";
+    case 3: return "plughw";
+    case 4: return "hw:";
+    default: return "auto";
+    }
+}
+
+void pr_run_key(const PrRun *r, char *out, size_t n)
+{
+    snprintf(out, n, "%s|%s|%s|%d|%dx%d", r->card, r->driver ? "new" : "built-in", way_short(r->way), r->rate, r->frames, r->periods);
+}
+
+int pr_clean(const PrRun *r)
+{
+    if (r->state != PR_DONE || r->xruns || r->rejected) return 0;
+    if (r->periods_expected && r->periods_done + r->periods_expected / 500 + 1 < r->periods_expected) return 0;
+    if (r->loop && r->sent >= 2 && r->found * 2 < r->sent) return 0;
+    return 1;
+}
+
+double pr_score(const PrRun *r)
+{
+    if (r->loop && r->found > 0) return r->lat_med;
+    return r->est_ms > 0 ? r->est_ms : 1e9;
+}
+
+static int better(const PrRun *a, const PrRun *b)
+{
+    double sa = pr_score(a), sb = pr_score(b);
+    if (fabs(sa - sb) > 0.05) return sa < sb;
+    if (a->late != b->late) return a->late < b->late;
+    return a->frames * a->periods > b->frames * b->periods;
+}
+
+int pr_pick(const PrRun *runs, int n, int driver, int way, int rate, int *safer)
+{
+    int best = -1;
+    for (int i = 0; i < n; i++) {
+        const PrRun *r = runs + i;
+        if ((driver >= 0 && r->driver != driver) || (way && r->way != way) || (rate && r->rate != rate) || !pr_clean(r)) continue;
+        if (best < 0 || better(r, runs + best)) best = i;
+    }
+    if (safer) *safer = best;
+    if (best < 0 || !safer) return best;
+    /* a step more: of the clean runs on the same driver, way and rate that hold more (frames x periods) with
+     * periods no shorter, the one with the least latency: 64 x 3 -> 128 x 2, 128 x 2 -> 128 x 3 */
+    const PrRun *b = runs + best;
+    int pick = -1;
+    for (int i = 0; i < n; i++) {
+        const PrRun *r = runs + i;
+        if (i == best || !pr_clean(r) || r->driver != b->driver || r->way != b->way || r->rate != b->rate) continue;
+        if (r->frames < b->frames || r->frames * r->periods <= b->frames * b->periods) continue;
+        if (pick < 0 || better(r, runs + pick)) pick = i;
+    }
+    *safer = pick >= 0 ? pick : best;
+    return best;
+}
+
+/* ---------------------------------------------------------------- the journal */
+int pr_journal_unfinished(const char *text, char keys[][160], int max)
+{
+    int k = 0;
+    if (!text) return 0;
+    for (const char *l = text; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        char line[256];
+        snprintf(line, sizeof line, "%.*s", (int)(len < sizeof line - 1 ? len : sizeof line - 1), l);
+        if (!strncmp(line, "start ", 6)) {
+            int dup = 0;
+            for (int i = 0; i < k; i++) dup |= !strcmp(keys[i], line + 6);
+            if (!dup && k < max) snprintf(keys[k++], 160, "%.159s", line + 6);
+        } else if (!strncmp(line, "end ", 4)) {
+            /* "end <key> <state>": the key is everything up to the last space */
+            char *sp = strrchr(line + 4, ' ');
+            if (sp) *sp = 0;
+            for (int i = 0; i < k; i++)
+                if (!strcmp(keys[i], line + 4)) {
+                    memmove(keys[i], keys[i + 1], (size_t)(k - i - 1) * 160);
+                    k--;
+                    break;
+                }
+        }
+        if (!e) break;
+        l = e + 1;
+    }
+    return k;
+}
+
+/* ---------------------------------------------------------------- an app's audio.txt */
+size_t pr_apply_settings(const char *text, const char *card, int frames, int periods, char *out, size_t n)
+{
+    size_t w = 0;
+    if (!n) return 0;
+    out[0] = 0;
+#define PUT(...) do { if (w < n) { int k_ = snprintf(out + w, n - w, __VA_ARGS__); if (k_ > 0) w += (size_t)k_; if (w >= n) w = n - 1; } } while (0)
+    char key_auto[64], key_buf[64], key_p3[64];
+    snprintf(key_auto, sizeof key_auto, "auto@%s=", card);
+    snprintf(key_buf, sizeof key_buf, "buffer@%s=", card);
+    snprintf(key_p3, sizeof key_p3, "periods3@%s=", card);
+    int had_auto = 0;
+    for (const char *l = text ? text : ""; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        char line[300];
+        snprintf(line, sizeof line, "%.*s", (int)(len < sizeof line - 1 ? len : sizeof line - 1), l);
+        line[strcspn(line, "\r")] = 0;
+        if (!strncmp(line, key_auto, strlen(key_auto))) {
+            if (!had_auto) PUT("%s%d\n", key_auto, frames);
+            had_auto = 1;
+        } else if (!strncmp(line, key_buf, strlen(key_buf))) PUT("%s%d\n", key_buf, frames);
+        else if (!strncmp(line, key_p3, strlen(key_p3))) { /* written again below, if wanted */
+        } else if (*line) PUT("%s\n", line);
+        if (!e) break;
+        l = e + 1;
+    }
+    if (!had_auto) PUT("%s%d\n", key_auto, frames);
+    if (periods >= 3) PUT("%s%d\n", key_p3, frames);
+#undef PUT
+    return w;
+}

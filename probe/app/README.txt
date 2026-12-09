@@ -1,0 +1,37 @@
+BrickIO Probe
+=============
+
+Tests the USB audio interface plugged into the Brick and finds the settings that run it best with
+the BrickIO apps (Conduit, HI5, Columbia Street, RadioScan...): the lowest latency that runs clean.
+
+Before you start
+  - Turn speakers and headphones down: test clicks are sent to outputs 1-2.
+  - For measured latency, connect a cable from output 1 back to input 1 (otherwise it's estimated).
+  - Quit every other audio app.
+
+On screen
+  up / down     choose a setting        left / right   change it
+  A             start                   B              stop (the report is still written) / quit
+  Y             forget runs that froze the Brick last time (they're skipped otherwise)
+  When done, A writes the best setting into every app's audio.txt (auto@<card>=<frames>).
+
+Settings
+  Mode             quick (about 5 minutes) or full (about 15)
+  Compare drivers  runs it on the built-in driver and on the newer one (snd-usb-audio-bk)
+  Risky settings   off by default: 32 frames on a USB 1.1 (full-speed) interface can freeze the
+                   Brick. On: tried last, after the report is written; a freeze is remembered and
+                   that setting skipped next time.
+  Clicks           off: nothing is sent out (latency estimated only)
+
+What it writes (in this folder)
+  reports/<card>-<date>.txt   everything: the finding, every run, the kernel's messages, the
+                              interface's USB descriptors decoded, what ALSA accepts, its controls
+  reports/<card>-<date>.csv   the runs, one a line
+  probe-journal.txt           which run is going (so a freeze is known next time)
+  probe.log                   the screen's output
+
+Over SSH (no screen needed)
+  ./brickio-probe --cli               the quick test
+  ./brickio-probe --cli --full        the full one
+  ./brickio-probe --inventory         only what's plugged in
+  ./brickio-probe --help              every option

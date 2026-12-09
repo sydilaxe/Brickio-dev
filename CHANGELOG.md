@@ -1,5 +1,37 @@
 # Changes
 
+## 0.7.0
+
+**Taking it into an app:** nothing to change.
+
+- **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
+  line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:
+  - **the inventory:** the interface's USB descriptors decoded (UAC 1 / 2, clock sources, the output's sync
+    type and feedback or implicit feedback, terminals, feature units, MIDI jacks), its speed, the driver on
+    each interface, ALSA's stream files, what ALSA accepts each way (formats, access, channels, rates, period,
+    buffer and periods ranges, flags), its mixer controls with their values, its MIDI ports; and the Brick
+    (kernel, processor and governor, idle states, memory, real-time limits, sound servers, the USB controllers'
+    interrupts and cores, the newer driver's parameters, every USB device and its interfaces' drivers)
+  - **a cable check**, then **the matrix**: the four ways of opening it, 512 to 32 frames with 2 and 3 periods,
+    44.1 / 48 / 96 kHz, the same on the other driver, and the best run long to confirm it. Each run in its own
+    process (a hang or crash takes only that run: killed when it stops answering; stuck in the kernel, the rest
+    of the card's runs are skipped), with xruns, periods missed, late callbacks, the longest gap, how long
+    opening and closing took, whether 5.15's low-latency playback was on, the kernel's messages during it, and
+    the round trip: measured by clicks through a loop cable, or estimated
+  - **why `hw:` won't start:** a native way that fails on the newer driver is run again with its debug
+    messages on (dynamic debug), and what the kernel said goes in the report
+  - **a journal**, written before and after each run (to the card, synced): a run that froze the Brick is
+    known at the next start, skipped, and named; **risky settings** (below a full-speed interface's packet)
+    are off by default, and run last when allowed
+  - **the report** (`reports/<card>-<date>.txt` and `.csv`), the finding on the screen, and A writes the choice
+    into every app's `audio.txt` (`auto@<card>=`, `buffer@<card>=` where there is one, `periods3@<card>=`)
+  - `tests/test_probe.c` (new): the descriptor decoder on a bluebox-like interface and implicit feedback, the
+    click's round trip found to the frame at 32-256 frames and with noise, the pick and the safer pick, the
+    journal, `audio.txt`. `make probe`: the whole probe against ALSA's null device (CI runs it)
+- `DxConfig.way` and `.any_period` (new, at the end: 0 as before): one way of opening only, and a period below a
+  full-speed interface's packet when asked for (the probe's); `dx_linked`, `dx_way`, `dx_way_name`.
+- `kd_give_back` (new): the interfaces from the newer driver back to the built-in one.
+
 ## 0.6.2
 
 **Taking it into an app:** nothing to change.

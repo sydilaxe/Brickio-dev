@@ -98,6 +98,15 @@ int main(void)
     if (system(cmd)) {}
     CHECK(kd_take() == 0, "nothing left to move");
 
+    /* and back (the probe comparing the two): from the new driver to the built-in one */
+    put(D "snd-usb-audio/bind", "");
+    put(D "snd-usb-audio-bk/unbind", "");
+    mk(D "snd-usb-audio-bk/1-1:1.0");
+    mk(D "snd-usb-audio/1-1:1.0"); /* (the kernel, on bind) */
+    n = kd_give_back();
+    CHECK(n == 1 && strstr(get(D "snd-usb-audio-bk/unbind"), "1-1:1.0") && strstr(get(D "snd-usb-audio/bind"), "1-1:1.0"),
+          "given back to the built-in driver (%d: %s)", n, kd_note());
+
     /* on the Brick, with no module file: refused, nothing changes */
     kd_root(NULL);
     CHECK(kd_load("/nonexistent/snd-usb-audio-bk.ko") < 0 && strstr(kd_note(), "built-in driver stays"),

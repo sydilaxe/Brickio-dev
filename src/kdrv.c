@@ -125,12 +125,12 @@ static int write_to(const char *path, const char *s)
     return ok ? 0 : -1;
 }
 
-int kd_take(void)
+/* every interface on driver `from` moved to `to` (one that `to` won't take goes back to `from`) */
+static int move_all(const char *from, const char *to)
 {
-    if (!kd_loaded()) return -1;
     char p[256], names[16][64];
     int n = 0;
-    drv(p, sizeof p, OLD, NULL);
+    drv(p, sizeof p, from, NULL);
     DIR *d = opendir(p);
     if (!d) return 0;
     struct dirent *e;
@@ -141,26 +141,38 @@ int kd_take(void)
     }
     closedir(d);
     if (!n) return 0;
-    /* all off the built-in driver first: its control interface lets its streams go with it */
-    drv(p, sizeof p, OLD, "unbind");
+    /* all off the first driver first: its control interface lets its streams go with it */
+    drv(p, sizeof p, from, "unbind");
     for (int i = 0; i < n; i++) write_to(p, names[i]);
-    /* then each to the new one: the control interface claims its streams and MIDI, which then answer busy */
-    drv(p, sizeof p, NEW, "bind");
+    /* then each to the other: the control interface claims its streams and MIDI, which then answer busy */
+    drv(p, sizeof p, to, "bind");
     for (int i = 0; i < n; i++) write_to(p, names[i]);
     int moved = 0, back = 0;
     struct stat st;
     char q[256];
     for (int i = 0; i < n; i++) {
-        drv(p, sizeof p, NEW, names[i]);
+        drv(p, sizeof p, to, names[i]);
         if (stat(p, &st) == 0) { moved++; continue; }
-        /* the new driver didn't take it: back to the built-in one, never left with none */
-        drv(q, sizeof q, OLD, "bind");
+        /* not taken: back where it was, never left with none */
+        drv(q, sizeof q, from, "bind");
         write_to(q, names[i]);
         back++;
     }
-    snprintf(note, sizeof note, "%d USB interface%s moved to %s%s", moved, moved == 1 ? "" : "s", NEW,
-             back ? ", the rest given back to the built-in driver" : "");
+    snprintf(note, sizeof note, "%d USB interface%s moved to %s%s", moved, moved == 1 ? "" : "s", to,
+             back ? ", the rest given back" : "");
     return moved;
+}
+
+int kd_take(void)
+{
+    if (!kd_loaded()) return -1;
+    return move_all(OLD, NEW);
+}
+
+int kd_give_back(void)
+{
+    if (!kd_loaded()) return -1;
+    return move_all(NEW, OLD);
 }
 
 /* ---------------------------------------------------------------- 5.15's low-latency playback */

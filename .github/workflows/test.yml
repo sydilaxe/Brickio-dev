@@ -15,6 +15,7 @@ jobs:
         run: |
           sudo apt-get update -q && (sudo apt-get install -y -q libasound2t64 || sudo apt-get install -y -q libasound2)
           make test
+          make probe
       - name: Every module for the host and for the Brick (aarch64, glibc 2.28)
         run: |
           pip install ziglang==0.14.1
