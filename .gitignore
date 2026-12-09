@@ -1,1 +1,4 @@
 build/
+# firmware images are never committed
+*.BIN
+*.bin
