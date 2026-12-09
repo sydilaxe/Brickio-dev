@@ -497,3 +497,144 @@ size_t pr_apply_settings(const char *text, const char *card, int frames, int per
 #undef PUT
     return w;
 }
+
+/* ---------------------------------------------------------------- usbmon */
+static int kind_of(char dir, int len)
+{
+    return dir == 'o' ? 0 : len >= 0 && len <= 4 ? 2 : 1;
+}
+
+void pr_usbmon_line(PrUsbmon *m, const char *line, const char *dev, int nominal)
+{
+    /* "<tag> <ts> C Zi:1:004:2 0:1:1234:0 8 0:0:294 0:294:288 ... 2352 = 01020304 ..." */
+    char tag[40], ev[4], addr[40], st[40];
+    unsigned long long ts;
+    int used = 0;
+    if (sscanf(line, "%39s %llu %3s %39s %39s %n", tag, &ts, ev, addr, st, &used) < 5 || strcmp(ev, "C")) return;
+    if (addr[0] != 'Z' || (addr[1] != 'i' && addr[1] != 'o')) return;
+    /* the device: "Zi:B:DDD:E" */
+    const char *a = addr + 3, *colon = strrchr(addr, ':');
+    if (!colon) return;
+    size_t dl = strlen(dev);
+    if (strncmp(a, dev, dl) || a[dl] != ':') return;
+    int ep = atoi(colon + 1);
+    int status = 0, interval = 0, frame = 0, errs = 0;
+    if (sscanf(st, "%d:%d:%d:%d", &status, &interval, &frame, &errs) < 4) errs = 0;
+    const char *p = line + used;
+    int ndesc = 0, k = 0;
+    if (sscanf(p, "%d %n", &ndesc, &k) < 1) return;
+    p += k;
+    int kind = -1;
+    unsigned seen = 0;
+    int lens[8], nl = 0;
+    /* the descriptors usbmon shows (at most 5 of ndesc): status:offset:length */
+    for (;;) {
+        int ds, off, len;
+        if (sscanf(p, "%d:%d:%d %n", &ds, &off, &len, &k) < 3) break;
+        p += k;
+        (void)ds, (void)off; /* (a packet's error is in the URB's count already) */
+        if (nl < 8) lens[nl++] = len;
+        seen++;
+    }
+    if (!seen) return;
+    kind = kind_of(addr[1], lens[0]);
+    m->ok = 1;
+    m->ep[kind] = ep;
+    m->urbs[kind]++;
+    m->pkts[kind] += (unsigned)(ndesc > 0 ? ndesc : 0);
+    m->errs[kind] += (unsigned)(errs > 0 ? errs : 0);
+    for (int i = 0; i < nl; i++) {
+        int L = lens[i];
+        if (m->urbs[kind] == 1 && i == 0) m->len_min[kind] = m->len_max[kind] = L;
+        if (L < m->len_min[kind]) m->len_min[kind] = L;
+        if (L > m->len_max[kind]) m->len_max[kind] = L;
+        if (kind < 2 && nominal > 0) m->len_n[kind][L < nominal ? 0 : L == nominal ? 1 : 2]++;
+    }
+    if (kind == 2) {
+        /* the data: "= 00000c00 ..." (bytes in order); the first packet's value */
+        const char *eq = strstr(p, "= ");
+        if (!eq) eq = strstr(line, " = ");
+        if (eq) {
+            eq += eq[0] == '=' ? 2 : 3;
+            unsigned b[4] = {0};
+            int nb = 0;
+            while (*eq && nb < 4) {
+                if (*eq == ' ') { eq++; continue; }
+                unsigned v;
+                if (sscanf(eq, "%2x", &v) != 1) break;
+                b[nb++] = v, eq += 2;
+            }
+            int L = lens[0];
+            if (nb >= 3 && L >= 3) {
+                double fpp = L >= 4 && nb >= 4 ? (double)(b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) / 65536.0 : (double)(b[0] | b[1] << 8 | b[2] << 16) / 16384.0;
+                if (!m->fb_n || fpp < m->fb_min) m->fb_min = fpp;
+                if (!m->fb_n || fpp > m->fb_max) m->fb_max = fpp;
+                m->fb_n++;
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- /proc's stream file */
+double pr_stream_freq(const char *text, int full_speed, char *fmt, size_t fn)
+{
+    if (fmt && fn) fmt[0] = 0;
+    const char *p = text ? strstr(text, "Playback:") : NULL;
+    if (!p) return 0;
+    const char *end = strstr(p, "Capture:");
+    const char *m = strstr(p, "Momentary freq = ");
+    if (!m || (end && m > end)) return 0;
+    unsigned hz, ip = 0, frac = 0;
+    if (sscanf(m, "Momentary freq = %u Hz (%x.%x)", &hz, &ip, &frac) < 1) return 0;
+    double v = ip || frac ? (ip + frac / 65536.0) * (full_speed ? 1000.0 : 8000.0) : (double)hz;
+    const char *f = strstr(p, "Feedback Format = ");
+    if (fmt && fn && f && (!end || f < end)) {
+        int a = 0, b = 0;
+        if (sscanf(f, "Feedback Format = %d.%d", &a, &b) == 2) snprintf(fmt, fn, "%d.%d", a, b);
+    }
+    return v;
+}
+
+/* ---------------------------------------------------------------- the events, the fixed delay */
+int pr_events_period(const PrRun *r, double *period, double *mean_gap)
+{
+    *period = 0, *mean_gap = 0;
+    int n = r->nev < PR_EVENTS ? r->nev : PR_EVENTS, ng = 0;
+    double sg = 0;
+    for (int i = 0; i < n; i++)
+        if (r->ev_ms[i] > 0) sg += r->ev_ms[i], ng++;
+    if (ng) *mean_gap = sg / ng;
+    if (n < 3) return 0;
+    double s = 0, s2 = 0;
+    int k = 0;
+    for (int i = 1; i < n; i++) {
+        double d = r->ev_t[i] - r->ev_t[i - 1];
+        s += d, s2 += d * d, k++;
+    }
+    double mean = s / k, sd = sqrt(s2 / k - mean * mean > 0 ? s2 / k - mean * mean : 0);
+    if (mean <= 0.05 || sd > mean * 0.15) return 0;
+    *period = mean;
+    return 1;
+}
+
+static int dcmp(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+int pr_fixed_delay(const PrRun *runs, int n, int driver, double *med, double *mn, double *mx)
+{
+    double v[256];
+    int k = 0;
+    for (int i = 0; i < n && k < 256; i++) {
+        const PrRun *r = runs + i;
+        if ((driver >= 0 && r->driver != driver) || !pr_clean(r) || !r->loop || r->found <= 0 || r->lat_med <= 0 || r->held_out < 0 || r->rate <= 0) continue;
+        v[k++] = r->lat_med - (r->held_out + r->held_in) * 1000.0 / r->rate;
+    }
+    *med = *mn = *mx = 0;
+    if (!k) return 0;
+    qsort(v, (size_t)k, sizeof *v, dcmp);
+    *mn = v[0], *mx = v[k - 1], *med = k % 2 ? v[k / 2] : (v[k / 2 - 1] + v[k / 2]) / 2;
+    return k;
+}

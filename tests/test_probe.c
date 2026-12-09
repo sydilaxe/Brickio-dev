@@ -195,6 +195,50 @@ int main(void)
     pr_apply_settings(a, "desktop", 64, 2, tiny, sizeof tiny);
     CHECK(strlen(tiny) == 9, "cut at the buffer's end (%zu)", strlen(tiny));
 
+    /* the firmware's side: /proc's stream file, usbmon's text, the stalls, the fixed delay */
+    {
+        const char *st = "x : USB Audio\n\nPlayback:\n  Status: Running\n    Interface = 1\n    Altset = 1\n    Packet Size = 294\n"
+                         "    Momentary freq = 48001 Hz (0x30.0040)\n    Feedback Format = 10.14\n  Interface 1\n\nCapture:\n  Status: Running\n"
+                         "    Momentary freq = 48000 Hz (0x30.0000)\n";
+        char fmt[16];
+        double hz = pr_stream_freq(st, 1, fmt, sizeof fmt);
+        CHECK(fabs(hz - (48 + 64 / 65536.0) * 1000) < 1e-6 && !strcmp(fmt, "10.14"), "playback's momentary rate %f, format %s", hz, fmt);
+        CHECK(pr_stream_freq("Playback:\n  Status: Stop\n\nCapture:\n    Momentary freq = 48000 Hz (0x30.0000)\n", 1, fmt, sizeof fmt) == 0,
+              "a stopped playback: no rate (not the capture's)");
+        PrUsbmon m;
+        memset(&m, 0, sizeof m);
+        pr_usbmon_line(&m, "ffff8800 100 C Zo:1:004:1 0:1:500:0 8 0:0:288 0:288:294 0:582:288 0:870:288 0:1158:282 2304 >", "1:004", 288);
+        pr_usbmon_line(&m, "ffff8801 200 C Zi:1:004:2 0:1:508:1 8 0:0:288 -18:288:0 0:288:288 0:576:288 0:864:288 2304 = 00000000", "1:004", 288);
+        pr_usbmon_line(&m, "ffff8802 300 C Zi:1:004:1 0:16:512:0 1 0:0:3 3 = 00000c", "1:004", 288);
+        pr_usbmon_line(&m, "ffff8803 400 C Zi:1:004:1 0:16:528:0 1 0:0:3 3 = 10000c", "1:004", 288);
+        pr_usbmon_line(&m, "ffff8804 500 C Zi:1:005:2 0:1:508:0 8 0:0:1 2304 = 00", "1:004", 288);
+        pr_usbmon_line(&m, "ffff8805 600 S Zi:1:004:2 -115:1:508 8 -18:0:294 2352 <", "1:004", 288);
+        CHECK(m.ok && m.urbs[0] == 1 && m.pkts[0] == 8 && m.len_min[0] == 282 && m.len_max[0] == 294 && m.len_n[0][2] == 1 && m.len_n[0][1] == 3,
+              "playback packets: %u urbs, %u packets, %d..%d", m.urbs[0], m.pkts[0], m.len_min[0], m.len_max[0]);
+        CHECK(m.urbs[1] == 1 && m.errs[1] == 1 && m.len_min[1] == 0, "capture: an error counted (%u), a short packet (%d)", m.errs[1], m.len_min[1]);
+        CHECK(m.fb_n == 2 && fabs(m.fb_min - 48.0) < 1e-9 && fabs(m.fb_max - (48.0 + 16 / 16384.0)) < 1e-9 && m.ep[2] == 1,
+              "feedback 10.14: %u values, %f..%f", m.fb_n, m.fb_min, m.fb_max);
+
+        PrRun r;
+        memset(&r, 0, sizeof r);
+        for (int i = 0; i < 5; i++) r.ev_t[r.nev] = 2.0f + i * 16.0f, r.ev_ms[r.nev] = 60.0f, r.ev_kind[r.nev++] = 'g';
+        double per, gap;
+        CHECK(pr_events_period(&r, &per, &gap) && fabs(per - 16) < 1e-4 && fabs(gap - 60) < 1e-4, "stalls every 16 s found (%f, %f)", per, gap);
+        r.ev_t[2] = 9.0f;
+        CHECK(!pr_events_period(&r, &per, &gap), "irregular stalls: no period");
+
+        PrRun rr[3];
+        memset(rr, 0, sizeof rr);
+        for (int i = 0; i < 3; i++) {
+            rr[i].state = PR_DONE, rr[i].loop = 1, rr[i].found = rr[i].sent = 29, rr[i].rate = 48000, rr[i].driver = 0;
+            rr[i].held_out = 240 * (i + 1), rr[i].held_in = 0, rr[i].lat_med = 5.0 * (i + 1) + 12.0 + i;
+        }
+        double md, mn, mx;
+        int k = pr_fixed_delay(rr, 3, 0, &md, &mn, &mx);
+        CHECK(k == 3 && fabs(md - 13) < 1e-9 && fabs(mn - 12) < 1e-9 && fabs(mx - 14) < 1e-9, "the fixed delay: %d runs, %f (%f..%f)", k, md, mn, mx);
+        CHECK(pr_fixed_delay(rr, 3, 1, &md, &mn, &mx) == 0, "none on the other driver");
+    }
+
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

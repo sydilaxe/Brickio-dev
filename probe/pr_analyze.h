@@ -64,6 +64,29 @@ void prl_block(PrLat *l, const float *in, int ch_in, float *out, int ch_out, int
 /* the found round trips in ms: min, median, max; 0 if none */
 int prl_stats(const PrLat *l, double *mn, double *med, double *mx);
 
+/* ---------------------------------------------------------------- the interface's packets (usbmon) */
+/* what a second and a half of usbmon's text says of one device: its isochronous packets each way, the
+ * feedback endpoint's values. Kinds: 0 playback data (OUT), 1 capture data (IN), 2 feedback (IN, 4 bytes or
+ * fewer a packet) */
+typedef struct {
+    int ok;                  /* usbmon was there and read */
+    char why[80];            /* else why not */
+    unsigned urbs[3], pkts[3], errs[3];
+    int len_min[3], len_max[3];
+    unsigned len_n[3][3];    /* packet sizes, capture/playback: below nominal, nominal, above (nominal set by the caller) */
+    unsigned fb_n;
+    double fb_min, fb_max;   /* frames a packet (10.14 / 16.16 as read) */
+    int ep[3];               /* the endpoint numbers seen */
+} PrUsbmon;
+/* one line of usbmon's text ("u" format); dev "B:DDD" (bus:device, "1:004") filters; nominal: bytes a packet
+ * at the nominal rate (288 for 48 kHz, 2 x 24 bit) */
+void pr_usbmon_line(PrUsbmon *m, const char *line, const char *dev, int nominal);
+
+/* ---------------------------------------------------------------- /proc/asound/cardN/streamM */
+/* the playback side's momentary rate, Hz (from its "Momentary freq" line, exact: the 16.16 frames a packet),
+ * and its feedback format; 0 when not running or not there. full_speed: a packet a ms, else 8 */
+double pr_stream_freq(const char *text, int full_speed, char *fmt, size_t fn);
+
 /* ---------------------------------------------------------------- a run */
 enum { PR_WAIT, PR_RUNNING, PR_DONE, PR_FAILED, PR_TIMEOUT, PR_HUNG, PR_SKIPPED, PR_FROZE_BEFORE };
 const char *pr_state_name(int st);
@@ -98,7 +121,22 @@ typedef struct {
     float noise, peak;
     char kmsg[1536];         /* the kernel's messages during the run (the parent) */
     int kmsg_lines;
+    /* the interface's own side, sampled while it runs (the firmware's figures) */
+    int full_speed;          /* (asked) a packet a millisecond, not 8 */
+    int deep;                /* (asked) the firmware test: the USB schedule and packets too */
+    int fb_n;                /* samples of the playback rate the driver follows (its feedback), /proc's stream0 */
+    double fb_min, fb_max, fb_mean, fb_sd; /* Hz */
+    char fb_fmt[16];         /* the feedback's format, as the driver read it: "10.14" */
+    double ppm;              /* the frames the callbacks got against the Brick's clock: the interface's clock, ppm (0: not known) */
+    double ppm_secs;         /* over how long */
+    int nev;                 /* dropouts and stalls, in time order (up to PR_EVENTS kept) */
+    unsigned nev_all;
+    float ev_t[32], ev_ms[32]; /* when (s from the start), and how long the gap was (ms; 0 for an xrun seen by count) */
+    char ev_kind[32];        /* 'x' an xrun, 'g' a callback gap over two periods */
+    char sched[1024];        /* the host controller's periodic schedule / bandwidth (debugfs), mid-run */
+    PrUsbmon mon;            /* a second and a half of the interface's packets (usbmon), mid-run */
 } PrRun;
+#define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2" */
 void pr_run_key(const PrRun *r, char *out, size_t n);
 /* ran clean: started, no xrun, every period in (to 0.2 %), and with a loop, most clicks found */
@@ -109,6 +147,13 @@ double pr_score(const PrRun *r);
  * tie, fewer late callbacks, then the bigger buffer), and a safer one: the next bigger buffer or a period more
  * that also ran clean (else the best itself). -1 if none ran clean */
 int pr_pick(const PrRun *runs, int n, int driver, int way, int rate, int *safer);
+
+/* the dropouts and stalls: regular? 1 if there are 3 or more and their spacing is steady (within 15 %): the period
+ * in s; else 0. *mean_gap: the gaps' mean, ms (0 for none) */
+int pr_events_period(const PrRun *r, double *period, double *mean_gap);
+/* the fixed delay: the measured round trip less what the host's buffers held, over the clean measured runs of
+ * runs[0..n) on driver (-1 any): the median and range, ms. The number of runs it's from (0: none) */
+int pr_fixed_delay(const PrRun *runs, int n, int driver, double *med, double *mn, double *mx);
 
 /* ---------------------------------------------------------------- the journal */
 /* the lines: "start <key>" before a run, "end <key> <state>" after. Given the journal's text, the keys started

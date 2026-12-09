@@ -7,6 +7,9 @@
  *       --risky        also what may freeze the Brick (32 frames on a full-speed interface), last
  *       --no-drivers   don't compare the built-in and the newer driver
  *       --quiet        no clicks out (no cable check: latencies estimated, not measured)
+ *       --firmware     the firmware test: 8 runs that matter on both drivers (30 s each, 90 with --full), with
+ *                      the interface's feedback, clock, stalls, USB schedule and packets; named from
+ *                      firmware.txt, compared with the last firmware test
  *       --card <id>    only this card (its ALSA id: "desktop")
  *       --secs <n>     each run's length
  *       --dir <path>   where the reports and the journal go (default: here)
@@ -232,18 +235,21 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     }
     row++;
     text(1, row++, C_HI, "Settings");
-    const char *lab[4] = {"Mode", "Compare drivers", "Risky settings", "Clicks"};
-    char val[4][120];
+    const char *lab[5] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test"};
+    char val[5][120];
     snprintf(val[0], 120, o->quick ? "quick (about 5 minutes)" : "full (about 15 minutes)");
     snprintf(val[1], 120, o->drivers ? "on: the built-in and the newer driver" : "off");
     snprintf(val[2], 120, o->risky ? "ON: 32 frames on full-speed USB too, last (may freeze)" : "off: nothing that may freeze the Brick");
     snprintf(val[3], 120, o->quiet ? "off: latency estimated, nothing sent out" : "on: a cable from output 1 to input 1 measures latency");
-    for (int i = 0; i < 4; i++) {
+    snprintf(val[4], 120, o->firmware ? "ON: 8 runs that matter, both drivers, %s each; feedback, clock, stalls, USB" : "off: the full search for the best setting",
+             o->quick ? "30 s" : "90 s");
+    for (int i = 0; i < 5; i++) {
         if (i == u->sel) fill(0, row * CH, W, CH, C_SEL);
         text(3, row, i == u->sel ? C_HI : C_FG, "%-16s %s", lab[i], val[i]);
         row++;
     }
     row++;
+    if (o->firmware) row += wrapped(1, row, COLS - 2, C_DIM, "The firmware test: name the firmware in firmware.txt beside the app; the report compares it with the last test.", 2) + 1;
     if (!o->quiet) wrapped(1, row, COLS - 2, C_DIM, "Clicks are sent to outputs 1-2: turn speakers and headphones down. With a cable from output 1 back to input 1, each run measures the real round trip.", 3);
     footer("A start   B quit   up/down choose   left/right change   Y forget past runs");
 }
@@ -368,12 +374,13 @@ static int app(PrOptions *o)
             if (b < 0) continue;
             if (u.screen == HOME) {
                 if (b == 0 && u.sel > 0) u.sel--;
-                else if (b == 1 && u.sel < 3) u.sel++;
+                else if (b == 1 && u.sel < 4) u.sel++;
                 else if (b == 2 || b == 3) {
                     if (u.sel == 0) o->quick = !o->quick;
                     else if (u.sel == 1) o->drivers = !o->drivers;
                     else if (u.sel == 2) o->risky = !o->risky;
-                    else o->quiet = !o->quiet;
+                    else if (u.sel == 3) o->quiet = !o->quiet;
+                    else o->firmware = !o->firmware;
                     /* the engine takes the options as it starts: a fresh one with them */
                     pr_free_engine(e), e = pr_new(o), pr_inventory(e);
                 } else if (b == 6) pr_forget(e);
@@ -431,6 +438,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--risky")) o.risky = 1;
         else if (!strcmp(a, "--no-drivers")) o.drivers = 0;
         else if (!strcmp(a, "--quiet")) o.quiet = 1;
+        else if (!strcmp(a, "--firmware")) o.firmware = 1;
         else if (!strcmp(a, "--forget")) forget = 1;
         else if (!strcmp(a, "--apply")) apply = 1;
         else if (!strcmp(a, "--inventory")) inv = 1, use_cli = 1;
@@ -439,7 +447,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--card id] [--secs n] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--card id] [--secs n] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }

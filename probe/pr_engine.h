@@ -51,6 +51,9 @@ typedef struct {
     const char *dir;         /* where reports and the journal go */
     const char *ko;          /* the newer driver's module, or NULL: looked for */
     int secs;                /* each run's length (0: by quick) */
+    int firmware;            /* 1: the firmware test, not the matrix: the settings that matter, longer, on both drivers,
+                              * with the interface's feedback, clock, stalls, USB schedule and packets; labelled from
+                              * firmware.txt (beside the reports) and compared with the last firmware test */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;

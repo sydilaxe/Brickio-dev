@@ -14,6 +14,7 @@
   - the best clean size of the newer driver's hw: unlinked gets a run as long as the confirmation;
   - the kernel's messages in the report leave out the Wi-Fi going down, and keep whole lines only.
   - the debug re-run of a hw: way that won't start on the newer driver now happens (it was taken for the run it repeats, and skipped); the finding says when hw: unlinked runs with low-latency playback while hw: linked won't start.
+- The Probe's **firmware test** (a setting on the home screen, `--firmware` on the command line), for tuning an interface's firmware: a fixed set of runs on both drivers (30 s each, or 90 s in full mode), labelled with `firmware.txt` in the app's folder. Each run adds the interface's feedback as ALSA sees it (mean, spread, range), its clock against the Brick's (ppm), every stall and xrun with its time (and their period when regular), usbmon's count of the packets, their sizes and errors each way, and the USB controller's periodic schedule (each where the kernel has it). The report gives the fixed delay (the round trip less the host's buffers) per driver, and `<card>-fwsum-<date>.csv` sums the test up and is compared with the previous one. The runs' CSV gains the feedback, ppm and stall columns.
 
 - **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
   line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:

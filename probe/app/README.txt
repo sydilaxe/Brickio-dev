@@ -22,16 +22,26 @@ Settings
                    Brick. On: tried last, after the report is written; a freeze is remembered and
                    that setting skipped next time.
   Clicks           off: nothing is sent out (latency estimated only)
+  Firmware test    for tuning an interface's firmware: a fixed set of runs (30 s each in quick mode,
+                   about 5 minutes; 90 s in full), the same every time, so firmware versions compare.
+                   Write the firmware's name in firmware.txt in this folder (e.g. "1.5.3") first.
+                   Use the same cable and port each time (hub or direct) with the loop cable in.
+                   Each run also reports: the interface's feedback (the rate it asks for), its clock
+                   against the Brick's (ppm), every stall with its time (and whether they're regular),
+                   the USB packets themselves (usbmon) and the controller's schedule, if the kernel has them.
 
 What it writes (in this folder)
   reports/<card>-<date>.txt   everything: the finding, every run, the kernel's messages, the
                               interface's USB descriptors decoded, what ALSA accepts, its controls
   reports/<card>-<date>.csv   the runs, one a line
+  reports/<card>-fw-<date>.*  the same for a firmware test
+  reports/<card>-fwsum-<date>.csv   a firmware test's summary; the next one is compared with it
   probe-journal.txt           which run is going (so a freeze is known next time)
   probe.log                   the screen's output
 
 Over SSH (no screen needed)
   ./brickio-probe --cli               the quick test
   ./brickio-probe --cli --full        the full one
+  ./brickio-probe --cli --firmware    the firmware test
   ./brickio-probe --inventory         only what's plugged in
   ./brickio-probe --help              every option

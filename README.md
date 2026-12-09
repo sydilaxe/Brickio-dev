@@ -132,9 +132,14 @@ and skipped next time.
   the screen, A writes it into every app's `audio.txt` (`auto@<card>=<frames>`).
 - **Risky settings** (32 frames on a USB 1.1 interface, which froze the Brick with the bluebox) are off by
   default; allowed, they run last, after the report is written.
+- **Firmware test** (for tuning an interface's firmware): a fixed set of runs, the same each time, labelled
+  with `firmware.txt` in the app's folder. Each run adds the interface's feedback (mean, spread), its clock
+  against the Brick's (ppm), a timeline of stalls (and their period, if regular), usbmon's view of the packets
+  and the USB controller's schedule (where the kernel has them), and the fixed delay (latency less the host's
+  buffers). A summary (`<card>-fwsum-<date>.csv`) is compared with the previous one.
 
 The report goes to `reports/<card>-<date>.txt` (and a `.csv` of the runs) in the app's folder. Over SSH:
-`./brickio-probe --cli` (`--full`, `--risky`, `--quiet`, `--card <id>`, `--inventory`; see `probe/probe.c`).
+`./brickio-probe --cli` (`--full`, `--firmware`, `--risky`, `--quiet`, `--card <id>`, `--inventory`; see `probe/probe.c`).
 `make app` builds the `.muxapp`; `make probe` runs it on the host against ALSA's null device.
 
 ## Developing it
