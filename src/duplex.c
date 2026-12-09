@@ -99,7 +99,7 @@ static atomic_int out_held = -1, in_held = -1; /* frames waiting in each directi
 static uframes out_size;                     /* the output's buffer as the interface gave it */
 static int prime_on;                         /* after a start: the output kept fed until the input comes */
 static int native_on, resampling;            /* hw: in the interface's format; ALSA converting the rate */
-static char devname[96];
+static char devname[96], devname_in[96];
 
 /* the step that failed last, for the log ("buffer", "start"...) */
 static const char *step;
@@ -332,6 +332,21 @@ static int held_avg(int was, int now) { return was < 0 ? now : was + (now - was 
 
 static int gone(int e) { return e == -ENODEV || e == -EBADFD || e == -EIO || e == -ENOENT; }
 
+/* a period ready on p (to read, or room to write), waited for a tenth of a second at a time: a stop is seen
+ * within that, never behind a read or a write the interface has stopped answering (ALSA's own wait is ten
+ * seconds, which held the app's main thread in dx_stop as long). 0 ready; -EINTR stopping; -EIO nothing in
+ * two seconds (the interface stopped: as if gone); <0 ALSA's error (an xrun: restart) */
+static int ready(snd_pcm_t *p)
+{
+    for (int waited = 0;; waited += 100) {
+        if (!atomic_load_explicit(&run, memory_order_relaxed)) return -EINTR;
+        int r = A.wait(p, 100);
+        if (r > 0) return 0;
+        if (r < 0) return r;
+        if (waited >= 2000) return -EIO;
+    }
+}
+
 static void *loop(void *arg)
 {
     (void)arg;
@@ -347,6 +362,7 @@ static void *loop(void *arg)
         /* a whole period in (playback only: none; the output's own pace times the loop) */
         const size_t in_fb = (size_t)cfg.ch_in * (size_t)bytes_of(fmt_in), out_fb = (size_t)cfg.ch_out * (size_t)bytes_of(fmt_out);
         while (!e && cap && got < frames) {
+            if ((e = ready(cap)) < 0) break;
             void *at = native_on ? (void *)((uint8_t *)craw + (size_t)got * in_fb) : (void *)(cbuf + (size_t)got * (size_t)cfg.ch_in);
             sframes r = A.readi(cap, at, (uframes)(frames - got));
             if (r < 0) { e = (int)r; break; }
@@ -358,6 +374,7 @@ static void *loop(void *arg)
             if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
             int put = 0;
             while (put < frames) {
+                if ((e = ready(play)) < 0) break;
                 const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(pbuf + (size_t)put * (size_t)cfg.ch_out);
                 sframes w = A.writei(play, at, (uframes)(frames - put));
                 if (w < 0) { e = (int)w; break; }
@@ -399,11 +416,11 @@ static void close_all(void)
 }
 
 /* both streams opened and set up on dev; 0, or -1 with the streams closed and err set */
-static int open_streams(const char *dev, int native, unsigned rate, uframes *pp, uframes *cp, char *err, int n)
+static int open_streams(const char *dev, const char *dev_in, int native, unsigned rate, uframes *pp, uframes *cp, char *err, int n)
 {
     int e;
     if ((e = A.open(&play, dev, ST_PLAYBACK, 0)) < 0) { snprintf(err, (size_t)n, "output: open: %s", A.strerror(e)); play = NULL; return -1; }
-    if (cfg.ch_in > 0 && (e = A.open(&cap, dev, ST_CAPTURE, 0)) < 0) {
+    if (cfg.ch_in > 0 && (e = A.open(&cap, dev_in, ST_CAPTURE, 0)) < 0) {
         snprintf(err, (size_t)n, "input: open: %s", A.strerror(e));
         cap = NULL, close_streams();
         return -1;
@@ -423,6 +440,7 @@ static int open_streams(const char *dev, int native, unsigned rate, uframes *pp,
  * process (the bluebox refuses it every time, "start: Broken pipe", and each try opens and starts the
  * interface once more, on the newer driver's least-travelled path) */
 static char hw_refused[48];
+static int way_on;    /* DX_WAY_* running */
 static int start_failed; /* attempt(): the failure came at the start (prepare, fill, start), not in the setup */
 
 /* one way of running both: native (hw:) or plughw, the two streams linked (one start) or not. 0, or -1
@@ -430,11 +448,14 @@ static int start_failed; /* attempt(): the failure came at the start (prepare, f
 static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, char *err, int n)
 {
     const size_t dn = sizeof devname;
-    if (!strncmp(c->card, "pcm:", 4)) snprintf(devname, dn, "%s", c->card + 4); /* (tests: any PCM, e.g. "pcm:null") */
-    else snprintf(devname, dn, "%s:CARD=%s,DEV=0", native ? "hw" : "plughw", c->card);
+    if (!strncmp(c->card, "pcm:", 4)) snprintf(devname, dn, "%s", c->card + 4), snprintf(devname_in, dn, "%s", c->card + 4); /* (tests: any PCM, e.g. "pcm:null") */
+    else {
+        snprintf(devname, dn, "%s:CARD=%s,DEV=%d", native ? "hw" : "plughw", c->card, c->dev_out > 0 ? c->dev_out : 0);
+        snprintf(devname_in, dn, "%s:CARD=%s,DEV=%d", native ? "hw" : "plughw", c->card, c->dev_in > 0 ? c->dev_in : 0);
+    }
     uframes pp = (uframes)c->frames, cp = (uframes)c->frames;
     native_on = native, start_failed = 0;
-    if (open_streams(devname, native, rate, &pp, &cp, err, n) < 0) { native_on = 0; return -1; }
+    if (open_streams(devname, devname_in, native, rate, &pp, &cp, err, n) < 0) { native_on = 0; return -1; }
     if (!cap) cp = pp;
     if (pp != cp) { snprintf(err, (size_t)n, "the periods differ (output %lu, input %lu)", pp, cp); close_all(); native_on = 0; return -1; }
     frames = (int)pp;
@@ -512,7 +533,7 @@ int dx_start(const DxConfig *c, char *err, int n)
     periods = c->periods >= 3 ? 3 : 2;
     unsigned rate = c->rate > 0 ? (unsigned)c->rate : 48000u;
     const int real = strncmp(c->card, "pcm:", 4) != 0;
-    if (real && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
+    if (real && !c->any_period && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
         if (cfg.log) cfg.log("AUDIO", "DUPLEX: %s is a full-speed USB interface (a packet a millisecond): %d frames a period, not %d",
                              c->card, dx_packet_frames(rate), cfg.frames);
         cfg.frames = dx_packet_frames(rate);
@@ -521,21 +542,23 @@ int dx_start(const DxConfig *c, char *err, int n)
      * linked (both started at once, on the interface's one clock), then not (some interfaces won't start a
      * linked pair: the 1010music bluebox's input starts tens of ms after its output). The first that starts
      * is kept, and what the others said goes to the log */
-    static const struct { int native, link; } ways[] = {{1, 1}, {0, 1}, {0, 0}};
+    static const struct { int native, link, way; } ways[] = {{1, 1, DX_WAY_HW_LINKED}, {0, 1, DX_WAY_PLUG_LINKED}, {0, 0, DX_WAY_PLUG}, {1, 0, DX_WAY_HW}};
+    const unsigned nways = c->way ? 4 : 3; /* hw: not linked only when asked for */
     char why[400] = "";
     size_t wl = 0;
     int ok = 0;
-    const int skip_hw = real && *hw_refused && !strcmp(hw_refused, c->card);
+    const int skip_hw = real && !c->way && *hw_refused && !strcmp(hw_refused, c->card);
     if (c->native && skip_hw && cfg.log) cfg.log("AUDIO", "DUPLEX: hw: not tried on %s again (it wouldn't start earlier)", c->card);
-    for (unsigned k = c->native && !skip_hw ? 0 : 1; k < sizeof ways / sizeof ways[0] && !ok; k++) {
+    for (unsigned k = c->way || (c->native && !skip_hw) ? 0 : 1; k < nways && !ok; k++) {
         char e1[200] = "";
-        if (attempt(&cfg, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1; break; }
+        if (c->way && ways[k].way != c->way) continue; /* only the one asked for, native or not */
+        if (attempt(&cfg, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1, way_on = ways[k].way; break; }
         if (real && ways[k].native && start_failed) snprintf(hw_refused, sizeof hw_refused, "%s", c->card);
         if (wl < sizeof why)
             wl += (size_t)snprintf(why + wl, sizeof why - wl, "%s%s%s: %s", wl ? "; " : "", ways[k].native ? "hw" : "plughw",
                                    ways[k].link ? "" : " not linked", e1);
     }
-    if (!ok) { snprintf(err, (size_t)n, "%s", why); return -1; }
+    if (!ok) { snprintf(err, (size_t)n, "%s", *why ? why : "no such way"); return -1; }
     if (*why && cfg.log) cfg.log("AUDIO", "DUPLEX: before this way, %s", why);
     atomic_store(&run, 1), atomic_store(&alive, 1);
     if (pthread_create(&thr, NULL, loop, NULL) == 0) thr_on = 1;
@@ -545,7 +568,9 @@ int dx_start(const DxConfig *c, char *err, int n)
         close_all();
         return -1;
     }
-    const char *dev = devname;
+    char dev[200];
+    if (cap && strcmp(devname, devname_in)) snprintf(dev, sizeof dev, "%s (in: %s)", devname, devname_in);
+    else snprintf(dev, sizeof dev, "%s", devname);
     if (cfg.log)
     {
         if (cap)
@@ -563,7 +588,7 @@ int dx_start(const DxConfig *c, char *err, int n)
 void dx_stop(void)
 {
     if (!cap && !play) return;
-    /* the thread wakes within a period (the streams keep running) and sees run 0 */
+    /* the thread sees run 0 within a tenth of a second (ready(): it never waits longer than that at once) */
     atomic_store(&run, 0);
     if (thr_on) pthread_join(thr, NULL), thr_on = 0;
     atomic_store(&alive, 0);
@@ -574,6 +599,18 @@ int dx_alive(void) { return atomic_load(&alive); }
 int dx_native(void) { return native_on; }
 int dx_resampling(void) { return resampling; }
 int dx_frames(void) { return frames; }
+int dx_linked(void) { return linked; }
+int dx_way(void) { return way_on; }
+const char *dx_way_name(int way)
+{
+    switch (way) {
+    case DX_WAY_HW_LINKED: return "hw: linked";
+    case DX_WAY_PLUG_LINKED: return "plughw linked";
+    case DX_WAY_PLUG: return "plughw";
+    case DX_WAY_HW: return "hw:";
+    default: return "auto";
+    }
+}
 unsigned dx_xruns(void) { return atomic_load(&xruns); }
 unsigned dx_periods_done(void) { return atomic_load_explicit(&done, memory_order_relaxed); }
 int dx_held(int *out, int *in)

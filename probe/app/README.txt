@@ -1,0 +1,60 @@
+BrickIO Probe
+=============
+
+Tests the USB audio interface plugged into the Brick and finds the settings that run it best with
+the BrickIO apps (Conduit, HI5, Columbia Street, RadioScan...): the lowest latency that runs clean.
+
+Before you start
+  - Turn speakers and headphones down: test clicks are sent to outputs 1-2.
+  - For measured latency, connect a cable from output 1 back to input 1 (otherwise it's estimated).
+  - Quit every other audio app.
+
+On screen
+  up / down     choose a setting        left / right   change it
+  A             start                   B              stop (the report is still written) / quit
+  Y             forget runs that froze the Brick last time (they're skipped otherwise)
+  When done, A writes the best setting into every app's audio.txt, under the interface's USB
+  identity (auto@<vendor:product>=<frames>, e.g. auto@0926:0206=64), with the better driver
+  for it when both ran (driver@0926:0206=builtin) and the USB configuration it ran in.
+
+Settings
+  Mode             quick (about 5 minutes) or full (about 15)
+  Compare drivers  runs it on the built-in driver and on the newer one (snd-usb-audio-bk)
+  Risky settings   off by default: 32 frames on a USB 1.1 (full-speed) interface can freeze the
+                   Brick. On: tried last, after the report is written; a freeze is remembered and
+                   that setting skipped next time.
+  Clicks           off: nothing is sent out (latency estimated only)
+  Firmware test    for tuning an interface's firmware: a fixed set of runs (30 s each in quick mode,
+                   about 5 minutes; 90 s in full), the same every time, so firmware versions compare.
+                   Write the firmware's name in firmware.txt in this folder (e.g. "1.5.3") first.
+                   Use the same cable and port each time (hub or direct) with the loop cable in.
+                   Each run also reports: the interface's feedback (the rate it asks for), its clock
+                   against the Brick's (ppm), every stall with its time (and whether they're regular),
+                   the USB packets themselves (usbmon) and the controller's schedule, if the kernel has them.
+  More channels    an interface with a USB configuration offering more channels (the MixPre-6 II:
+                   USB Audio 2.0, 8 in / 4 out, where it starts in 1.0 with 2 / 2) is moved to it
+                   for the test, and put back when the probe ends. The home screen says which
+                   interfaces have one.
+  A bluebox        with the metrics add-on (patch 1.1.2 + metrics 1.0.1, bcdDevice 1.57): every run also reads its
+                   own counters every 0.1 s (its buffers, packets it lost, its engine's load), says
+                   for each dropout whether the bluebox lost packets just before it or only after, and
+                   writes the run's timeline (every read, every dropout) beside the report.
+
+What it writes (in this folder)
+  reports/<card>-<date>.txt   everything: the finding, every run, the kernel's messages, the
+                              interface's USB descriptors decoded, what ALSA accepts, its controls
+  reports/<card>-<date>.csv   the runs, one a line
+  reports/<card>-fw-<date>.*  the same for a firmware test
+  reports/<card>-fwsum-<date>.csv   a firmware test's summary; the next one is compared with it
+  reports/<card>-timeline-<date>-<n>.csv   a bluebox's counters every 0.1 s through run n, with
+                              the dropouts in time order
+  probe-journal.txt           which run is going (so a freeze is known next time)
+  probe.log                   the screen's output
+
+Over SSH (no screen needed)
+  ./brickio-probe --cli               the quick test
+  ./brickio-probe --cli --full        the full one
+  ./brickio-probe --cli --firmware    the firmware test
+  ./brickio-probe --inventory         only what's plugged in
+  ./brickio-probe --cli --more-channels   tested in its configuration with the most channels
+  ./brickio-probe --help              every option

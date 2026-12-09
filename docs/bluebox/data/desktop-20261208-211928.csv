@@ -1,0 +1,39 @@
+phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean
+cable check,built-in,plughw linked,48000,256,3,4,done,40,0,222,11.21,637,94,20.56,7,7,34.06,34.06,34.06,0,1
+ways of opening,built-in,plughw linked,48000,128,2,15,done,34,507,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+ways of opening,built-in,plughw,48000,128,2,15,done,28,483,792,64.03,250,20,8.29,6,3,12.69,15.33,15.44,0,0
+ways of opening,built-in,hw:,48000,128,2,15,done,25,5,2,34.05,319,28,9.90,29,29,17.38,18.42,18.42,0,0
+ways of opening,built-in,hw: linked,48000,128,2,15,done,34,507,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw: linked,48000,512,2,15,done,35,0,0,11.60,894,20,29.71,29,29,36.38,36.38,37.40,0,1
+buffer sizes,built-in,hw: linked,48000,512,3,15,done,34,0,0,11.56,1413,22,40.56,29,29,45.71,45.71,45.71,0,1
+buffer sizes,built-in,hw: linked,48000,256,2,15,done,36,1,0,6.25,493,18,15.98,29,29,27.06,27.06,27.06,0,0
+buffer sizes,built-in,hw: linked,48000,256,3,15,done,35,0,0,6.23,694,23,20.27,29,29,32.73,32.73,32.73,0,1
+buffer sizes,built-in,hw: linked,48000,128,3,15,done,51,1,0,3.38,319,18,9.69,29,29,21.06,21.06,21.06,0,0
+buffer sizes,built-in,hw: linked,48000,64,2,15,done,51,572,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw: linked,48000,64,3,15,done,52,523,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw: linked,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw: linked,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw:,48000,128,3,15,done,45,1,0,3.27,506,23,13.69,29,29,25.06,25.06,25.06,0,0
+buffer sizes,built-in,hw:,48000,64,2,15,done,43,710,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw:,48000,64,3,15,done,44,501,474,251.00,159,26,5.19,3,1,15.50,15.50,15.50,0,0
+buffer sizes,built-in,hw:,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw:,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+sample rates,built-in,hw: linked,44100,128,2,15,wouldn't start,16,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+sample rates,built-in,hw: linked,44100,64,2,15,wouldn't start,16,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,plughw linked,48000,128,2,15,done,48,3,2725,6.22,441,151,15.00,29,29,21.40,21.40,21.40,0,0
+the other driver,newer,plughw,48000,128,2,15,done,51,1,4,4.91,489,151,16.00,29,29,23.06,23.06,23.06,0,0
+the other driver,newer,hw:,48000,128,2,15,done,42,1,1,17.24,278,24,8.96,29,23,12.48,14.73,15.85,1,0
+the other driver,newer,hw: linked,48000,128,2,15,done,43,1,1,21.01,278,24,8.96,29,22,14.23,15.31,16.42,1,0
+the other driver,newer,hw: linked,48000,256,2,15,done,44,0,0,6.60,678,26,20.00,29,29,25.60,26.06,26.06,1,1
+the other driver,newer,hw: linked,48000,256,3,15,done,44,0,0,6.31,853,27,23.67,29,29,28.58,29.00,29.73,1,1
+the other driver,newer,hw: linked,48000,128,3,15,done,45,0,0,3.80,443,21,12.33,29,29,20.15,20.21,21.06,1,1
+the other driver,newer,hw: linked,48000,64,2,15,done,42,863,131,1296.11,158,30,5.25,2,1,14.42,14.42,14.42,1,0
+the other driver,newer,hw: linked,48000,64,3,15,done,42,2,602,19.02,215,25,6.33,29,25,14.73,14.73,14.73,1,0
+the other driver,newer,hw: linked,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,hw: linked,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,hw:,48000,128,3,15,done,43,1,1,19.10,276,27,8.98,29,25,8.56,14.40,17.06,1,0
+the other driver,newer,hw:,48000,64,2,15,done,42,925,656,75.05,96,32,4.00,2,0,0.00,0.00,0.00,1,0
+the other driver,newer,hw:,48000,64,3,15,done,43,250,1941,59.97,155,24,5.06,22,14,11.08,13.07,15.46,1,0
+the other driver,newer,hw:,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,hw:,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+confirming the best (a long run),built-in,hw: linked,48000,256,3,90,done,53,0,0,6.62,676,21,19.85,179,179,30.69,30.69,33.73,0,1

@@ -1,0 +1,156 @@
+brickio probe 0.7.0, 2026-12-08 21:11:00
+full mode
+
+== the finding
+USB-Audio - 1010music bluebox desktop (desktop)
+Full-speed USB (1.1): the smallest safe buffer is 64 frames at 48000 Hz.
+No way of running it as one duplex stream started: the apps use two streams (a cushion more).
+No cable loop found: latencies are estimates. A cable from output 1 to input 1 measures them.
+
+== the runs (driver, way, rate, frames x periods: how long it took to open, xruns, callbacks late, the longest gap, latency)
+-- cable check
+built-in  plughw linked  48000  256x3     44 ms open  xruns 0   late 221  gap  11.1 ms  round trip: no click back (7 sent)  NOT clean
+-- ways of opening
+built-in  plughw linked  48000  128x2     38 ms open  xruns 502 late 0    gap   0.0 ms  held ~  0.0 ms  NOT clean
+built-in  plughw         48000  128x2  skipped: not run: stopped
+built-in  hw:            48000  128x2  skipped: not run: stopped
+built-in  hw: linked     48000  128x2  skipped: not run: stopped
+
+== each run in full
+-- cable check, built-in driver, plughw linked, 48000 Hz, 256 x 3, 4 s
+   done
+   ran 256 frames a period, float through ALSA's plug, linked; opened in 44 ms, closed in 33 ms; 749 of 751 periods, 0 xruns, 221 late, longest gap 11.09 ms
+   holds 594 out + 116 in (20.1 ms with a period); input noise 0.0003, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, plughw linked, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, float through ALSA's plug, linked; opened in 38 ms, closed in 33 ms; 0 of 5630 periods, 502 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, plughw, 48000 Hz, 128 x 2, 15 s
+   skipped: not run: stopped
+-- ways of opening, built-in driver, hw:, 48000 Hz, 128 x 2, 15 s
+   skipped: not run: stopped
+-- ways of opening, built-in driver, hw: linked, 48000 Hz, 128 x 2, 15 s
+   skipped: not run: stopped
+
+== the Brick
+kernel: Linux 4.9.191 #535 SMP PREEMPT Wed Oct 9 07:30:02 UTC 2024 (aarch64)
+system: 2606.0_ANDROMEDA
+model: sun50iw10
+cores online: 0-3
+processor: governor schedutil, 408000-2000000 kHz, now 1008000 kHz
+idle states (core 0): WFI (wakes in 1 us) cpu-sleep-0 (wakes in 105 us) cluster-sleep-0 (wakes in 121 us)
+memory: 974 MB, 768 MB available
+real time: priority limit set, sched_rt_runtime_us 950000 (real-time threads are held back for 5 % of every second if they'd use it all), running as root
+sound servers: PipeWire WirePlumber 
+ALSA: Advanced Linux Sound Architecture Driver Version k4.9.191.
+interrupt: 357:        322          0    1000021        209  wakeupgen  33 Level     ehci_hcd:usb1 (cores 3)
+interrupt: 358:          0         52          0          0  wakeupgen  34 Level     ohci_hcd:usb2 (cores 1)
+newer driver (snd-usb-audio-bk): loaded; vid=-1,-1,-1,-1,-1,-1,-1,-1 ignore_ctl_error=N implicit_fb=N,N,N,N,N,N,N,N autoclock=Y use_vmalloc=Y quirk_flags=0,0,0,0,0,0,0,0 index=-1,-1,-1,-1,-1,-1,-1,-1 enable=Y,Y,Y,Y,Y,Y,Y,Y device_setup=0,0,0,0,0,0,0,0 pid=-1,-1,-1,-1,-1,-1,-1,-1 lowlatency=Y skip_validation=N
+USB devices:
+  2-1: 368e:0018 1010music 1010music bluebox desktop, USB2.00, 12 Mbit/s, 0mA
+    2-1:1.2 class 01/02: snd-usb-audio
+    2-1:1.0 class 01/01: snd-usb-audio
+    2-1:1.3 class 01/01: snd-usb-audio
+    2-1:1.1 class 01/02: snd-usb-audio
+    2-1:1.4 class 01/03: snd-usb-audio
+  usb1: 1d6b:0002 Linux 4.9.191 ehci_hcd SW USB2.0 'Enhanced' Host Controller (EHCI) Driver, USB2.00, 480 Mbit/s, 0mA
+    1-0:1.0 class 09/00: hub
+  usb2: 1d6b:0001 Linux 4.9.191 ohci_hcd SW USB2.0 'Open' Host Controller (OHCI) Driver, USB1.10, 12 Mbit/s, 0mA
+    2-0:1.0 class 09/00: hub
+/proc/asound/cards:
+ 0 [audiocodec     ]: audiocodec - audiocodec
+                      audiocodec
+ 1 [desktop        ]: USB-Audio - 1010music bluebox desktop
+                      1010music 1010music bluebox desktop at usb-sunxi-ohci-1, full speed
+
+== the interfaces
+
+== card 1 'desktop' (USB-Audio - 1010music bluebox desktop): USB full speed (USB 1.1: a packet every millisecond), on the built-in driver, output, input, 2 out / 2 in
+USB device 2-1 (1010music bluebox desktop)
+-- USB descriptors
+device: USB 2.00, class 239/2, max packet (ep0) 64, id 368e:0018, release 1.13, 1 configuration
+configuration 1: 5 interfaces, self-powered, up to 0 mA
+  function: interfaces 0-2, class 1/0
+  interface 0 alt 0: audio control (class 1/1, protocol 0), 0 endpoints
+    audio control header: UAC 1 (1.00)
+    input terminal 3: USB streaming (0x0101), 2 channels
+    output terminal 5: speaker (0x0301), from 3
+    input terminal 4: microphone (0x0201), 2 channels
+    output terminal 2: USB streaming (0x0101), from 4
+  interface 1 alt 0: audio streaming (class 1/2, protocol 0), 0 endpoints
+  interface 1 alt 1: audio streaming (class 1/2, protocol 0), 2 endpoints
+    stream: terminal 3, delay 1 frame, format tag 0x0001
+    format: type 1, 2 channels, 3 bytes a sample, 24 bits, rates 48000 Hz
+    endpoint 0x01 OUT isochronous, 320 bytes, interval 1, async, data, sync endpoint 0x81
+      (the endpoint: rate control, lock delay 0 units)
+    endpoint 0x81 IN isochronous, 3 bytes, interval 1, no sync, feedback, refresh 4
+  interface 2 alt 0: audio streaming (class 1/2, protocol 0), 0 endpoints
+  interface 2 alt 1: audio streaming (class 1/2, protocol 0), 1 endpoint
+    stream: terminal 2, delay 1 frame, format tag 0x0001
+    format: type 1, 2 channels, 3 bytes a sample, 24 bits, rates 48000 Hz
+    endpoint 0x82 IN isochronous, 320 bytes, interval 1, async, data
+      (the endpoint: rate control, lock delay 0 units)
+  function: interfaces 3-4, class 1/0
+  interface 3 alt 0: audio control (class 1/1, protocol 0), 0 endpoints
+    audio control header: UAC 1 (1.00)
+  interface 4 alt 0: MIDI streaming (class 1/3, protocol 0), 2 endpoints
+    MIDI in jack 1 (embedded)
+    MIDI in jack 2 (external)
+    MIDI out jack 3 (embedded)
+    MIDI out jack 4 (external)
+    endpoint 0x03 OUT bulk, 64 bytes, interval 0
+      (MIDI endpoint: 1 jack)
+    endpoint 0x83 IN bulk, 64 bytes, interval 0
+      (MIDI endpoint: 1 jack)
+-- in short: UAC 1; output asynchronous (the interface's own clock), with a feedback endpoint; input asynchronous (the interface's own clock)
+-- what ALSA accepts
+  output (hw:):
+    channels 2
+    formats: S24_3LE
+    access: mmap-interleaved rw-interleaved
+    rates 48000 to 48000 Hz; runs: 48000
+    period 48 to 87381 frames, buffer 96 to 174762 frames, 2 to 1024 periods
+    batch (the position moves a packet at a time) block transfer can pause 
+  input (hw:):
+    channels 2
+    formats: S24_3LE
+    access: mmap-interleaved rw-interleaved
+    rates 48000 to 48000 Hz; runs: 48000
+    period 48 to 87381 frames, buffer 96 to 174762 frames, 2 to 1024 periods
+    batch (the position moves a packet at a time) block transfer can pause 
+-- /proc/asound/card1/stream0
+1010music 1010music bluebox desktop at usb-sunxi-ohci-1, full speed : USB Audio
+
+Playback:
+  Status: Stop
+  Interface 1
+    Altset 1
+    Format: S24_3LE
+    Channels: 2
+    Endpoint: 1 OUT (ASYNC)
+    Rates: 48000
+
+Capture:
+  Status: Stop
+  Interface 2
+    Altset 1
+    Format: S24_3LE
+    Channels: 2
+    Endpoint: 2 IN (ASYNC)
+    Rates: 48000
+-- /proc/asound/card1/usbid
+368e:0018
+-- /proc/asound/card1/usbbus
+002/002
+-- /proc/asound/card1/midi0
+1010music bluebox desktop
+
+Output 0
+  Tx bytes     : 0
+Input 0
+  Rx bytes     : 0
+-- mixer
+  controls (2):
+    pcm 'Playback Channel Map' 0..36 x2 = 0 0 (read-only)
+    pcm 'Capture Channel Map' 0..36 x2 = 0 0 (read-only)
+-- MIDI ports: 1

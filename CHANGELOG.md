@@ -1,5 +1,88 @@
 # Changes
 
+## 0.7.0
+
+**Taking it into an app:** nothing to change.
+
+- From the review before release: an interface plugged in at another rate (UA_RATE_DEVICE) gets its own buffer; PipeWire is asked to let go of an interface whichever of its PCM devices it holds; every-channel input through SDL keeps room for 4096-frame buffers (8 channels: 16384 frames); a Probe run that didn't compare the drivers keeps the driver chosen for the interface before; an older setting under a name many interfaces share ("Device", "Audio") isn't given to another interface; after a USB configuration change, every USB card is waited for; a PipeWire device with a ':' in its name no longer ends wpctl's list
+- From a review of the rest of the library:
+  - DUPLEX never waits on the interface for more than a tenth of a second at a time: an interface that stops answering no longer holds the app's main thread for ALSA's ten seconds when the audio is reopened, and is taken as gone after two seconds of nothing;
+  - a quit by SIGTERM (MustardOS ending the app) no longer counts as a crash for the newer driver's safety net (`driver-off.txt`), when the app has no SIGTERM handler of its own;
+  - AUTO grows to the next of the buffers (from a buffer matched to an odd period, a step that the next start accepts), never past the largest;
+  - stereo output never passes a NaN to the interface (silence, as the multichannel and native paths already did);
+  - the USB interrupts moved to the audio core are always put back (past the fourth, they are left where they were);
+  - the low-latency note looks at every stream file of the interface for implicit feedback;
+  - the cable test's frame count in the log is right at high rates
+- The Probe app no longer quits at once when opened from the MustardOS menu: the menu passes the launcher its own arguments, which the launcher handed on and the probe refused. The launcher keeps them for the log only, and the probe ignores arguments it doesn't know. `probe.log` now says how far startup got, and names the step if the probe crashes.
+- The Probe, after its first runs on the Brick (a bluebox and an RK006):
+  - each interface's runs are its own: the best setting for one interface is no longer tried on the next;
+  - an interface without both audio input and output (MIDI only, say) is described, and not run;
+  - risky runs (below one USB packet) always come last, after the report, even when allowed;
+  - after a run gets stuck in the kernel, the probe no longer changes the driver (that waited on the stuck device and froze the Brick): it writes the report and stops;
+  - on the newer driver, when hw: linked won't start, the debug re-run now happens when that driver is the one compared too, and the buffer sizes of hw: unlinked (the low-latency candidate) are run when it starts.
+  - the best clean size of the newer driver's hw: unlinked gets a run as long as the confirmation;
+  - the kernel's messages in the report leave out the Wi-Fi going down, and keep whole lines only.
+  - the debug re-run of a hw: way that won't start on the newer driver now happens (it was taken for the run it repeats, and skipped); the finding says when hw: unlinked runs with low-latency playback while hw: linked won't start.
+- **Interfaces it was never tested with** (`src/uadev.h`, new, header only: nothing to add to an app's build):
+  - **each setting read as it is:** the channels and rates of every alternate setting of every PCM device, together (an
+    interface may run 8 channels at 48 kHz but 4 at 96, or have its inputs on a second PCM device), where before only the
+    first stream's most channels and first rates were read. The direct path opens the most channels the rate allows, on the
+    PCM device that has them (`DxConfig.dev_out` / `dev_in`, `DEV=n`);
+  - **settings by the interface's USB identity:** `audio.txt` keeps an interface's buffer, AUTO's size and its third period
+    under `vendor:product` (`auto@0926:0206=64`), not ALSA's card name, which many interfaces share ("Device", "Audio").
+    Older lines by card name are still read, and moved to the new key at the next save. `UaStatus.key_out` gives it;
+  - **any rate:** `UaConfig.rate` takes 8 to 384 kHz (it took 44.1, 48, 88.2 and 96), or `UA_RATE_DEVICE`, the
+    interface's own (48 kHz if it runs it, else the one it runs nearest), for an app that runs at any rate: told by
+    `UaConfig.rate_changed`, before audio starts at it (also when a hot-plug changes it); `<APP>_RATE` chooses one then.
+    The buffers scale with the rate (AUTO starts at 128 frames at 96 kHz, the same time as 64 at 48; up to 4096);
+  - **every channel to the app:** `UaConfig.process_mc` gets all the input's channels and makes all the output's (up to
+    32 each way on the direct path, 8 through SDL), instead of `process`'s one stereo pair. The ring between two streams
+    (`aring.c`) holds up to 8 channels in the same memory (`ARing.ch`, `AR_ALL`);
+  - **a USB configuration with more channels:** the MixPre-6 II starts in its USB Audio 1.0 configuration (2 in / 2 out);
+    its 2.0 one has 8 in / 4 out. `usbconfig@<vendor:product>=<n>` in `audio.txt`, or `<APP>_USBCONFIG=more` for any
+    interface, moves it there as the app starts (and when it's plugged in). Off unless asked: the Probe tests it first;
+  - **the driver for one interface:** `driver@<vendor:product>=new` or `=builtin` in `audio.txt`, over the general
+    choice: the newer driver can stay on for one interface and off for another (`kd_filter`).
+- The Probe writes what it found by the interface's USB identity, with the better driver for it when it ran both (or the
+  built-in one, when the newer one froze the Brick with it), and the configuration it ran in. Its **More channels**
+  setting (`--more-channels`) moves an interface to its configuration with more channels for the test, and back after;
+  the home screen and the report say when an interface has one.
+- **PipeWire letting go of an interface, for the apps** (`src/pwfree.h`, header only: nothing to add to an app's build): when MustardOS's PipeWire has a USB interface open as the system's sound (a MixPre-6 II did), the direct path couldn't open it and the app fell back to the shared path, ~18 ms more, saying only `DIRECT failed`. Now `usbaudio.c` asks PipeWire to let go before DIRECT or DUPLEX opens it (WirePlumber's `wpctl`: the device's profile off, the one it had written to `pipewire-off.txt` first), logs it (`AUDIO PipeWire had card 1: asked to let go ...`), and gives it back when the app ends: by `ua_stop` or at exit, by a small giver process if the app crashes or is killed, and from `pipewire-off.txt` at the next start if the Brick froze. `<APP>_PIPEWIRE=keep` leaves it to PipeWire. The Probe uses the same code.
+- The Probe reports the microSD's activity during each run (reads, writes, how long it was busy, from `/sys/block/mmcblk0/stat`), and keeps the microSD's kernel messages (mmc0) that the Wi-Fi filter used to drop with the Wi-Fi's (mmc1).
+- The Probe's finding now keeps what its runs had to say (a driver it didn't try because it froze the Brick before, an interface it couldn't test and why): writing the report wiped those lines before.
+- The Probe, with an interface MustardOS's PipeWire keeps open as the system's sound (the MixPre-6 II): it asks PipeWire to let go of it for the test (WirePlumber's `wpctl`: the device's profile off, the one it had noted in `pipewire-off.txt` first) and gives it back when the probe ends, or at its next start if it never ended. `--keep-pipewire` leaves it alone. The device is found by its ALSA card number (`wpctl inspect` of each device `wpctl status` lists, then `pw-dump`), not by its name: on the Brick, `wpctl status` didn't list the MixPre under its own name, and nothing was let go. When none is found, the report says what wpctl listed.
+- The Probe, with an interface another program has open (a MixPre-6 II whose output PipeWire held): it waits up to 8 s for it to be let go, then names the program holding it, on the home screen and in the report, and says why nothing ran (it said nothing before). A 3-byte feedback endpoint whose usage bits say "data" (common in UAC 1) is no longer taken for implicit feedback.
+- The Probe no longer loads the driver it compares (the newer one) for an interface it froze the Brick with before: a run on it that never ended, or got stuck in the kernel, keeps the whole driver out until Y (or `--forget`) clears the journal (a freeze at a risky size below one USB packet still skips only that run). With a custom bluebox firmware, the newer driver froze the Brick three times in a row, on a different run each time.
+- The Probe's **firmware test** (a setting on the home screen, `--firmware` on the command line), for tuning an interface's firmware: a fixed set of runs on both drivers (30 s each, or 90 s in full mode), labelled with `firmware.txt` in the app's folder. Each run adds the interface's feedback as ALSA sees it (mean, spread, range), its clock against the Brick's (ppm), every stall and xrun with its time (and their period when regular), usbmon's count of the packets, their sizes and errors each way, and the USB controller's periodic schedule (each where the kernel has it). The report gives the fixed delay (the round trip less the host's buffers) per driver, and `<card>-fwsum-<date>.csv` sums the test up and is compared with the previous one. The runs' CSV gains the feedback, ppm and stall columns.
+
+- **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
+  line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:
+  - **the inventory:** the interface's USB descriptors decoded (UAC 1 / 2, clock sources, the output's sync
+    type and feedback or implicit feedback, terminals, feature units, MIDI jacks), its speed, the driver on
+    each interface, ALSA's stream files, what ALSA accepts each way (formats, access, channels, rates, period,
+    buffer and periods ranges, flags), its mixer controls with their values, its MIDI ports; and the Brick
+    (kernel, processor and governor, idle states, memory, real-time limits, sound servers, the USB controllers'
+    interrupts and cores, the newer driver's parameters, every USB device and its interfaces' drivers)
+  - **a cable check**, then **the matrix**: the four ways of opening it, 512 to 32 frames with 2 and 3 periods,
+    44.1 / 48 / 96 kHz, the same on the other driver, and the best run long to confirm it. Each run in its own
+    process (a hang or crash takes only that run: killed when it stops answering; stuck in the kernel, the rest
+    of the card's runs are skipped), with xruns, periods missed, late callbacks, the longest gap, how long
+    opening and closing took, whether 5.15's low-latency playback was on, the kernel's messages during it, and
+    the round trip: measured by clicks through a loop cable, or estimated
+  - **why `hw:` won't start:** a native way that fails on the newer driver is run again with its debug
+    messages on (dynamic debug), and what the kernel said goes in the report
+  - **a journal**, written before and after each run (to the card, synced): a run that froze the Brick is
+    known at the next start, skipped, and named; **risky settings** (below a full-speed interface's packet)
+    are off by default, and run last when allowed
+  - **the report** (`reports/<card>-<date>.txt` and `.csv`), the finding on the screen, and A writes the choice
+    into every app's `audio.txt` (`auto@<card>=`, `buffer@<card>=` where there is one, `periods3@<card>=`)
+  - `tests/test_probe.c` (new): the descriptor decoder on a bluebox-like interface and implicit feedback, the
+    click's round trip found to the frame at 32-256 frames and with noise, the pick and the safer pick, the
+    journal, `audio.txt`. `make probe`: the whole probe against ALSA's null device (CI runs it)
+- `DxConfig.way` and `.any_period` (new, at the end: 0 as before): one way of opening only, and a period below a
+  full-speed interface's packet when asked for (the probe's); `dx_linked`, `dx_way`, `dx_way_name`.
+- `kd_give_back` (new): the interfaces from the newer driver back to the built-in one.
+
 ## 0.6.2
 
 **Taking it into an app:** nothing to change.

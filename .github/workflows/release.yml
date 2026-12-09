@@ -14,6 +14,7 @@ name: release
 #   snd-usb-audio-bk.ko        the newer USB audio driver for TrimUI's 4.9.191 kernel (Brick, Brick Pro)
 #   bk-usb-audio.sh            the script that moves interfaces to it by hand
 #   blink-test, probe-iso      the Brick tools (aarch64)
+#   BrickIO-Probe.muxapp       the probe, as a MustardOS app (and brickio-probe, its program)
 #   SHA256SUMS
 # It is made a draft first and published once every file is in place, so nobody sees it half done.
 
@@ -69,6 +70,7 @@ jobs:
         run: |
           sudo apt-get update -q && (sudo apt-get install -y -q libasound2t64 || sudo apt-get install -y -q libasound2)
           make test
+          make probe
 
       - name: Every module for the host and for the Brick, and the Brick tools
         if: steps.v.outputs.state != 'out'
@@ -90,12 +92,13 @@ jobs:
         run: |
           v=${{ steps.v.outputs.version }}
           mkdir -p dist "stage/brickio-$v"
-          cp -r src tools LICENSE README.md CHANGELOG.md VERSION "stage/brickio-$v/"
+          cp -r src tools probe LICENSE README.md CHANGELOG.md VERSION "stage/brickio-$v/"
           [ -d kmod ] && cp -r kmod "stage/brickio-$v/"
           tar -C stage -czf "dist/brickio-$v.tar.gz" "brickio-$v"
           ko=kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko
           [ -f "$ko" ] && cp "$ko" kmod/snd-usb-audio-bk/bk-usb-audio.sh dist/
-          for t in blink-test probe-iso; do [ -f "build/aarch64/$t" ] && cp "build/aarch64/$t" dist/; done
+          for t in blink-test probe-iso brickio-probe; do [ -f "build/aarch64/$t" ] && cp "build/aarch64/$t" dist/; done
+          make app && cp build/BrickIO-Probe.muxapp dist/
           (cd dist && sha256sum * > SHA256SUMS)
           # the notes: CHANGELOG.md's section for this version
           awk -v h="## $v" '$0 == h {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md

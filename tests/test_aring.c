@@ -118,6 +118,37 @@ static void channels(void)
     for (int k = 0; k < 200; k++) ar_push(r, in, 64, 2, 5, 0);
     while (!ar_pull(r, out, 64, 64, 0)) ar_push(r, in, 64, 2, 5, 0);
     CHECK(1, "a pair past the last falls back to the first");
+
+    /* every channel (0.7): 6 in, each its own level, through as 6; locked: sample for sample */
+    static float in6[6 * 64], out6[6 * 64];
+    ar_init(r);
+    atomic_store(&r->ch, 6), atomic_store(&r->locked, 1);
+    for (int i = 0; i < 64; i++)
+        for (int c = 0; c < 6; c++) in6[i * 6 + c] = (float)(c + 1) / 10.f + (float)i * 1e-4f;
+    CHECK(ar_channels(r) == 6, "the ring holds 6 channels");
+    while (!ar_pull(r, out6, 64, 64, 0)) ar_push(r, in6, 64, 6, AR_ALL, 0);
+    int ok = 1;
+    for (int k = 0; k < 400 && ok; k++) { /* (past the ring's 16384 frames: it wraps cleanly) */
+        ar_push(r, in6, 64, 6, AR_ALL, 0);
+        ok = ar_pull(r, out6, 64, 64, 0);
+    }
+    float d = 0.f;
+    for (int c = 0; c < 6; c++) d = fmaxf(d, fabsf(out6[10 * 6 + c] - ((float)(c + 1) / 10.f + (float)(out6[10 * 6] - 0.1f))));
+    CHECK(ok && d < 1e-5f && fabsf(out6[5] - out6[0] - 0.5f) < 1e-5f, "6 channels through, each where it was (%g)", d);
+    /* 8 channels: room for three of the largest buffer (4096) before the reader is late */
+    {
+        static float in8[8 * 4096];
+        ar_init(r);
+        atomic_store(&r->ch, 8);
+        for (int k = 0; k < 3; k++) ar_push(r, in8, 4096, 8, AR_ALL, 0);
+        CHECK(atomic_load(&r->overflows) == 0, "8 channels hold three 4096-frame buffers");
+    }
+    /* fewer in than the ring holds: the rest silent */
+    ar_init(r);
+    atomic_store(&r->ch, 4);
+    while (!ar_pull(r, out6, 64, 64, 0)) ar_push(r, in, 64, 1, AR_ALL, 0);
+    for (int k = 0; k < 3; k++) ar_push(r, in, 64, 1, AR_ALL, 0), ar_pull(r, out6, 64, 64, 0);
+    CHECK(fabsf(out6[40] - 0.25f) < 1e-4f && out6[41] == 0.f && out6[43] == 0.f, "mono into 4: the first, the rest silent");
 }
 
 int main(void)

@@ -1,0 +1,30 @@
+phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean
+cable check,built-in,plughw linked,48000,256,3,4,done,22,0,329,11.51,867,110,25.69,7,7,40.08,40.31,40.40,0,1
+ways of opening,built-in,plughw linked,48000,128,2,15,done,18,7,2709,68.01,389,107,13.00,28,28,22.40,22.40,22.40,0,0
+ways of opening,built-in,plughw,48000,128,2,15,done,16,0,2721,6.38,381,115,13.00,29,29,22.42,22.42,22.42,0,1
+ways of opening,built-in,hw:,48000,128,2,15,done,15,0,0,3.40,391,103,12.96,29,29,22.75,22.75,22.75,0,1
+ways of opening,built-in,hw: linked,48000,128,2,15,done,17,0,0,3.40,379,22,11.02,29,29,20.83,20.94,22.06,0,1
+buffer sizes,built-in,hw: linked,48000,512,2,15,done,17,0,0,11.37,1179,132,37.98,29,29,44.81,44.88,45.73,0,1
+buffer sizes,built-in,hw: linked,48000,512,3,15,done,17,0,0,11.42,1691,132,48.65,29,29,55.81,55.88,56.73,0,1
+buffer sizes,built-in,hw: linked,48000,256,2,15,done,22,0,0,6.27,620,80,19.92,29,29,33.15,33.23,34.40,0,1
+buffer sizes,built-in,hw: linked,48000,256,3,15,done,17,0,0,6.69,876,78,25.21,29,29,38.81,38.88,39.73,0,1
+buffer sizes,built-in,hw: linked,48000,128,3,15,done,37,0,0,3.69,508,158,16.54,29,29,29.48,29.54,30.40,0,1
+buffer sizes,built-in,hw: linked,48000,64,2,15,done,35,0,2473,2.47,183,34,5.85,30,30,15.90,15.91,17.06,0,0
+buffer sizes,built-in,hw: linked,48000,64,3,15,done,36,0,2872,2.36,214,27,6.35,30,30,17.90,18.05,18.73,0,1
+buffer sizes,built-in,hw: linked,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+buffer sizes,built-in,hw: linked,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+sample rates,built-in,hw: linked,44100,128,2,15,wouldn't start,16,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+sample rates,built-in,hw: linked,44100,64,2,15,wouldn't start,16,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,plughw linked,48000,128,2,15,done,48,2,2724,6.22,437,155,15.00,29,29,22.40,22.40,22.40,0,0
+the other driver,newer,plughw,48000,128,2,15,done,38,2,2724,6.54,431,161,15.00,29,29,21.73,22.40,22.40,0,0
+the other driver,newer,hw:,48000,128,2,15,done,33,0,0,3.49,278,26,9.00,29,29,16.75,16.75,16.75,1,1
+the other driver,newer,hw: linked,48000,128,2,15,wouldn't start,49,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,plughw linked,48000,256,2,15,done,40,0,1362,11.24,1002,133,28.98,29,29,34.17,34.42,34.42,0,1
+the other driver,newer,plughw linked,48000,256,3,15,done,43,0,1362,11.63,1259,131,34.29,29,29,39.08,39.08,39.08,0,1
+the other driver,newer,plughw linked,48000,128,3,15,done,40,0,2722,6.50,662,154,19.67,29,29,27.75,27.75,27.75,0,1
+the other driver,newer,plughw linked,48000,64,2,15,done,40,235,229,317.81,175,40,5.81,1,0,0.00,0.00,0.00,0,0
+the other driver,newer,plughw linked,48000,64,3,15,done,41,0,1338,3.06,343,41,9.33,30,30,18.42,18.42,18.42,0,1
+the other driver,newer,plughw linked,48000,32,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+the other driver,newer,plughw linked,48000,32,3,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+confirming the best (a long run),built-in,hw: linked,48000,64,2,90,done,36,1,16530,2.38,185,34,5.90,179,179,15.75,15.75,15.75,0,0
+confirming the best (a long run),built-in,hw: linked,48000,64,3,90,done,37,0,406,2.26,266,56,8.04,180,179,19.25,19.25,20.40,0,1

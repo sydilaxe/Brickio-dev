@@ -30,7 +30,16 @@ typedef struct {
                         * through the same plugin, adds a cushion) */
     int native;        /* 1: hw: in the interface's own integer format (S32 / S24_3 / S24 / S16), converted
                         * here, no plug layer; plughw as before when the interface won't (the rate) */
+    /* new in brickio 0.7, last as well (0 keeps the old behaviour): for the probe (probe/), which tries
+     * each way on its own */
+    int way;           /* 0: the first that starts (as above); else only this one: DX_WAY_* */
+    int any_period;    /* 1: the period as asked, even below a full-speed interface's packet (dx_packet_frames) */
+    int dev_out, dev_in; /* the PCM device each way (an interface with its inputs on a second one: DEV=1) */
 } DxConfig;
+
+/* the ways of running both directions, for DxConfig.way */
+enum { DX_WAY_AUTO, DX_WAY_HW_LINKED, DX_WAY_PLUG_LINKED, DX_WAY_PLUG, DX_WAY_HW };
+const char *dx_way_name(int way); /* "hw: linked", "plughw", ... */
 
 /* opens, configures and starts; 0 on success. It tries native (hw:) then plughw, each linked then not, and
  * keeps the first that starts; otherwise err has what each said ("plughw: start: Broken pipe; ...") */
@@ -40,6 +49,8 @@ int dx_alive(void);           /* the thread is running (0 once the device has go
 int dx_native(void);          /* running on hw: in the interface's own format */
 int dx_resampling(void);      /* ALSA converting the rate (the interface can't run it) */
 int dx_frames(void);          /* the period the interface gave */
+int dx_linked(void);          /* the two streams started as one (snd_pcm_link) */
+int dx_way(void);             /* the way running: DX_WAY_* */
 unsigned dx_xruns(void);      /* periods missed since dx_start */
 unsigned dx_periods_done(void);
 /* what each direction holds now, in frames, the driver's own queue included (snd_pcm_delay, sampled

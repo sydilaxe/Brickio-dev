@@ -1,7 +1,9 @@
 # brickio: USB audio, MIDI and sync for the sydilaxe TrimUI apps
 #   make test     the host tests (ASan / UBSan)
 #   make check    every module compiled for the host and, with zig, for the Brick (aarch64, glibc 2.28)
-#   make tools    the device tools for the Brick (build/aarch64): blink-test, probe-iso
+#   make tools    the device tools for the Brick (build/aarch64): blink-test, probe-iso, brickio-probe
+#   make probe    BrickIO Probe for the host (build/brickio-probe), a smoke run on ALSA's null device
+#   make app      BrickIO Probe as a MustardOS app (build/BrickIO-Probe.muxapp)
 #   make version
 # zig: ZIG=/path/to/zig, or `pip install ziglang==0.14.1` (used as `python3 -m ziglang`)
 
@@ -12,9 +14,12 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_probe test_uadev
 
-.PHONY: test check cross tools version
+PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
+PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
+
+.PHONY: test check cross tools version probe app
 test: $(addprefix build/,$(TESTS))
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
 
@@ -63,12 +68,18 @@ build/test_rtsys: tests/test_rtsys.c $(HDR)
 build/test_sync: tests/test_sync.c src/sync.c src/aclock.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_sync.c src/sync.c src/aclock.c -lm
+build/test_uadev: tests/test_uadev.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_uadev.c -lm
 build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_kdrv.c src/kdrv.c
 build/test_uapanel: tests/test_uapanel.c src/uapanel.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -I$(SDL_INC) -o $@ tests/test_uapanel.c src/uapanel.c
+build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_probe.c probe/pr_analyze.c -lm
 build/test_tune: tests/test_tune.c src/tune.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tune.c src/tune.c
@@ -83,7 +94,28 @@ cross:
 	@for f in $(SRC); do $(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -I$(SDL_INC) \
 		-c -o build/aarch64/$$(basename $$f .c).o $$f || exit 1; done; echo "aarch64 (glibc 2.28): ok"
 
-tools: build/aarch64/blink-test build/aarch64/probe-iso
+tools: build/aarch64/blink-test build/aarch64/probe-iso build/aarch64/brickio-probe
+build/aarch64/brickio-probe: $(PROBE_SRC) probe/*.h $(HDR) VERSION
+	@mkdir -p build/aarch64
+	$(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror $(PROBE_DEF) -o $@ $(PROBE_SRC) -ldl -lpthread -lm -s
+build/brickio-probe: $(PROBE_SRC) probe/*.h $(HDR) VERSION
+	@mkdir -p build
+	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -Werror $(PROBE_DEF) -o $@ $(PROBE_SRC) -ldl -lpthread -lm
+probe: build/brickio-probe
+	@rm -rf build/probe-smoke && mkdir -p build/probe-smoke
+	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --dir build/probe-smoke > build/probe-smoke/out.txt
+	@grep -q "the report:" build/probe-smoke/out.txt || grep -qi "report" build/probe-smoke/out.txt
+	@ls build/probe-smoke/reports/*.txt >/dev/null && echo "probe smoke run: ok"
+	@echo test > build/probe-smoke/firmware.txt
+	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --firmware --dir build/probe-smoke > build/probe-smoke/fw.txt
+	@ls build/probe-smoke/reports/*-fwsum-*.csv >/dev/null && grep -q 'The firmware test of "test"' build/probe-smoke/fw.txt && echo "probe firmware test: ok"
+app: build/aarch64/brickio-probe
+	@rm -rf "build/app" && mkdir -p "build/app/BrickIO-Probe"
+	cp build/aarch64/brickio-probe probe/app/mux_launch.sh probe/app/README.txt "build/app/BrickIO-Probe/"
+	chmod +x "build/app/BrickIO-Probe/mux_launch.sh" "build/app/BrickIO-Probe/brickio-probe"
+	cp kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko "build/app/BrickIO-Probe/" 2>/dev/null || true
+	cd build/app && rm -f ../BrickIO-Probe.muxapp && python3 -m zipfile -c ../BrickIO-Probe.muxapp BrickIO-Probe
+	@echo "build/BrickIO-Probe.muxapp"
 build/aarch64/blink-test: tools/blink-test.c src/blink.c src/blinkio.c src/aring.c src/link.c $(HDR)
 	@mkdir -p build/aarch64
 	$(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -o $@ \

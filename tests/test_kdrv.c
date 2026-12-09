@@ -45,6 +45,13 @@ static const char *get(const char *path)
     return o;
 }
 
+static char filter_saw[64];
+static int keep_bluebox(const char *key)
+{
+    snprintf(filter_saw, sizeof filter_saw, "%s", key);
+    return strcmp(key, "2ab6:0001") != 0;
+}
+
 static void bus(void)
 {
     char cmd[200];
@@ -92,11 +99,34 @@ int main(void)
     CHECK(strstr(b, "1-1:1.0") && strstr(b, "1-1:1.1"), "both given back (%s)", b);
     CHECK(strstr(kd_note(), "given back") != NULL, "the note says so (%s)", kd_note());
 
+    /* per device (0.7): one the filter keeps on the built-in driver isn't touched */
+    bus();
+    mk(D "snd-usb-audio-bk");
+    put(D "snd-usb-audio-bk/bind", "");
+    mk("/sys/bus/usb/devices/1-1");
+    put("/sys/bus/usb/devices/1-1/idVendor", "2ab6\n");
+    put("/sys/bus/usb/devices/1-1/idProduct", "0001\n");
+    kd_filter(keep_bluebox);
+    n = kd_take();
+    CHECK(n == 0 && !strcmp(get(D "snd-usb-audio/unbind"), "") && !strcmp(get(D "snd-usb-audio-bk/bind"), ""),
+          "kept on the built-in driver: not unbound (%d: %s)", n, kd_note());
+    CHECK(strstr(kd_note(), "kept on the built-in") != NULL && strstr(filter_saw, "2ab6:0001"), "the note says so, by its key (%s; %s)", kd_note(), filter_saw);
+    kd_filter(NULL);
+
     /* nothing under the built-in driver (all moved already): nothing to do */
     char cmd[200];
     snprintf(cmd, sizeof cmd, "rm -rf %s" D "snd-usb-audio/1-1:1.*", R);
     if (system(cmd)) {}
     CHECK(kd_take() == 0, "nothing left to move");
+
+    /* and back (the probe comparing the two): from the new driver to the built-in one */
+    put(D "snd-usb-audio/bind", "");
+    put(D "snd-usb-audio-bk/unbind", "");
+    mk(D "snd-usb-audio-bk/1-1:1.0");
+    mk(D "snd-usb-audio/1-1:1.0"); /* (the kernel, on bind) */
+    n = kd_give_back();
+    CHECK(n == 1 && strstr(get(D "snd-usb-audio-bk/unbind"), "1-1:1.0") && strstr(get(D "snd-usb-audio/bind"), "1-1:1.0"),
+          "given back to the built-in driver (%d: %s)", n, kd_note());
 
     /* on the Brick, with no module file: refused, nothing changes */
     kd_root(NULL);
