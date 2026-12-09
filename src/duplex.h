@@ -49,3 +49,7 @@ int dx_held(int *out, int *in);
 /* converting the rate: the period, at or above want, that is whole frames at both rates (44100 on a
  * 48000 Hz interface: 147, 294...); want itself when the rates are the same or no such period is near */
 unsigned long dx_whole_period(unsigned long want, unsigned app_rate, unsigned hw_rate);
+/* a USB 1.1 (full- or low-speed) interface, from the text of /proc/asound/cards: 1 if card's entry says so */
+int dx_full_speed_in(const char *cards, const char *card);
+/* the least period on such an interface at rate: a packet (a millisecond), as a power of two: 64 at 48 kHz */
+int dx_packet_frames(unsigned rate);

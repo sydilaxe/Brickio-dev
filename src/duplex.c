@@ -419,6 +419,12 @@ static int open_streams(const char *dev, int native, unsigned rate, uframes *pp,
     return 0;
 }
 
+/* a card whose native way (hw:) got as far as starting and failed there: not tried again on it in this
+ * process (the bluebox refuses it every time, "start: Broken pipe", and each try opens and starts the
+ * interface once more, on the newer driver's least-travelled path) */
+static char hw_refused[48];
+static int start_failed; /* attempt(): the failure came at the start (prepare, fill, start), not in the setup */
+
 /* one way of running both: native (hw:) or plughw, the two streams linked (one start) or not. 0, or -1
  * with everything closed and err saying what failed */
 static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, char *err, int n)
@@ -427,7 +433,7 @@ static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, 
     if (!strncmp(c->card, "pcm:", 4)) snprintf(devname, dn, "%s", c->card + 4); /* (tests: any PCM, e.g. "pcm:null") */
     else snprintf(devname, dn, "%s:CARD=%s,DEV=0", native ? "hw" : "plughw", c->card);
     uframes pp = (uframes)c->frames, cp = (uframes)c->frames;
-    native_on = native;
+    native_on = native, start_failed = 0;
     if (open_streams(devname, native, rate, &pp, &cp, err, n) < 0) { native_on = 0; return -1; }
     if (!cap) cp = pp;
     if (pp != cp) { snprintf(err, (size_t)n, "the periods differ (output %lu, input %lu)", pp, cp); close_all(); native_on = 0; return -1; }
@@ -446,10 +452,56 @@ static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, 
     int e = restart();
     if (e < 0) {
         snprintf(err, (size_t)n, "%s: %s", step, A.strerror(e));
+        start_failed = 1;
         close_all(), native_on = 0;
         return -1;
     }
     return 0;
+}
+
+/* ---------------------------------------------------------------- full-speed interfaces
+ * A USB 1.1 (full-speed) interface moves its sound in one packet a millisecond (48 frames at 48 kHz). A
+ * period shorter than that (32 frames: 0.67 ms) is less than one packet: the driver can't end each period
+ * on its own packet, and the 1010music bluebox at 32 frames stopped the sound and froze the Brick as it
+ * opened. So on such an interface the period is at least a packet: 64 frames at 44.1 / 48 kHz, 128 at 96 */
+int dx_full_speed_in(const char *cards, const char *card)
+{
+    if (!cards || !card || !*card) return 0;
+    const size_t cl = strlen(card);
+    for (const char *l = cards; l && *l;) {
+        const char *b = strchr(l, '['), *eol = strchr(l, '\n');
+        if (b && (!eol || b < eol) && !strncmp(b + 1, card, cl)) {
+            const char *q = b + 1 + cl;
+            while (*q == ' ') q++;
+            if (*q == ']' && eol) { /* the next line: "... at usb-..., full speed" */
+                const char *n2 = strchr(eol + 1, '\n');
+                size_t len = n2 ? (size_t)(n2 - eol - 1) : strlen(eol + 1);
+                char line[256];
+                snprintf(line, sizeof line, "%.*s", (int)(len < sizeof line - 1 ? len : sizeof line - 1), eol + 1);
+                return strstr(line, "full speed") != NULL || strstr(line, "low speed") != NULL;
+            }
+        }
+        l = eol ? eol + 1 : NULL;
+    }
+    return 0;
+}
+
+static int full_speed(const char *card)
+{
+    char buf[8192];
+    FILE *f = fopen("/proc/asound/cards", "r");
+    if (!f) return 0;
+    size_t r = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[r] = 0;
+    return dx_full_speed_in(buf, card);
+}
+
+int dx_packet_frames(unsigned rate)
+{
+    unsigned need = (rate + 999) / 1000, p = 1;
+    while (p < need) p <<= 1;
+    return (int)p;
 }
 
 int dx_start(const DxConfig *c, char *err, int n)
@@ -459,6 +511,12 @@ int dx_start(const DxConfig *c, char *err, int n)
     cfg = *c;
     periods = c->periods >= 3 ? 3 : 2;
     unsigned rate = c->rate > 0 ? (unsigned)c->rate : 48000u;
+    const int real = strncmp(c->card, "pcm:", 4) != 0;
+    if (real && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
+        if (cfg.log) cfg.log("AUDIO", "DUPLEX: %s is a full-speed USB interface (a packet a millisecond): %d frames a period, not %d",
+                             c->card, dx_packet_frames(rate), cfg.frames);
+        cfg.frames = dx_packet_frames(rate);
+    }
     /* the least latency first: native (hw:, the interface's own format, no plug layer), then plughw; each
      * linked (both started at once, on the interface's one clock), then not (some interfaces won't start a
      * linked pair: the 1010music bluebox's input starts tens of ms after its output). The first that starts
@@ -467,9 +525,12 @@ int dx_start(const DxConfig *c, char *err, int n)
     char why[400] = "";
     size_t wl = 0;
     int ok = 0;
-    for (unsigned k = c->native ? 0 : 1; k < sizeof ways / sizeof ways[0] && !ok; k++) {
+    const int skip_hw = real && *hw_refused && !strcmp(hw_refused, c->card);
+    if (c->native && skip_hw && cfg.log) cfg.log("AUDIO", "DUPLEX: hw: not tried on %s again (it wouldn't start earlier)", c->card);
+    for (unsigned k = c->native && !skip_hw ? 0 : 1; k < sizeof ways / sizeof ways[0] && !ok; k++) {
         char e1[200] = "";
-        if (attempt(c, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1; break; }
+        if (attempt(&cfg, ways[k].native, ways[k].link, rate, e1, sizeof e1) == 0) { ok = 1; break; }
+        if (real && ways[k].native && start_failed) snprintf(hw_refused, sizeof hw_refused, "%s", c->card);
         if (wl < sizeof why)
             wl += (size_t)snprintf(why + wl, sizeof why - wl, "%s%s%s: %s", wl ? "; " : "", ways[k].native ? "hw" : "plughw",
                                    ways[k].link ? "" : " not linked", e1);
