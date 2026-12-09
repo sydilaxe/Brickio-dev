@@ -1,8 +1,10 @@
 # The 1010music bluebox on the Brick
 
 What the bluebox desktop (firmware 1.5.2) does as a USB audio interface, read from its firmware, and
-`tools/bluebox/bluebox_usb.py`, a small patch that takes 4 ms off its round trip. The patch is
-unofficial: not made, endorsed or supported by 1010music.
+what that means for brickio. The firmware patch that takes 4 ms off its round trip (unofficial: not
+made, endorsed or supported by 1010music) lives in its own repository,
+[sydilaxe/1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bluebox-patching-dev), with the
+full notes and addresses.
 
 ## The interface
 
@@ -46,56 +48,15 @@ frames, 3 periods (0.6.0), so about half of that was the bluebox.
 
 ## The patch
 
-Seven instruction edits and the version the screens show, 12 bytes in all. Their addresses and old and
-new bytes are listed in the script. Nothing is added and no code moves:
+[sydilaxe/1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bluebox-patching-dev) has the
+patchers (command line and browser), the details of each change, and how to test it on a bluebox.
+In short: both rings are pre-filled and held at 96 frames instead of 192, and the patched bluebox
+shows **1.5.3u**. It patches only the official 1.5.2 file and restores it byte for byte. Not yet run
+on a bluebox.
 
-1. The pre-fill on SET_INTERFACE, both rings: size/2 becomes size/4 (192 to 96 frames).
-2. The playback feedback loop's target, which it reads as free space: 192 free becomes 288 free, so the
-   ring is held at 96 frames. The 7-frame step below it is kept.
-3. The engine's fallback for a host that doesn't read the feedback endpoint: it slips a frame every 4th
-   block to stay in a window around the level, 160 to 224 frames. Moved to 64 to 128. Linux reads
-   feedback, so the Brick never uses this path; with the old window, such a host would have pulled the
-   ring back to the old level.
-4. The version on the TOOLS and start-up screens reads **1.5.3**, so a patched bluebox can be told
-   apart at a glance. It's display text only (`0x08146bd0`, one byte); nothing compares it or writes it
-   into projects. It isn't 1010music's: if they ever release a 1.5.3 of their own, the two are
-   different firmware, and this patch only ever takes the official 1.5.2.
-
-96 frames still holds two USB packets, or three engine blocks, above empty, so a packet the host sends
-a millisecond late is still in time.
-
-```sh
-python3 tools/bluebox/bluebox_usb.py BLUEBOX.BIN --check
-python3 tools/bluebox/bluebox_usb.py BLUEBOX.BIN --output patched/BLUEBOX.BIN
-python3 tools/bluebox/bluebox_usb.py patched/BLUEBOX.BIN --restore --output original/BLUEBOX.BIN
-```
-
-Only the official desktop 1.5.2 file is patched (its SHA-256, `38a7944c…22607126`, is checked), and
-only this patch's output is restored. Restoring gives back the official file byte for byte. The
-patched file's SHA-256 is `3e41fd0c…cc979cb64b1030437f9d649a949de2c`. It goes on the bluebox the
-usual way (on the SD card, as for an official update). Never commit a firmware file: this repository
-holds the patch, not the firmware.
-
-## Stability
-
-- **What could go wrong:** with 2 ms in the playback ring instead of 4, a host that stops sending for
-  more than about 2 ms gives a click where before it took 4. The Linux driver queues its packets ahead,
-  so that would take the Brick missing two milliseconds in a row; brickio's DUPLEX already counts
-  missed periods, so a click shows in its log.
-- **What doesn't change:** the rings' size, the clock, the feedback loop's own maths, packet handling,
-  MIDI, the mixer, recording, the SD card. A stream that stops or starts is handled as before.
-- **Not yet run on a bluebox.** Read from the firmware and checked by disassembly only. Test it as
-  below before relying on it, and keep the original file.
-
-## Testing on the Brick
-
-1. Stock first: brickio's `ua_latency_test` at 64 frames, then 10 minutes of DUPLEX at 64 frames; note
-   the round trip and the missed periods (SUMMARY).
-2. The patched firmware, the same: the round trip should be about 4 ms shorter, with the same missed
-   periods.
-3. Also try 32-frame periods on the Brick's side (brickio holds a full-speed interface at 64 frames
-   at least, 0.6.2), and playback alone and capture alone.
-4. If it clicks more than stock, go back with `--restore`.
+On the Brick, compare the two with brickio: `ua_latency_test` at 64 frames, then 10 minutes of DUPLEX,
+the round trip and SUMMARY's missed periods. The patched round trip should be about 4 ms shorter, with
+no more missed periods.
 
 ## For brickio
 
