@@ -10,6 +10,7 @@
 #include <sched.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -326,7 +327,7 @@ void ua_wifi(int on) { tune_wifi(on); }
 
 /* the app ending without ua_stop (a return from main, exit() from a menu): what ua_stop puts back, put back, and
  * the newer driver's run marked clean, so a normal quit isn't taken for a crash (driver-off.txt). A crash or a
- * kill never gets here, which is what the safety net counts on. Not in a child the app forked */
+ * kill (but SIGTERM: on_term) never gets here, which is what the safety net counts on. Not in a child the app forked */
 static pid_t pin_pid;
 static void at_exit(void)
 {
@@ -336,6 +337,28 @@ static void at_exit(void)
     rts_noidle_close(&noidle_fd);
     tune_stop();
     pwf_give_back();
+}
+
+/* SIGTERM (MustardOS asking the app to end: a quit from its menu, the power going off) with no handler of the app's:
+ * the newer driver's run marked clean as at_exit does (the Brick wasn't frozen, nothing crashed), then the app ends
+ * as it would have. Only what is safe in a signal: the file removed. The rest is put back by the processes that
+ * outlive the app (the audio mode's keeper, PipeWire's giver) */
+static void on_term(int sig)
+{
+    if (getpid() == pin_pid && kdrv_on) kd_guard_clear();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void term_clean(void)
+{
+    struct sigaction was;
+    if (sigaction(SIGTERM, NULL, &was) != 0 || (was.sa_flags & SA_SIGINFO) || was.sa_handler != SIG_DFL) return; /* (the app's own) */
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_term;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
 }
 
 void ua_pin(const char *app)
@@ -354,6 +377,7 @@ void ua_pin(const char *app)
     usbcfg_env = ue && !strcmp(ue, "more") ? 1 : ue && !strcmp(ue, "keep") ? -1 : 0;
     usb_configs(cfg_note, sizeof cfg_note);
     driver_for(app);
+    if (kdrv_on) term_clean(); /* (a quit by SIGTERM isn't taken for a crash) */
     char envn[64];
     snprintf(envn, sizeof envn, "%s_PIPEWIRE", app);
     const char *pe = getenv(envn);
@@ -473,6 +497,8 @@ static void emit(const float *out, float *s, int frames, int ch, int pair)
     if (a + 1 >= ch) a = 0;
     for (int i = 0; i < frames; i++) {
         float l = out[2 * i], r = out[2 * i + 1];
+        if (l != l) l = 0.f; /* (never a NaN to the interface) */
+        if (r != r) r = 0.f;
         if (l > 1.f || l < -1.f) clips++, l = l > 1.f ? 1.f : -1.f;
         if (r > 1.f || r < -1.f) clips++, r = r > 1.f ? 1.f : -1.f;
         if (g) l = r = 0.f;
@@ -1221,7 +1247,7 @@ static void watch(Uint32 now)
     int us = atomic_load(&lt_result_us);
     if (atomic_load(&lt_state) == LT_IDLE && !atomic_load(&lt_req) && us != wl.lt_seen) {
         wl.lt_seen = us;
-        if (us > 0) lg("LATENCY", "round trip through a cable, measured: %.2f ms (%d frames), the interface included", us / 1000.0, us * rate_hz / 1000000);
+        if (us > 0) lg("LATENCY", "round trip through a cable, measured: %.2f ms (%d frames), the interface included", us / 1000.0, (int)((long long)us * rate_hz / 1000000));
         else if (us < 0) lg("ISSUE", "latency test: nothing came back in 0.5 s (no cable from the output to the input?)");
     }
     if (!wl.next) { /* the first look: the counters as they are */
@@ -1445,7 +1471,9 @@ int ua_tick(void)
     if ((Sint32)(now - grow_at) >= 0) {
         unsigned d = atomic_load(&dropouts);
         if (!buf_user && d - drop_mark >= 3 && buffer < max_buffer()) {
-            buffer *= 2;
+            int nb = 32; /* the next of the buffers (one matched to an odd period: the step above it), the largest at most */
+            while (nb <= buffer) nb *= 2;
+            buffer = nb < max_buffer() ? nb : max_buffer();
             if (duplex_on) { /* kept for this card: the next start begins here */
                 char id[48], key[24];
                 dev_ids(out_name, key, id);

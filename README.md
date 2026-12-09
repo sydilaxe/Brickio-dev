@@ -112,7 +112,7 @@ int main(void)
 | `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |
 | `<APP>_RATE` | with `UaConfig.rate = UA_RATE_DEVICE` (an app that runs at any rate): a rate to run instead of the interface's own |
 | `<APP>_USBCONFIG=more` | an interface with a USB configuration offering more channels (the MixPre-6 II's USB Audio 2.0 one: 8 in / 4 out) is moved to it as the app starts, and when plugged in; `keep`: never moved. For one interface: `usbconfig@<vendor:product>=<n>` in `audio.txt` (the Probe writes it) |
-| `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless |
+| `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly (a crash, a freeze; a quit by SIGTERM counts as clean when the app has no SIGTERM handler of its own) writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless |
 
 ## A newer USB audio driver, for the Brick's kernel
 

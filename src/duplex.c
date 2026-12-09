@@ -332,6 +332,21 @@ static int held_avg(int was, int now) { return was < 0 ? now : was + (now - was 
 
 static int gone(int e) { return e == -ENODEV || e == -EBADFD || e == -EIO || e == -ENOENT; }
 
+/* a period ready on p (to read, or room to write), waited for a tenth of a second at a time: a stop is seen
+ * within that, never behind a read or a write the interface has stopped answering (ALSA's own wait is ten
+ * seconds, which held the app's main thread in dx_stop as long). 0 ready; -EINTR stopping; -EIO nothing in
+ * two seconds (the interface stopped: as if gone); <0 ALSA's error (an xrun: restart) */
+static int ready(snd_pcm_t *p)
+{
+    for (int waited = 0;; waited += 100) {
+        if (!atomic_load_explicit(&run, memory_order_relaxed)) return -EINTR;
+        int r = A.wait(p, 100);
+        if (r > 0) return 0;
+        if (r < 0) return r;
+        if (waited >= 2000) return -EIO;
+    }
+}
+
 static void *loop(void *arg)
 {
     (void)arg;
@@ -347,6 +362,7 @@ static void *loop(void *arg)
         /* a whole period in (playback only: none; the output's own pace times the loop) */
         const size_t in_fb = (size_t)cfg.ch_in * (size_t)bytes_of(fmt_in), out_fb = (size_t)cfg.ch_out * (size_t)bytes_of(fmt_out);
         while (!e && cap && got < frames) {
+            if ((e = ready(cap)) < 0) break;
             void *at = native_on ? (void *)((uint8_t *)craw + (size_t)got * in_fb) : (void *)(cbuf + (size_t)got * (size_t)cfg.ch_in);
             sframes r = A.readi(cap, at, (uframes)(frames - got));
             if (r < 0) { e = (int)r; break; }
@@ -358,6 +374,7 @@ static void *loop(void *arg)
             if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
             int put = 0;
             while (put < frames) {
+                if ((e = ready(play)) < 0) break;
                 const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(pbuf + (size_t)put * (size_t)cfg.ch_out);
                 sframes w = A.writei(play, at, (uframes)(frames - put));
                 if (w < 0) { e = (int)w; break; }
@@ -571,7 +588,7 @@ int dx_start(const DxConfig *c, char *err, int n)
 void dx_stop(void)
 {
     if (!cap && !play) return;
-    /* the thread wakes within a period (the streams keep running) and sees run 0 */
+    /* the thread sees run 0 within a tenth of a second (ready(): it never waits longer than that at once) */
     atomic_store(&run, 0);
     if (thr_on) pthread_join(thr, NULL), thr_on = 0;
     atomic_store(&alive, 0);

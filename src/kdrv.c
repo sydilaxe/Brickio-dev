@@ -97,7 +97,7 @@ int kd_guard(int force)
         if (o) {
             fprintf(o, "The newer USB audio driver (%s) is off for this app: the last run with it %s.\n"
                        "The built-in driver is used instead. Delete this file to try the newer one again.\n",
-                    NEW, restarted ? "ended with the Brick restarting (a freeze?)" : "didn't end cleanly (the app crashed or was stopped)");
+                    NEW, restarted ? "ended with the Brick restarting (a freeze?)" : "didn't end cleanly (the app crashed or was killed)");
             fclose(o);
         }
         unlink(RUN);
@@ -219,23 +219,26 @@ static int read_line(const char *path, char *out, size_t n)
 static int implicit_fb(int card)
 {
     char p[256], line[256];
-    snprintf(p, sizeof p, "%s/proc/asound/card%d/stream0", root, card);
-    FILE *f = fopen(p, "r");
-    if (!f) return 0;
     unsigned sync[16], data[16];
-    int ns = 0, nd = 0, dir = 0; /* 1 playback, 2 capture */
-    while (fgets(line, sizeof line, f)) {
-        unsigned ep;
-        char *q;
-        if (!strncmp(line, "Playback:", 9)) dir = 1;
-        else if (!strncmp(line, "Capture:", 8)) dir = 2;
-        else if ((q = strstr(line, "Sync Endpoint: 0x"))) {
-            if (dir == 1 && ns < 16 && sscanf(q, "Sync Endpoint: 0x%x", &ep) == 1) sync[ns++] = ep;
-        } else if ((q = strstr(line, "Endpoint: 0x"))) {
-            if (dir == 2 && nd < 16 && sscanf(q, "Endpoint: 0x%x", &ep) == 1) data[nd++] = ep;
+    int ns = 0, nd = 0;
+    for (int s = 0; s < 8; s++) { /* (every PCM device's stream file: the interface's streams may be on more than one) */
+        snprintf(p, sizeof p, "%s/proc/asound/card%d/stream%d", root, card, s);
+        FILE *f = fopen(p, "r");
+        if (!f) { if (s > 0) break; continue; }
+        int dir = 0; /* 1 playback, 2 capture */
+        while (fgets(line, sizeof line, f)) {
+            unsigned ep;
+            char *q;
+            if (!strncmp(line, "Playback:", 9)) dir = 1;
+            else if (!strncmp(line, "Capture:", 8)) dir = 2;
+            else if ((q = strstr(line, "Sync Endpoint: 0x"))) {
+                if (dir == 1 && ns < 16 && sscanf(q, "Sync Endpoint: 0x%x", &ep) == 1) sync[ns++] = ep;
+            } else if ((q = strstr(line, "Endpoint: 0x"))) {
+                if (dir == 2 && nd < 16 && sscanf(q, "Endpoint: 0x%x", &ep) == 1) data[nd++] = ep;
+            }
         }
+        fclose(f);
     }
-    fclose(f);
     for (int i = 0; i < ns; i++)
         for (int j = 0; j < nd; j++)
             if (sync[i] == data[j]) return 1;

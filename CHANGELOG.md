@@ -5,6 +5,14 @@
 **Taking it into an app:** nothing to change.
 
 - From the review before release: an interface plugged in at another rate (UA_RATE_DEVICE) gets its own buffer; PipeWire is asked to let go of an interface whichever of its PCM devices it holds; every-channel input through SDL keeps room for 4096-frame buffers (8 channels: 16384 frames); a Probe run that didn't compare the drivers keeps the driver chosen for the interface before; an older setting under a name many interfaces share ("Device", "Audio") isn't given to another interface; after a USB configuration change, every USB card is waited for; a PipeWire device with a ':' in its name no longer ends wpctl's list
+- From a review of the rest of the library:
+  - DUPLEX never waits on the interface for more than a tenth of a second at a time: an interface that stops answering no longer holds the app's main thread for ALSA's ten seconds when the audio is reopened, and is taken as gone after two seconds of nothing;
+  - a quit by SIGTERM (MustardOS ending the app) no longer counts as a crash for the newer driver's safety net (`driver-off.txt`), when the app has no SIGTERM handler of its own;
+  - AUTO grows to the next of the buffers (from a buffer matched to an odd period, a step that the next start accepts), never past the largest;
+  - stereo output never passes a NaN to the interface (silence, as the multichannel and native paths already did);
+  - the USB interrupts moved to the audio core are always put back (past the fourth, they are left where they were);
+  - the low-latency note looks at every stream file of the interface for implicit feedback;
+  - the cable test's frame count in the log is right at high rates
 - The Probe app no longer quits at once when opened from the MustardOS menu: the menu passes the launcher its own arguments, which the launcher handed on and the probe refused. The launcher keeps them for the log only, and the probe ignores arguments it doesn't know. `probe.log` now says how far startup got, and names the step if the probe crashes.
 - The Probe, after its first runs on the Brick (a bluebox and an RK006):
   - each interface's runs are its own: the best setting for one interface is no longer tried on the next;
