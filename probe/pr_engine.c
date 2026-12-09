@@ -1565,7 +1565,7 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         if (l && sscanf(l + 1, "%*[^,],%95[^,]", oldlabel) != 1) oldlabel[0] = 0;
     }
     FILE *f = fopen(path, "w");
-    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors,bb_out_drops,bb_out_missed,bb_silent,bb_cap_drop_frames,bb_cap_missed,bb_fb_missed,bb_play_min,bb_load_pct,bb_busy_peak_us\n");
+    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors,bb_out_drops,bb_out_missed,bb_silent,bb_cap_drop_frames,bb_cap_missed,bb_fb_missed,bb_play_min,bb_load_pct,bb_busy_peak_us,bb_out_missed_alone\n");
     pr_printf(s, "\nThe firmware test%s%s%s:\n", *e->label ? " of \"" : "", e->label, *e->label ? "\"" : "");
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
@@ -1580,8 +1580,8 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         if (f) {
             fprintf(f, "%s%s,%s,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.4f,%.1f,%u,%.2f,%u", key, r->debug ? " debug" : "", *e->label ? e->label : "-", pr_state_name(r->state),
                     r->xruns, r->gap_max_ms, r->lat_med, r->lat_min, r->lat_max, r->fb_mean, r->fb_sd, r->ppm, r->nev_all, per, ue);
-            if (bb) fprintf(f, ",%u,%u,%u,%u,%u,%u,%d,%.2f,%.0f\n", bs.out_drops, bs.out_missed, bs.silent, bs.cap_drop_frames, bs.cap_missed, bs.fb_missed, bs.play_min, bs.load_pct, bs.busy_peak_us);
-            else fprintf(f, ",,,,,,,,,\n");
+            if (bb) fprintf(f, ",%u,%u,%u,%u,%u,%u,%d,%.2f,%.0f,%ld\n", bs.out_drops, bs.out_missed, bs.silent, bs.cap_drop_frames, bs.cap_missed, bs.fb_missed, bs.play_min, bs.load_pct, bs.busy_peak_us, r->bbm.skips_alone);
+            else fprintf(f, ",,,,,,,,,,\n");
         }
         pr_printf(s, "  %-8s %-12s %3dx%d: ", r->driver ? "newer" : "built-in", dx_way_name(r->way), r->frames, r->periods);
         if (r->state != PR_DONE) pr_printf(s, "%s", pr_state_name(r->state));
@@ -1594,9 +1594,15 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
             if (ue) pr_printf(s, ", %u USB errors", ue);
             if (bb) {
                 unsigned lost = bs.out_drops + bs.out_missed + bs.silent + bs.cap_drop_frames + bs.cap_missed + bs.fb_missed;
-                pr_printf(s, ", bluebox %s, load %.0f %%", lost ? "LOST" : "nothing lost", bs.load_pct);
-                if (lost) pr_printf(s, " (out %u dropped %u missed %u silent, in %u frames dropped %u missed, feedback %u missed)", bs.out_drops, bs.out_missed, bs.silent,
-                                    bs.cap_drop_frames, bs.cap_missed, bs.fb_missed);
+                if (!lost) pr_printf(s, ", bluebox nothing lost");
+                else {
+                    pr_printf(s, ", bluebox: %u packets the Brick didn't send, %u blocks silent", bs.out_missed, bs.silent);
+                    if (r->bbm.skips_alone > 0) pr_printf(s, " (%ld clicks away from any dropout)", r->bbm.skips_alone);
+                    if (bs.out_drops + bs.cap_drop_frames + bs.cap_missed + bs.fb_missed)
+                        pr_printf(s, "; out %u dropped (ring full), in %u frames dropped %u not collected, feedback %u not collected", bs.out_drops,
+                                  bs.cap_drop_frames, bs.cap_missed, bs.fb_missed);
+                }
+                pr_printf(s, ", load %.0f %%", bs.load_pct);
             }
         }
         /* against the last test */
@@ -2100,6 +2106,9 @@ static void bbm_finish(void)
         /* a gap is seen at its end: it began its length before. An xrun is seen at the next 0.1 s look */
         for (int i = 0; i < m; i++) st[i] = all_ev_k[i] == 'g' ? all_ev_t[i] - all_ev_ms[i] / 1000.0 : all_ev_t[i] - 0.1;
         me->bbm.drops = pr_bbm_order(rt, lost, n, st, m, &me->bbm.lost_before, &me->bbm.lost_after, &me->bbm.lost_none);
+        /* the playback packets it didn't send, away from any dropout: the clicks no xrun shows */
+        for (int i = 0; i < n; i++) lost[i] = bb_rows[i].out_missed;
+        me->bbm.skips_alone = (long)pr_bbm_alone(rt, lost, n, st, m);
     }
     FILE *f = n && *me->bbm.csv ? fopen(me->bbm.csv, "w") : NULL;
     if (!f) me->bbm.csv[0] = 0;

@@ -111,6 +111,9 @@ typedef struct {
     double fb_lo, fb_hi;     /* the feedback it sends, Hz, as sampled */
     /* the dropouts the Brick saw, against when the bluebox lost packets (pr_bbm_order) */
     int drops, lost_before, lost_after, lost_none;
+    /* playback packets the Brick didn't send at least 0.3 s from any dropout (pr_bbm_alone): each one ~1 ms of
+     * silence, a click in a run that may show no xrun at all */
+    long skips_alone;
     char csv[200];           /* every read and every dropout, in time order (the run's timeline), if written */
 } PrBbm;
 /* a raw reply: checked (magic, layout 1, length) and copied into w. 0, or -1 with why */
@@ -134,10 +137,13 @@ int pr_bbm_sum(const PrBbm *b, PrBbmSum *s); /* 0 if there's nothing (fewer than
 uint64_t pr_bbm_lost(const PrBbm *b);
 /* which came first. Reads: n of them, at rt[] (s from the run's start), with the losses so far at each (lost[]).
  * Dropouts the Brick saw: m of them, each from start[] (s); those within 0.3 s of one another are one. Each is:
- * before (the bluebox's losses grew in the 0.3 s before it began: the bluebox, or the USB between, first),
+ * before (the losses grew in the 0.3 s before it began: packets already going missing on the USB, which is
+ * nearly always the Brick's driver not sending or collecting one in time; the bluebox's engine never stalls),
  * after (they grew only in the 0.3 s after: the Brick first, the bluebox starved), or none. Returns the
  * dropouts counted. Reads come a 0.1 s apart: what's said is to that */
 int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *start, int m, int *before, int *after, int *none);
+/* how much a count (v[], at each read) grew between reads with no dropout (start[], m) within 0.3 s of them */
+uint64_t pr_bbm_alone(const double *rt, const uint64_t *v, int n, const double *start, int m);
 /* the report's lines for it (indented 3), nothing if not asked */
 void pr_bbm_text(PrBuf *out, const PrBbm *b);
 

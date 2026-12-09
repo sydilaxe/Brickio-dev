@@ -848,6 +848,19 @@ int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *st
     return drops;
 }
 
+uint64_t pr_bbm_alone(const double *rt, const uint64_t *v, int n, const double *start, int m)
+{
+    const double win = 0.3;
+    uint64_t sum = 0;
+    for (int i = 1; i < n; i++) {
+        if (v[i] <= v[i - 1]) continue;
+        int near = 0;
+        for (int j = 0; j < m && !near; j++) near = start[j] >= rt[i - 1] - win && start[j] <= rt[i] + win;
+        if (!near) sum += v[i] - v[i - 1];
+    }
+    return sum;
+}
+
 void pr_bbm_text(PrBuf *out, const PrBbm *b)
 {
     if (!b->state) return;
@@ -859,7 +872,9 @@ void pr_bbm_text(PrBuf *out, const PrBbm *b)
     pr_printf(out, "   the bluebox's own counters (%d reads over %.1f s; up %.0f s, %u connections):\n", b->n, s.secs, b->last[PB_TICK] / 1000.0, b->last[PB_CONNECTS]);
     pr_printf(out, "     playback ring: %d to %d frames sampled", b->play_lo, b->play_hi);
     if (s.play_min >= 0) pr_printf(out, ", low/high %d/%d", s.play_min, s.play_max);
-    pr_printf(out, "; packets dropped (ring full) %u, missed %u; blocks played silent %u\n", s.out_drops, s.out_missed, s.silent);
+    pr_printf(out, "; packets dropped (ring full) %u; packets the Brick didn't send %u", s.out_drops, s.out_missed);
+    if (b->skips_alone > 0) pr_printf(out, " (%ld away from any dropout: a click each, ~1 ms of silence, that no xrun shows)", b->skips_alone);
+    pr_printf(out, "; blocks played silent %u\n", s.silent);
     pr_printf(out, "     capture ring: %d to %d frames sampled", b->cap_lo, b->cap_hi);
     if (s.cap_min >= 0) pr_printf(out, ", low/high %d/%d", s.cap_min, s.cap_max);
     pr_printf(out, "; frames dropped (ring full) %u, packets missed %u, trims %u\n", s.cap_drop_frames, s.cap_missed, s.trims);
@@ -868,8 +883,8 @@ void pr_bbm_text(PrBuf *out, const PrBbm *b)
         pr_printf(out, "     engine: load %.1f %%, busiest block %.0f us, longest gap between blocks %.0f us (of %.0f; ~%.0f MHz)\n", s.load_pct, s.busy_peak_us,
                   s.gap_peak_us, 32e6 / 48000, s.mhz);
     if (b->drops)
-        pr_printf(out, "     the Brick's %d dropouts, against its losses: %d with the bluebox losing packets in the 0.3 s before (the bluebox or the USB first), "
-                       "%d only after (the Brick first), %d with no loss\n",
+        pr_printf(out, "     the Brick's %d dropouts, against the losses: %d with packets already going missing in the 0.3 s before (the Brick's "
+                       "driver not sending or collecting in time, or the USB), %d with losses only after (the Brick's audio thread first), %d with no loss\n",
                   b->drops, b->lost_before, b->lost_after, b->lost_none);
     if (*b->csv) pr_printf(out, "     timeline (every 0.1 s read, every dropout): %s\n", b->csv);
 }

@@ -384,6 +384,10 @@ int main(void)
             int be, af, no;
             int k = pr_bbm_order(rt, lost, 100, st, 5, &be, &af, &no);
             CHECK(k == 3 && be == 1 && af == 1 && no == 1, "dropouts against losses: %d (%d before, %d after, %d none)", k, be, af, no);
+            /* and a packet the Brick didn't send at 3.0 s, far from any dropout: a click on its own */
+            for (int i = 0; i < 100; i++) lost[i] += rt[i] >= 3.0 - 1e-9 ? 1 : 0;
+            uint64_t alone = pr_bbm_alone(rt, lost, 100, st, 5);
+            CHECK(alone == 1, "skips away from dropouts: %llu", (unsigned long long)alone);
         }
         memset(&b, 0, sizeof b);
         b.state = -1, snprintf(b.why, sizeof b.why, "none (stalled)");
