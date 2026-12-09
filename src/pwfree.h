@@ -124,6 +124,65 @@ static inline int pwf_device(const char *status, const char *name)
     return 0;
 }
 
+/* the ids of every device in `wpctl status`'s "Devices:" sections, up to max; also their lines, shortened,
+ * into seen (for a note: what wpctl listed). How many */
+static inline int pwf_device_ids(const char *status, int *ids, int max, char *seen, size_t sn)
+{
+    int k = 0;
+    size_t w = 0;
+    if (seen && sn) seen[0] = 0;
+    for (const char *dv = strstr(status, "Devices:"); dv; dv = strstr(dv + 8, "Devices:"))
+        for (const char *l = strchr(dv, '\n'); l && *++l;) {
+            const char *e = strchr(l, '\n');
+            size_t len = e ? (size_t)(e - l) : strlen(l);
+            char line[256];
+            snprintf(line, sizeof line, "%.*s", (int)(len < 255 ? len : 255), l);
+            if (strchr(line, ':')) break; /* (the next section) */
+            char *d = line + strcspn(line, "0123456789");
+            int id = atoi(d);
+            if (id > 0 && strchr(d, '.')) {
+                if (k < max) ids[k++] = id;
+                if (seen && sn > w + 1) { /* "57. MixPre-6 II [alsa]", spaces squeezed */
+                    int r = snprintf(seen + w, sn - w, "%s", w ? "; " : "");
+                    w += r > 0 ? (size_t)r : 0;
+                    for (char *c = d, last = 0; *c && w < sn - 1; last = *c++)
+                        if (*c != ' ' || last != ' ') seen[w++] = *c;
+                    while (w && seen[w - 1] == ' ') w--;
+                    seen[w] = 0;
+                }
+            }
+            l = e;
+            if (!l) break;
+        }
+    return k;
+}
+
+/* 1 if `wpctl inspect` of a device (its "api.alsa.card = "1"" line) or pw-dump's JSON of it says ALSA card */
+static inline int pwf_is_card(const char *text, int card)
+{
+    for (const char *p = strstr(text, "api.alsa.card"); p; p = strstr(p + 13, "api.alsa.card")) {
+        const char *v = p + 13;
+        if (*v == '"') v++; /* (pw-dump: "api.alsa.card": 1) */
+        v += strspn(v, " \t=:\"");
+        if (*v >= '0' && *v <= '9' && atoi(v) == card) return 1;
+    }
+    return 0;
+}
+
+/* the id of the device that is ALSA card in pw-dump's JSON (its top-level objects start "\n  {"); 0 none */
+static inline int pwf_dump_device(const char *dump, int card)
+{
+    for (const char *p = strstr(dump, "\"api.alsa.card\""); p; p = strstr(p + 15, "\"api.alsa.card\"")) {
+        if (!pwf_is_card(p, card)) continue;
+        const char *o = p;
+        while (o > dump && strncmp(o, "\n  {", 4)) o--;
+        const char *t = strstr(o, "\"type\""), *id = strstr(o, "\"id\"");
+        if (t && t < p && id && id < p && strstr(t, "Interface:Device") && strstr(t, "Interface:Device") < strchr(t, ','))
+            return atoi(id + strcspn(id, "0123456789"));
+    }
+    return 0;
+}
+
 /* 1 if a pipewire / wireplumber process has /dev/snd/pcmC<card>D0<p|c> open (capture -1: either way) */
 static inline int pwf_held(int card, int capture)
 {
@@ -231,10 +290,26 @@ static inline int pwf_release(int card, const char *name, const char *product, c
         if (note && n) snprintf(note, n, "PipeWire has card %d, and wpctl isn't there to ask it to let go", card);
         return -1;
     }
-    int id = pwf_device(st, product);
+    int id = 0, ids[32];
+    char seen[400];
+    int nd = pwf_device_ids(st, ids, 32, seen, sizeof seen);
+    for (int i = 0; i < nd && !id; i++) { /* by its ALSA card number: the name it's listed under varies */
+        char in[4096];
+        snprintf(cmd, sizeof cmd, "%swpctl inspect %d 2>&1", pwf.env, ids[i]);
+        if (pwf_sh(cmd, in, sizeof in) == 0 && pwf_is_card(in, card)) id = ids[i];
+    }
+    if (!id) { /* (pw-dump: every object, the devices' ALSA card numbers among them) */
+        char *dump = malloc(1 << 20);
+        snprintf(cmd, sizeof cmd, "%spw-dump 2>/dev/null", pwf.env);
+        if (dump && pwf_sh(cmd, dump, 1 << 20) == 0) id = pwf_dump_device(dump, card);
+        free(dump);
+    }
+    if (!id) id = pwf_device(st, product);
     if (!id) id = pwf_device(st, name);
     if (!id) {
-        if (note && n) snprintf(note, n, "PipeWire has card %d, but wpctl doesn't list '%s' (exit %d)", card, product && *product ? product : name, r);
+        if (note && n)
+            snprintf(note, n, "PipeWire has card %d, but none of wpctl's devices is it (exit %d; it lists: %.240s)", card, r,
+                     nd ? seen : (st[0] ? "no devices" : "nothing"));
         return -1;
     }
     for (int i = 0; i < pwf.n; i++)

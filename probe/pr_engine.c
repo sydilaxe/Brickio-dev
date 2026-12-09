@@ -609,7 +609,7 @@ static void system_text(PrBuf *b)
 /* ask PipeWire to let go of the card for the test (pwfree.h; given back when the probe ends): pcm_caps's answer after */
 static int pw_release(PrCard *c, PrBuf *caps, int dir, int *ch)
 {
-    char note[300];
+    char note[600];
     int r = pwf_release(c->num, c->name, c->product, note, sizeof note);
     if (*note) pr_printf(caps, "  (%s)\n", note);
     if (r <= 0) return -1;

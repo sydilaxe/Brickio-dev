@@ -197,6 +197,17 @@ int main(void)
                          " \xe2\x94\x9c\xe2\x94\x80 Sinks:\n \xe2\x94\x82  *   63. MixPre-6 II Analog Stereo           [vol: 1.00]\n";
         CHECK(pwf_device(st, "MixPre-6 II") == 57 && pwf_device(st, "audiocodec") == 42, "wpctl's device ids (%d)", pwf_device(st, "MixPre-6 II"));
         CHECK(pwf_device(st, "bluebox") == 0 && pwf_device(st, "") == 0 && pwf_device("", "MixPre-6 II") == 0, "not listed: 0 (never a sink's id)");
+        int ids[8];
+        char seen[200];
+        int nd = pwf_device_ids(st, ids, 8, seen, sizeof seen);
+        CHECK(nd == 2 && ids[0] == 42 && ids[1] == 57 && strstr(seen, "57. MixPre-6 II [alsa]"), "every device's id (%d: %s)", nd, seen);
+        CHECK(pwf_is_card("  * api.alsa.card = \"1\"\n    api.alsa.card.name = \"MixPre-6 II\"\n", 1) &&
+                  !pwf_is_card("    api.alsa.card = \"0\"\n", 1) && pwf_is_card("\"api.alsa.card\": 1,", 1) &&
+                  !pwf_is_card("    api.alsa.card = \"12\"\n", 1),
+              "a device's ALSA card, from wpctl inspect or pw-dump");
+        const char *dump = "[\n  {\n    \"id\": 30,\n    \"type\": \"PipeWire:Interface:Node\",\n    \"info\": { \"props\": { \"api.alsa.card\": 1 } }\n  },\n"
+                           "  {\n    \"id\": 57,\n    \"type\": \"PipeWire:Interface:Device\",\n    \"info\": { \"props\": { \"api.alsa.card\": 1 } }\n  }\n]\n";
+        CHECK(pwf_dump_device(dump, 1) == 57 && pwf_dump_device(dump, 0) == 0, "pw-dump: the device's id, not a node's");
     }
 
     /* ---- audio.txt */

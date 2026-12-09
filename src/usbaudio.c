@@ -583,7 +583,7 @@ static void pw_free(const char *dev)
 {
     int usb, card = card_of(dev, &usb);
     if (pw_keep || card < 0 || !usb) return;
-    char name[128] = "", product[128] = "", p[96], note[320];
+    char name[128] = "", product[128] = "", p[96], note[600];
     snprintf(p, sizeof p, "/sys/class/sound/card%d/device/../product", card);
     FILE *f = fopen(p, "r");
     if (f) { if (fgets(product, sizeof product, f)) product[strcspn(product, "\r\n")] = 0; fclose(f); }
