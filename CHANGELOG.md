@@ -18,6 +18,7 @@ From the first Probe reports (a bluebox through a hub and directly, a MixPre-6 I
   - says how each interface is connected (directly, or through a hub, which, on which controller; a full-speed interface on a high-speed hub goes through the hub's translator), and keeps it in each run's key: a firmware test is compared only with one connected the same way, and the journal's keys say it too. The bluebox did much better through a hub (the high-speed controller) than directly (the full-speed one);
   - the host controller's schedule says when the high-speed controller's isn't there, so the full-speed one's isn't taken for it
 - A debug diagnosis run (2 s) and the cable check are never a choice
+- The bluebox's playback packets it counts as missed are reported as packets the Brick didn't send (the Brick's driver, not the bluebox), and those away from any dropout are counted: each is about 1 ms of silence, a click no xrun shows (`bb_out_missed_alone` in the firmware test's CSV)
 
 ## 0.7.1
 
