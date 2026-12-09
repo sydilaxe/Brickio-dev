@@ -161,7 +161,9 @@ int pr_usb_desc(const uint8_t *d, size_t n, PrBuf *out, PrUsbSum *sum)
                 pr_printf(out, "\n");
                 if (cls == 1 && sub == 2 && (at & 3) == 1) {
                     if (last_data_dir == 0 && dir_in) { /* a second endpoint in a playback setting: where its clock comes from */
-                        if (usage == 1) sum->out_feedback = 1;
+                        /* (a 3- or 4-byte endpoint is feedback whatever its usage bits say: UAC 1 devices often leave
+                         * them at "data"; implicit feedback is a full audio endpoint) */
+                        if (usage == 1 || (mps & 0x7ff) <= 4) sum->out_feedback = 1;
                         else sum->out_implicit = 1;
                     } else if (usage != 1) { /* data */
                         if (dir_in) {

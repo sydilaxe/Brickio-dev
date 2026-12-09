@@ -34,6 +34,7 @@ typedef struct {
     char usbdir[4096];       /* the USB device's sysfs directory */
     char product[96];
     int has_play, has_cap;
+    char busy[2][160];       /* [output, input]: in use by another program when looked at (who, if found); "" free */
     int ch_out, ch_in;
     int rate_ok[6];          /* 44100, 48000, 88200, 96000, 176400, 192000: the hardware runs it */
     int driver;              /* 1: on the newer driver, 0 the built-in one, -1 not USB */
