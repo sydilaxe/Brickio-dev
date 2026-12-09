@@ -109,6 +109,9 @@ typedef struct {
                               * the silent blocks and the window counts start again every 1.6 s */
     int play_lo, play_hi, cap_lo, cap_hi; /* the rings' fills, frames, as sampled */
     double fb_lo, fb_hi;     /* the feedback it sends, Hz, as sampled */
+    /* the dropouts the Brick saw, against when the bluebox lost packets (pr_bbm_order) */
+    int drops, lost_before, lost_after, lost_none;
+    char csv[200];           /* every read and every dropout, in time order (the run's timeline), if written */
 } PrBbm;
 /* a raw reply: checked (magic, layout 1, length) and copied into w. 0, or -1 with why */
 int pr_bbm_parse(const uint8_t *buf, int n, uint32_t *w, char *why, size_t wn);
@@ -126,6 +129,15 @@ typedef struct {
     double fb_hz;            /* the feedback it last sent */
 } PrBbmSum;
 int pr_bbm_sum(const PrBbm *b, PrBbmSum *s); /* 0 if there's nothing (fewer than 2 snapshots) */
+/* the packets it lost so far (playback and capture packets missed, capture writes dropped, feedback reads missed):
+ * what the timeline compares the dropouts against */
+uint64_t pr_bbm_lost(const PrBbm *b);
+/* which came first. Reads: n of them, at rt[] (s from the run's start), with the losses so far at each (lost[]).
+ * Dropouts the Brick saw: m of them, each from start[] (s); those within 0.3 s of one another are one. Each is:
+ * before (the bluebox's losses grew in the 0.3 s before it began: the bluebox, or the USB between, first),
+ * after (they grew only in the 0.3 s after: the Brick first, the bluebox starved), or none. Returns the
+ * dropouts counted. Reads come a 0.1 s apart: what's said is to that */
+int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *start, int m, int *before, int *after, int *none);
 /* the report's lines for it (indented 3), nothing if not asked */
 void pr_bbm_text(PrBuf *out, const PrBbm *b);
 

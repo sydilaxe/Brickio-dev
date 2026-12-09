@@ -298,6 +298,20 @@ int main(void)
         CHECK(pr_bbm_sum(&b, &s) && fabs(s.secs - 30) < 1e-9 && fabs(s.mhz - 400) < 0.01 && fabs(s.load_pct - 45) < 0.01,
               "wrapped cycle sums: %f s, %f MHz, %f %%", s.secs, s.mhz, s.load_pct);
         CHECK(s.silent == 1, "a window starting again isn't a loss (%u silent)", s.silent);
+        /* the timeline: which came first */
+        {
+            double rt[100];
+            uint64_t lost[100];
+            for (int i = 0; i < 100; i++) {
+                rt[i] = 0.5 + i * 0.1;
+                /* losses grow at 2.0 s (before a dropout at 2.15), and at 5.05 (after one at 4.9) */
+                lost[i] = (rt[i] >= 2.0 - 1e-9 ? 10 : 0) + (rt[i] >= 5.05 - 1e-9 ? 20 : 0);
+            }
+            double st[] = {2.15, 2.25 /* the same dropout's stall */, 4.9, 7.0, 0.2 /* before the reads */};
+            int be, af, no;
+            int k = pr_bbm_order(rt, lost, 100, st, 5, &be, &af, &no);
+            CHECK(k == 3 && be == 1 && af == 1 && no == 1, "dropouts against losses: %d (%d before, %d after, %d none)", k, be, af, no);
+        }
         memset(&b, 0, sizeof b);
         b.state = -1, snprintf(b.why, sizeof b.why, "none (stalled)");
         pr_bbm_text(&t, &b);
