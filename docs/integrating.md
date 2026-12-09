@@ -73,6 +73,19 @@ gains are float, the log and the latency figure for sync.
 and show `ua_status` in the app's settings (device, channels, buffer, latency, the hardware's format).
 SETUP-style rows: `ua_cycle_device`, `ua_cycle_pair`, `ua_cycle_buffer`, `ua_latency_test`.
 
+**An interface nobody has tested (0.7):** nothing to do for one that runs 48 kHz in stereo: brickio reads what
+each of its settings offers (`uadev.h`) and keeps its settings by its USB identity. An app that can do more says so:
+
+- **every channel:** `.process_mc = process_mc` instead of `.process`: `process_mc(in, in_ch, out, out_ch, frames,
+  have_input, ud)` gets all the input's channels and makes all the output's (a recorder taking 8 inputs, a mixer
+  sending to 4 outputs). Read `in_ch` and `out_ch` each call: another interface plugged in changes them.
+- **any rate:** `.rate = 96000` (any rate from 8 to 384 kHz; one the interface can't run is converted by ALSA), or
+  `.rate = UA_RATE_DEVICE` with `.rate_changed = on_rate`: the interface's own rate (48 kHz when it runs it), told
+  before audio starts at it, and again if a hot-plug changes it. The app's filters, delays and tempo must follow it.
+- **more channels from the interface:** some interfaces start in a USB configuration with fewer channels than
+  another they have (the MixPre-6 II: 2 / 2, or 8 in / 4 out). `<APP>_USBCONFIG=more`, or the Probe's
+  `usbconfig@<vendor:product>` line, moves it.
+
 ## 3. Sync is only as good as the latency it's told
 
 The apps tell the audio clock and the MIDI clock how long the sound takes to be heard:

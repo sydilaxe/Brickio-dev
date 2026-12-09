@@ -230,4 +230,8 @@ int pr_froze_driver(char keys[][160], int n, const char *card, int driver);
 /* text (an audio.txt, possibly empty) with auto@<card>=frames set (AUTO starts there), a buffer@<card> that
  * is there set to frames too, and periods3@<card>=frames when three periods are needed (else it's removed,
  * for that card). The rest as it was. Returns the length written to out (cut at n-1) */
-size_t pr_apply_settings(const char *text, const char *card, int frames, int periods, char *out, size_t n);
+/* card's lines in an app's audio.txt set to the probe's choice: by key (its USB identity, "0926:0206"; NULL or "":
+ * the card id), its older lines by card id moved to it; driver (-1 not said, 0 built-in, 1 newer) and usbcfg (0 not
+ * said) for it alone */
+size_t pr_apply_settings(const char *text, const char *card, const char *key, int frames, int periods, int driver, int usbcfg, char *out,
+                         size_t n);

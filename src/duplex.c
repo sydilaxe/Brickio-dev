@@ -99,7 +99,7 @@ static atomic_int out_held = -1, in_held = -1; /* frames waiting in each directi
 static uframes out_size;                     /* the output's buffer as the interface gave it */
 static int prime_on;                         /* after a start: the output kept fed until the input comes */
 static int native_on, resampling;            /* hw: in the interface's format; ALSA converting the rate */
-static char devname[96];
+static char devname[96], devname_in[96];
 
 /* the step that failed last, for the log ("buffer", "start"...) */
 static const char *step;
@@ -399,11 +399,11 @@ static void close_all(void)
 }
 
 /* both streams opened and set up on dev; 0, or -1 with the streams closed and err set */
-static int open_streams(const char *dev, int native, unsigned rate, uframes *pp, uframes *cp, char *err, int n)
+static int open_streams(const char *dev, const char *dev_in, int native, unsigned rate, uframes *pp, uframes *cp, char *err, int n)
 {
     int e;
     if ((e = A.open(&play, dev, ST_PLAYBACK, 0)) < 0) { snprintf(err, (size_t)n, "output: open: %s", A.strerror(e)); play = NULL; return -1; }
-    if (cfg.ch_in > 0 && (e = A.open(&cap, dev, ST_CAPTURE, 0)) < 0) {
+    if (cfg.ch_in > 0 && (e = A.open(&cap, dev_in, ST_CAPTURE, 0)) < 0) {
         snprintf(err, (size_t)n, "input: open: %s", A.strerror(e));
         cap = NULL, close_streams();
         return -1;
@@ -431,11 +431,14 @@ static int start_failed; /* attempt(): the failure came at the start (prepare, f
 static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, char *err, int n)
 {
     const size_t dn = sizeof devname;
-    if (!strncmp(c->card, "pcm:", 4)) snprintf(devname, dn, "%s", c->card + 4); /* (tests: any PCM, e.g. "pcm:null") */
-    else snprintf(devname, dn, "%s:CARD=%s,DEV=0", native ? "hw" : "plughw", c->card);
+    if (!strncmp(c->card, "pcm:", 4)) snprintf(devname, dn, "%s", c->card + 4), snprintf(devname_in, dn, "%s", c->card + 4); /* (tests: any PCM, e.g. "pcm:null") */
+    else {
+        snprintf(devname, dn, "%s:CARD=%s,DEV=%d", native ? "hw" : "plughw", c->card, c->dev_out > 0 ? c->dev_out : 0);
+        snprintf(devname_in, dn, "%s:CARD=%s,DEV=%d", native ? "hw" : "plughw", c->card, c->dev_in > 0 ? c->dev_in : 0);
+    }
     uframes pp = (uframes)c->frames, cp = (uframes)c->frames;
     native_on = native, start_failed = 0;
-    if (open_streams(devname, native, rate, &pp, &cp, err, n) < 0) { native_on = 0; return -1; }
+    if (open_streams(devname, devname_in, native, rate, &pp, &cp, err, n) < 0) { native_on = 0; return -1; }
     if (!cap) cp = pp;
     if (pp != cp) { snprintf(err, (size_t)n, "the periods differ (output %lu, input %lu)", pp, cp); close_all(); native_on = 0; return -1; }
     frames = (int)pp;
@@ -548,7 +551,9 @@ int dx_start(const DxConfig *c, char *err, int n)
         close_all();
         return -1;
     }
-    const char *dev = devname;
+    char dev[200];
+    if (cap && strcmp(devname, devname_in)) snprintf(dev, sizeof dev, "%s (in: %s)", devname, devname_in);
+    else snprintf(dev, sizeof dev, "%s", devname);
     if (cfg.log)
     {
         if (cap)

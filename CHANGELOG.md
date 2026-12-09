@@ -14,6 +14,30 @@
   - the best clean size of the newer driver's hw: unlinked gets a run as long as the confirmation;
   - the kernel's messages in the report leave out the Wi-Fi going down, and keep whole lines only.
   - the debug re-run of a hw: way that won't start on the newer driver now happens (it was taken for the run it repeats, and skipped); the finding says when hw: unlinked runs with low-latency playback while hw: linked won't start.
+- **Interfaces it was never tested with** (`src/uadev.h`, new, header only: nothing to add to an app's build):
+  - **each setting read as it is:** the channels and rates of every alternate setting of every PCM device, together (an
+    interface may run 8 channels at 48 kHz but 4 at 96, or have its inputs on a second PCM device), where before only the
+    first stream's most channels and first rates were read. The direct path opens the most channels the rate allows, on the
+    PCM device that has them (`DxConfig.dev_out` / `dev_in`, `DEV=n`);
+  - **settings by the interface's USB identity:** `audio.txt` keeps an interface's buffer, AUTO's size and its third period
+    under `vendor:product` (`auto@0926:0206=64`), not ALSA's card name, which many interfaces share ("Device", "Audio").
+    Older lines by card name are still read, and moved to the new key at the next save. `UaStatus.key_out` gives it;
+  - **any rate:** `UaConfig.rate` takes 8 to 384 kHz (it took 44.1, 48, 88.2 and 96), or `UA_RATE_DEVICE`, the
+    interface's own (48 kHz if it runs it, else the one it runs nearest), for an app that runs at any rate: told by
+    `UaConfig.rate_changed`, before audio starts at it (also when a hot-plug changes it); `<APP>_RATE` chooses one then.
+    The buffers scale with the rate (AUTO starts at 128 frames at 96 kHz, the same time as 64 at 48; up to 4096);
+  - **every channel to the app:** `UaConfig.process_mc` gets all the input's channels and makes all the output's (up to
+    32 each way on the direct path, 8 through SDL), instead of `process`'s one stereo pair. The ring between two streams
+    (`aring.c`) holds up to 8 channels in the same memory (`ARing.ch`, `AR_ALL`);
+  - **a USB configuration with more channels:** the MixPre-6 II starts in its USB Audio 1.0 configuration (2 in / 2 out);
+    its 2.0 one has 8 in / 4 out. `usbconfig@<vendor:product>=<n>` in `audio.txt`, or `<APP>_USBCONFIG=more` for any
+    interface, moves it there as the app starts (and when it's plugged in). Off unless asked: the Probe tests it first;
+  - **the driver for one interface:** `driver@<vendor:product>=new` or `=builtin` in `audio.txt`, over the general
+    choice: the newer driver can stay on for one interface and off for another (`kd_filter`).
+- The Probe writes what it found by the interface's USB identity, with the better driver for it when it ran both (or the
+  built-in one, when the newer one froze the Brick with it), and the configuration it ran in. Its **More channels**
+  setting (`--more-channels`) moves an interface to its configuration with more channels for the test, and back after;
+  the home screen and the report say when an interface has one.
 - **PipeWire letting go of an interface, for the apps** (`src/pwfree.h`, header only: nothing to add to an app's build): when MustardOS's PipeWire has a USB interface open as the system's sound (a MixPre-6 II did), the direct path couldn't open it and the app fell back to the shared path, ~18 ms more, saying only `DIRECT failed`. Now `usbaudio.c` asks PipeWire to let go before DIRECT or DUPLEX opens it (WirePlumber's `wpctl`: the device's profile off, the one it had written to `pipewire-off.txt` first), logs it (`AUDIO PipeWire had card 1: asked to let go ...`), and gives it back when the app ends: by `ua_stop` or at exit, by a small giver process if the app crashes or is killed, and from `pipewire-off.txt` at the next start if the Brick froze. `<APP>_PIPEWIRE=keep` leaves it to PipeWire. The Probe uses the same code.
 - The Probe reports the microSD's activity during each run (reads, writes, how long it was busy, from `/sys/block/mmcblk0/stat`), and keeps the microSD's kernel messages (mmc0) that the Wi-Fi filter used to drop with the Wi-Fi's (mmc1).
 - The Probe's finding now keeps what its runs had to say (a driver it didn't try because it froze the Brick before, an interface it couldn't test and why): writing the report wiped those lines before.

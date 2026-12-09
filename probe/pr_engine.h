@@ -40,6 +40,11 @@ typedef struct {
     int driver;              /* 1: on the newer driver, 0 the built-in one, -1 not USB */
     int midi_ports;
     PrUsbSum sum;
+    /* new in 0.7 */
+    char key[24];            /* its identity in the apps' audio.txt: USB vendor:product ("0926:0206") */
+    int cfg_active;          /* the USB configuration in use (bConfigurationValue; 0 unknown) */
+    int cfg_more, cfg_more_uac, cfg_more_in, cfg_more_out; /* one with more channels (0: none), what it offers */
+    int cfg_switched;        /* 1: moved to cfg_active by the probe (PrOptions.more_channels), put back at the end */
 } PrCard;
 
 typedef struct {
@@ -56,6 +61,8 @@ typedef struct {
     int firmware;            /* 1: the firmware test, not the matrix: the settings that matter, longer, on both drivers,
                               * with the interface's feedback, clock, stalls, USB schedule and packets; labelled from
                               * firmware.txt (beside the reports) and compared with the last firmware test */
+    int more_channels;       /* 1 (0.7): an interface with a USB configuration offering more channels is moved to it
+                              * for the test (the MixPre-6 II: USB Audio 2.0, 8 in / 4 out), and put back after */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;
@@ -63,6 +70,8 @@ PrEngine *pr_new(const PrOptions *o);
 void pr_free_engine(PrEngine *e);
 /* the inventory (cards, their capabilities, the system): call first. The number of USB audio cards */
 int pr_inventory(PrEngine *e);
+/* the interfaces the probe moved to another USB configuration (more_channels), put back as they were: at the end */
+void pr_usb_restore(void);
 const PrCard *pr_cards(const PrEngine *e, int *n);
 const char *pr_inventory_text(const PrEngine *e);
 /* the journal's runs from a probe that never ended them (the Brick froze or the probe was killed during

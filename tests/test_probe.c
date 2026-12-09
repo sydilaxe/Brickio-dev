@@ -213,16 +213,26 @@ int main(void)
     /* ---- audio.txt */
     char out[1024];
     const char *a = "in=\nout=\nbuffer=0\nbuffer@desktop=32\nperiods3@desktop=2048\ntune=1\ndriver=new\nauto@other=128\n";
-    pr_apply_settings(a, "desktop", 64, 2, out, sizeof out);
+    pr_apply_settings(a, "desktop", NULL, 64, 2, -1, 0, out, sizeof out);
     CHECK(strstr(out, "buffer@desktop=64\n") && strstr(out, "auto@desktop=64\n") && !strstr(out, "periods3@desktop"), "the card's lines set (%s)", out);
     CHECK(strstr(out, "auto@other=128\n") && strstr(out, "tune=1\n") && strstr(out, "driver=new\n") && strstr(out, "buffer=0\n"), "the rest kept");
     char again[1024];
-    pr_apply_settings(a, "desktop", 128, 3, again, sizeof again);
+    pr_apply_settings(a, "desktop", NULL, 128, 3, -1, 0, again, sizeof again);
     CHECK(strstr(again, "periods3@desktop=128\n") && strstr(again, "auto@desktop=128\n"), "three periods kept for the card (%s)", again);
-    pr_apply_settings("", "desktop", 64, 2, again, sizeof again);
+    pr_apply_settings("", "desktop", NULL, 64, 2, -1, 0, again, sizeof again);
     CHECK(!strcmp(again, "auto@desktop=64\n"), "an empty file: just the card's AUTO (%s)", again);
+    /* by its USB identity (0.7): the card-id lines moved to it, the driver and the configuration for it alone */
+    pr_apply_settings(a, "desktop", "2ab6:0001", 128, 3, 0, 0, again, sizeof again);
+    CHECK(strstr(again, "auto@2ab6:0001=128\n") && strstr(again, "buffer@2ab6:0001=128\n") && strstr(again, "periods3@2ab6:0001=128\n") &&
+              strstr(again, "driver@2ab6:0001=builtin\n") && !strstr(again, "@desktop") && strstr(again, "driver=new\n"),
+          "by key: the old lines moved, the driver for it alone, the general one kept (%s)", again);
+    char third[1024];
+    pr_apply_settings(again, "II", "2ab6:0001", 64, 2, 1, 2, third, sizeof third);
+    CHECK(strstr(third, "auto@2ab6:0001=64\n") && !strstr(third, "periods3@2ab6") && strstr(third, "driver@2ab6:0001=new\n") &&
+              !strstr(third, "=builtin") && strstr(third, "usbconfig@2ab6:0001=2\n"),
+          "again: replaced, not added to (%s)", third);
     char tiny[10];
-    pr_apply_settings(a, "desktop", 64, 2, tiny, sizeof tiny);
+    pr_apply_settings(a, "desktop", NULL, 64, 2, -1, 0, tiny, sizeof tiny);
     CHECK(strlen(tiny) == 9, "cut at the buffer's end (%zu)", strlen(tiny));
 
     /* the firmware's side: /proc's stream file, usbmon's text, the stalls, the fixed delay */

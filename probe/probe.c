@@ -226,6 +226,10 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
              c[i].sum.out_sync == 1 ? ", own clock (async)" : c[i].sum.out_sync == 2 ? ", follows the Brick (adaptive)" : "");
         for (int d = 0; d < 2; d++)
             if (c[i].busy[d][0]) text(5, row++, C_BAD, "its %s is in use by %.60s: it can't be tested", d ? "input" : "output", c[i].busy[d]);
+        if (c[i].cfg_switched) text(5, row++, C_HI, "in its USB configuration %d, with the most channels, for this test", c[i].cfg_active);
+        else if (c[i].cfg_more)
+            text(5, row++, C_HI, "its USB configuration %d has %d out / %d in (UAC %d): More channels tests it", c[i].cfg_more, c[i].cfg_more_out,
+                 c[i].cfg_more_in, c[i].cfg_more_uac);
     }
     char unf[4][160];
     int nu = pr_unfinished(e, unf, 4);
@@ -237,15 +241,16 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     }
     row++;
     text(1, row++, C_HI, "Settings");
-    const char *lab[5] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test"};
-    char val[5][120];
+    const char *lab[6] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels"};
+    char val[6][120];
     snprintf(val[0], 120, o->quick ? "quick (about 5 minutes)" : "full (about 15 minutes)");
     snprintf(val[1], 120, o->drivers ? "on: the built-in and the newer driver" : "off");
     snprintf(val[2], 120, o->risky ? "ON: 32 frames on full-speed USB too, last (may freeze)" : "off: nothing that may freeze the Brick");
     snprintf(val[3], 120, o->quiet ? "off: latency estimated, nothing sent out" : "on: a cable from output 1 to input 1 measures latency");
     snprintf(val[4], 120, o->firmware ? "ON: 8 runs that matter, both drivers, %s each; feedback, clock, stalls, USB" : "off: the full search for the best setting",
              o->quick ? "30 s" : "90 s");
-    for (int i = 0; i < 5; i++) {
+    snprintf(val[5], 120, o->more_channels ? "ON: an interface with a USB configuration with more channels is tested in it" : "off: as the interface starts");
+    for (int i = 0; i < 6; i++) {
         if (i == u->sel) fill(0, row * CH, W, CH, C_SEL);
         text(3, row, i == u->sel ? C_HI : C_FG, "%-16s %s", lab[i], val[i]);
         row++;
@@ -376,13 +381,14 @@ static int app(PrOptions *o)
             if (b < 0) continue;
             if (u.screen == HOME) {
                 if (b == 0 && u.sel > 0) u.sel--;
-                else if (b == 1 && u.sel < 4) u.sel++;
+                else if (b == 1 && u.sel < 5) u.sel++;
                 else if (b == 2 || b == 3) {
                     if (u.sel == 0) o->quick = !o->quick;
                     else if (u.sel == 1) o->drivers = !o->drivers;
                     else if (u.sel == 2) o->risky = !o->risky;
                     else if (u.sel == 3) o->quiet = !o->quiet;
-                    else o->firmware = !o->firmware;
+                    else if (u.sel == 4) o->firmware = !o->firmware;
+                    else o->more_channels = !o->more_channels;
                     /* the engine takes the options as it starts: a fresh one with them */
                     pr_free_engine(e), e = pr_new(o), pr_inventory(e);
                 } else if (b == 6) pr_forget(e);
@@ -419,6 +425,7 @@ static int app(PrOptions *o)
         S.Delay(16);
     }
     pr_free_engine(e);
+    pr_usb_restore(); /* (an interface moved to another USB configuration: as it was) */
     S.DestroyTexture(tex), S.DestroyRenderer(ren), S.DestroyWindow(win);
     S.Quit();
     free(px);
@@ -447,26 +454,33 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--card") && i + 1 < argc) o.card = argv[++i];
         else if (!strcmp(a, "--secs") && i + 1 < argc) o.secs = atoi(argv[++i]);
         else if (!strcmp(a, "--keep-pipewire")) o.keep_pipewire = 1;
+        else if (!strcmp(a, "--more-channels")) o.more_channels = 1;
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--card id] [--secs n] [--keep-pipewire] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }
     if (use_cli) {
         o.keep_wifi = 1; /* (over SSH: the network stays) */
-        return cli(&o, inv, forget, apply);
+        int r = cli(&o, inv, forget, apply);
+        pr_usb_restore();
+        return r;
     }
     if (app(&o) < 0) {
         fprintf(stderr, "probe: no screen (SDL: %s)\n", S.GetError ? S.GetError() : "not found");
         if (!isatty(0)) { /* started from the menu: no tests run blind; what's there, into the log */
             fprintf(stderr, "probe: started from the menu without a screen: only the inventory (run ./brickio-probe --cli over SSH for the tests)\n");
-            return cli(&o, 1, 0, 0);
+            int r = cli(&o, 1, 0, 0);
+            pr_usb_restore();
+            return r;
         }
         fprintf(stderr, "probe: on the command line instead\n");
         o.keep_wifi = 1;
-        return cli(&o, 0, forget, apply);
+        int r = cli(&o, 0, forget, apply);
+        pr_usb_restore();
+        return r;
     }
     return 0;
 }

@@ -14,7 +14,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_probe
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_probe test_uadev
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -68,6 +68,9 @@ build/test_rtsys: tests/test_rtsys.c $(HDR)
 build/test_sync: tests/test_sync.c src/sync.c src/aclock.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_sync.c src/sync.c src/aclock.c -lm
+build/test_uadev: tests/test_uadev.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_uadev.c -lm
 build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_kdrv.c src/kdrv.c

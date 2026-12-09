@@ -125,22 +125,48 @@ static int write_to(const char *path, const char *s)
     return ok ? 0 : -1;
 }
 
-/* every interface on driver `from` moved to `to` (one that `to` won't take goes back to `from`) */
+static int (*filter)(const char *key);
+void kd_filter(int (*want_new)(const char *key)) { filter = want_new; }
+
+/* an interface's device ("1-1.2:1.0": 1-1.2) as "vvvv:pppp"; 0 if unknown */
+static int dev_key(const char *iface, char *key, size_t n) /* (key: 24 bytes) */
+{
+    char p[256], v[8] = "", d[8] = "";
+    int l = (int)strcspn(iface, ":");
+    snprintf(p, sizeof p, "%s/sys/bus/usb/devices/%.*s/idVendor", root, l, iface);
+    FILE *f = fopen(p, "r");
+    if (f) { if (!fgets(v, sizeof v, f)) v[0] = 0; fclose(f); }
+    snprintf(p, sizeof p, "%s/sys/bus/usb/devices/%.*s/idProduct", root, l, iface);
+    f = fopen(p, "r");
+    if (f) { if (!fgets(d, sizeof d, f)) d[0] = 0; fclose(f); }
+    v[strcspn(v, "\r\n")] = 0, d[strcspn(d, "\r\n")] = 0;
+    if (!*v || !*d) return 0;
+    snprintf(key, n, "%s:%s", v, d);
+    return 1;
+}
+
+/* every interface on driver `from` moved to `to` (one that `to` won't take goes back to `from`); to the new
+ * driver, only the devices the filter wants there */
 static int move_all(const char *from, const char *to)
 {
     char p[256], names[16][64];
-    int n = 0;
+    int n = 0, kept = 0;
     drv(p, sizeof p, from, NULL);
     DIR *d = opendir(p);
     if (!d) return 0;
     struct dirent *e;
     while ((e = readdir(d)) && n < 16) {
         size_t l = strlen(e->d_name);
-        if (strchr(e->d_name, ':') && l < sizeof names[0]) /* 1-1.2:1.0: an interface */
-            memcpy(names[n++], e->d_name, l + 1);
+        if (!strchr(e->d_name, ':') || l >= sizeof names[0]) continue; /* 1-1.2:1.0: an interface */
+        char key[24];
+        if (filter && !strcmp(to, NEW) && dev_key(e->d_name, key, sizeof key) && !filter(key)) { kept++; continue; }
+        memcpy(names[n++], e->d_name, l + 1);
     }
     closedir(d);
-    if (!n) return 0;
+    if (!n) {
+        if (kept) snprintf(note, sizeof note, "no USB interface moved to %s: %d kept on the built-in driver (their setting)", to, kept);
+        return 0;
+    }
     /* all off the first driver first: its control interface lets its streams go with it */
     drv(p, sizeof p, from, "unbind");
     for (int i = 0; i < n; i++) write_to(p, names[i]);
@@ -158,8 +184,8 @@ static int move_all(const char *from, const char *to)
         write_to(q, names[i]);
         back++;
     }
-    snprintf(note, sizeof note, "%d USB interface%s moved to %s%s", moved, moved == 1 ? "" : "s", to,
-             back ? ", the rest given back" : "");
+    snprintf(note, sizeof note, "%d USB interface%s moved to %s%s%s", moved, moved == 1 ? "" : "s", to,
+             back ? ", the rest given back" : "", kept ? "; others kept on the built-in driver (their setting)" : "");
     return moved;
 }
 

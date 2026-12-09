@@ -490,16 +490,16 @@ int pr_froze_driver(char keys[][160], int n, const char *card, int driver)
 }
 
 /* ---------------------------------------------------------------- an app's audio.txt */
-size_t pr_apply_settings(const char *text, const char *card, int frames, int periods, char *out, size_t n)
+size_t pr_apply_settings(const char *text, const char *card, const char *key, int frames, int periods, int driver, int usbcfg, char *out,
+                         size_t n)
 {
     size_t w = 0;
     if (!n) return 0;
     out[0] = 0;
+    if (!key || !*key) key = card;
 #define PUT(...) do { if (w < n) { int k_ = snprintf(out + w, n - w, __VA_ARGS__); if (k_ > 0) w += (size_t)k_; if (w >= n) w = n - 1; } } while (0)
-    char key_auto[64], key_buf[64], key_p3[64];
-    snprintf(key_auto, sizeof key_auto, "auto@%s=", card);
-    snprintf(key_buf, sizeof key_buf, "buffer@%s=", card);
-    snprintf(key_p3, sizeof key_p3, "periods3@%s=", card);
+    /* the interface's lines, by its key (0.7) or by its ALSA id (before: dropped, written again by key) */
+    static const char *const KIND[] = {"auto@", "buffer@", "periods3@", "driver@", "usbconfig@"};
     int had_auto = 0;
     for (const char *l = text ? text : ""; *l;) {
         const char *e = strchr(l, '\n');
@@ -507,17 +507,27 @@ size_t pr_apply_settings(const char *text, const char *card, int frames, int per
         char line[300];
         snprintf(line, sizeof line, "%.*s", (int)(len < sizeof line - 1 ? len : sizeof line - 1), l);
         line[strcspn(line, "\r")] = 0;
-        if (!strncmp(line, key_auto, strlen(key_auto))) {
-            if (!had_auto) PUT("%s%d\n", key_auto, frames);
+        int kind = -1;
+        for (int k = 0; k < 5 && kind < 0; k++) {
+            size_t kl = strlen(KIND[k]);
+            if (strncmp(line, KIND[k], kl)) continue;
+            const char *who = line + kl, *eq = strchr(who, '=');
+            if (eq && (((size_t)(eq - who) == strlen(key) && !strncmp(who, key, strlen(key))) ||
+                       ((size_t)(eq - who) == strlen(card) && !strncmp(who, card, strlen(card)))))
+                kind = k;
+        }
+        if (kind == 0) {
+            if (!had_auto) PUT("auto@%s=%d\n", key, frames);
             had_auto = 1;
-        } else if (!strncmp(line, key_buf, strlen(key_buf))) PUT("%s%d\n", key_buf, frames);
-        else if (!strncmp(line, key_p3, strlen(key_p3))) { /* written again below, if wanted */
-        } else if (*line) PUT("%s\n", line);
+        } else if (kind == 1) PUT("buffer@%s=%d\n", key, frames);
+        else if (kind < 0 && *line) PUT("%s\n", line); /* (periods3, driver, usbconfig: written again below, if wanted) */
         if (!e) break;
         l = e + 1;
     }
-    if (!had_auto) PUT("%s%d\n", key_auto, frames);
-    if (periods >= 3) PUT("%s%d\n", key_p3, frames);
+    if (!had_auto) PUT("auto@%s=%d\n", key, frames);
+    if (periods >= 3) PUT("periods3@%s=%d\n", key, frames);
+    if (driver >= 0) PUT("driver@%s=%s\n", key, driver ? "new" : "builtin");
+    if (usbcfg > 0) PUT("usbconfig@%s=%d\n", key, usbcfg);
 #undef PUT
     return w;
 }

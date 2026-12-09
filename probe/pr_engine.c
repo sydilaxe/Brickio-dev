@@ -33,6 +33,7 @@
 #include "../src/rtsys.h"
 #include "../src/tune.h"
 #include "../src/pwfree.h"
+#include "../src/uadev.h"
 
 #ifndef PR_VERSION
 #define PR_VERSION "dev"
@@ -619,8 +620,67 @@ static int pw_release(PrCard *c, PrBuf *caps, int dir, int *ch)
     return has;
 }
 
+/* ---------------------------------------------------------------- USB configurations (0.7)
+ * An interface that starts in a configuration with fewer channels than another it has (the MixPre-6 II: USB Audio
+ * 1.0 with 2 / 2, and 2.0 with 8 in / 4 out), moved to the other for the test when asked (PrOptions.more_channels),
+ * and put back after (pr_usb_restore). Moving it, the kernel lets its drivers go and binds them again: its card
+ * goes and comes back */
+static struct { char dir[PATH_MAX], key[24]; int was, now; } usw[4];
+static int nusw;
+
+static void usb_wait_cards(int want)
+{
+    for (int i = 0; i < 40; i++) { /* (up to 4 s: the interface set up again) */
+        usleep(100000);
+        char t[4096];
+        int k = 0;
+        if (read_text("/proc/asound/cards", t, sizeof t) >= 0)
+            for (char *q = t; (q = strstr(q, "USB-Audio")); q++) k++;
+        if (k >= want && i >= 5) break;
+    }
+}
+
+void pr_usb_restore(void)
+{
+    int n = 0;
+    for (int i = 0; i < nusw; i++)
+        if (uad_set_config(usw[i].dir, usw[i].was) == 0) n++;
+    nusw = 0;
+    if (n) usb_wait_cards(n);
+}
+
+static void usb_more(PrEngine *e)
+{
+    if (!e->o.more_channels) { pr_usb_restore(); return; }
+    char t[4096];
+    if (read_text("/proc/asound/cards", t, sizeof t) < 0) return;
+    int moved = 0, cards = 0;
+    for (char *l = t; l && *l;) {
+        int num;
+        char *nl = strchr(l, '\n');
+        if (sscanf(l, " %d [", &num) == 1 && strstr(l, "USB-Audio") && (!nl || strstr(l, "USB-Audio") < nl)) {
+            char dir[PATH_MAX];
+            UadCfg c[8];
+            int act = 0, nc;
+            cards++;
+            if (uad_usbdir(num, dir, sizeof dir) && (nc = uad_configs(dir, c, 8, &act)) > 1) {
+                int to = uad_better_config(c, nc, act), seen = 0;
+                for (int i = 0; i < nusw; i++) seen |= !strcmp(usw[i].dir, dir);
+                if (to && !seen && nusw < 4 && uad_set_config(dir, to) == 0) {
+                    snprintf(usw[nusw].dir, sizeof usw[nusw].dir, "%s", dir);
+                    uad_key(num, usw[nusw].key, sizeof usw[nusw].key);
+                    usw[nusw].was = act, usw[nusw].now = to, nusw++, moved++;
+                }
+            }
+        }
+        l = nl ? nl + 1 : NULL;
+    }
+    if (moved) usb_wait_cards(cards);
+}
+
 int pr_inventory(PrEngine *e)
 {
+    usb_more(e);
     pr_free(&e->inv), pr_free(&e->sys);
     e->ncards = 0;
     system_text(&e->sys);
@@ -665,6 +725,14 @@ int pr_inventory(PrEngine *e)
         snprintf(p, sizeof p, "%s/product", c->usbdir);
         read_line(p, c->product, sizeof c->product);
         c->driver = card_driver(c->num);
+        uad_key(c->num, c->key, sizeof c->key);
+        {
+            UadCfg cf[8];
+            int nc = uad_configs(c->usbdir, cf, 8, &c->cfg_active), more = uad_better_config(cf, nc, c->cfg_active);
+            for (int k = 0; k < nc; k++)
+                if (cf[k].value == more) c->cfg_more = more, c->cfg_more_uac = cf[k].uac, c->cfg_more_in = cf[k].ch_in, c->cfg_more_out = cf[k].ch_out;
+            for (int k = 0; k < nusw; k++) c->cfg_switched |= !strcmp(usw[k].key, c->key) && usw[k].now == c->cfg_active;
+        }
         for (int k = 0; k < 6; k++) c->rate_ok[k] = -1;
         PrBuf caps = {0};
         if (alsa)
@@ -698,6 +766,11 @@ int pr_inventory(PrEngine *e)
         }
         pr_printf(&e->inv, "\n== ");
         card_line(&e->inv, c);
+        if (*c->key) pr_printf(&e->inv, "its identity in the apps' audio.txt: %s\n", c->key);
+        if (c->cfg_switched) pr_printf(&e->inv, "USB configuration %d, the one with the most channels, for this test (the setting More channels; put back after)\n", c->cfg_active);
+        else if (c->cfg_more)
+            pr_printf(&e->inv, "USB configuration %d in use; configuration %d offers %d in / %d out (USB Audio %d.0): the setting More channels tests it\n",
+                      c->cfg_active, c->cfg_more, c->cfg_more_in, c->cfg_more_out, c->cfg_more_uac);
         pr_printf(&e->inv, "USB device %s (%s)\n", strrchr(c->usbdir, '/') ? strrchr(c->usbdir, '/') + 1 : c->usbdir, c->product);
         /* the descriptors, decoded */
         snprintf(p, sizeof p, "%s/descriptors", c->usbdir);
@@ -1639,6 +1712,19 @@ int pr_apply(const PrEngine *e, const char *const *dirs, int ndirs, char *note, 
     int fr, per, drv, changed = 0;
     note[0] = 0;
     if (pr_choice(e, id, sizeof id, &fr, &per, &drv) < 0) { snprintf(note, (size_t)n, "nothing to apply: no setting ran clean"); return 0; }
+    /* for this interface alone (0.7): its identity, the driver the probe found better (when it ran on both, or the
+     * newer one froze the Brick with it), the USB configuration it ran in (when the probe moved it there) */
+    char key[24] = "";
+    int ucfg = 0, ran[2] = {0, 0};
+    for (int i = 0; i < e->ncards; i++)
+        if (!strcmp(e->cards[i].id, id)) {
+            snprintf(key, sizeof key, "%s", e->cards[i].key);
+            if (e->cards[i].cfg_switched) ucfg = e->cards[i].cfg_active;
+        }
+    for (int i = 0; i < e->nruns; i++)
+        if (!strcmp(e->runs[i].card, id) && e->runs[i].state == PR_DONE && e->runs[i].driver >= 0 && e->runs[i].driver <= 1) ran[e->runs[i].driver] = 1;
+    int dsel = ran[0] && ran[1] ? drv : -1;
+    if (pr_froze_driver((char (*)[160])e->unf, e->nunf, id, 1)) dsel = 0;
     size_t w = 0;
     for (int i = 0; i < ndirs; i++) {
         DIR *d = opendir(dirs[i]);
@@ -1649,7 +1735,7 @@ int pr_apply(const PrEngine *e, const char *const *dirs, int ndirs, char *note, 
             snprintf(p, sizeof p, "%s/%s/audio.txt", dirs[i], de->d_name);
             static char in[16384], out[16384];
             if (read_text(p, in, sizeof in) < 0) continue;
-            pr_apply_settings(in, id, fr, per, out, sizeof out);
+            pr_apply_settings(in, id, key, fr, per, dsel, ucfg, out, sizeof out);
             snprintf(tmp, sizeof tmp, "%s.tmp", p);
             FILE *f = fopen(tmp, "w");
             if (!f) continue;

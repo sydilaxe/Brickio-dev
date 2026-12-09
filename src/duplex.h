@@ -34,6 +34,7 @@ typedef struct {
      * each way on its own */
     int way;           /* 0: the first that starts (as above); else only this one: DX_WAY_* */
     int any_period;    /* 1: the period as asked, even below a full-speed interface's packet (dx_packet_frames) */
+    int dev_out, dev_in; /* the PCM device each way (an interface with its inputs on a second one: DEV=1) */
 } DxConfig;
 
 /* the ways of running both directions, for DxConfig.way */

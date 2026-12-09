@@ -28,6 +28,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `sync.c/h` | **HI5S**, the Wi-Fi sync: tempo, bar phase and transport over UDP, one unit leading | RadioScan's (the others' copies, decoupled) |
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
+| `uadev.h` | **What an interface offers**, header only: every setting of every stream (format, channels and rates together, each PCM device), its USB identity (`0926:0206`, what `audio.txt` keys its settings by), its USB configurations and the channels each offers. So `usbaudio.c` opens the most channels the rate allows on an interface it has never seen, can run the interface's own rate, and can move one to a configuration with more channels | new in 0.7 |
 | `pwfree.h` | **PipeWire letting go of an interface**, header only: MustardOS's PipeWire can keep a USB interface open as the system's sound (a MixPre-6 II), and the direct path then can't open it. `usbaudio.c` asks it to let go (`wpctl`: the device's profile off) before opening, and gives it back when the app ends, after a crash too (a giver process) and after a freeze (`pipewire-off.txt`, at the next start). `<APP>_PIPEWIRE=keep` leaves it to PipeWire | new in 0.7 |
 | `blocktime.h` | The time each audio block stands for, header only: with `ua_block_time` and `midi_poll_block`, every MIDI note on its own frame, a fixed time after it was played | new in 0.6 |
 | `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
@@ -72,13 +73,19 @@ static void process(const float *in, float *out, int frames, int have_input, voi
     /* the audio thread: stereo interleaved float at UaConfig.rate; in is silence with no input */
 }
 
+/* or every channel the interface has (0.7): .process_mc = process_mc instead of .process */
+static void process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud)
+{
+    /* in: in_ch interleaved (0: no input), out: out_ch interleaved, zeroed; the counts can change with the interface */
+}
+
 int main(void)
 {
     ua_pin("JD");                         /* first thing: before any thread starts */
     SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO);
     UaConfig ac = {.app = "JD", .process = process, .settings = "audio.txt",
                    .no_input = 1,         /* a synth: playback only */
-                   .rate = 48000};
+                   .rate = 48000};        /* or any rate; or UA_RATE_DEVICE, the interface's own (.rate_changed says which) */
     ua_start(&ac);
     for (;;) { /* each SDL event: ua_event(&e); each frame: ua_tick(); */ }
 }
@@ -103,6 +110,8 @@ int main(void)
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 | `<APP>_TUNE=0` | no audio mode (`tune.c`, on by default from 0.4): the CPU at full speed, interrupts but USB's off the audio cores, the audio threads above PipeWire's priority (MustardOS runs it at 88), Wi-Fi off once the app calls `ua_wifi(0)` |
 | `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |
+| `<APP>_RATE` | with `UaConfig.rate = UA_RATE_DEVICE` (an app that runs at any rate): a rate to run instead of the interface's own |
+| `<APP>_USBCONFIG=more` | an interface with a USB configuration offering more channels (the MixPre-6 II's USB Audio 2.0 one: 8 in / 4 out) is moved to it as the app starts, and when plugged in; `keep`: never moved. For one interface: `usbconfig@<vendor:product>=<n>` in `audio.txt` (the Probe writes it) |
 | `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless |
 
 ## A newer USB audio driver, for the Brick's kernel
@@ -130,7 +139,12 @@ and skipped next time.
 - **Latency:** a cable from output 1 to input 1 and it's measured, with clicks, as an app passing its input
   through would have it (converters included); without one it's estimated from what the streams hold.
 - **The choice:** the least latency that ran clean, confirmed by a long run, and a safer one beside it. On
-  the screen, A writes it into every app's `audio.txt` (`auto@<card>=<frames>`).
+  the screen, A writes it into every app's `audio.txt`, by the interface's USB identity
+  (`auto@<vendor:product>=<frames>`; older `auto@<card>` lines are moved to it). When the probe ran both
+  drivers, the better one for that interface alone (`driver@<vendor:product>=new` or `=builtin`); when it ran in
+  a configuration with more channels, that too (`usbconfig@<vendor:product>=<n>`).
+- **More channels** (a setting; `--more-channels`): an interface whose other USB configuration offers more
+  channels is moved to it for the test, and put back after.
 - **Risky settings** (32 frames on a USB 1.1 interface, which froze the Brick with the bluebox) are off by
   default; allowed, they run last, after the report is written.
 - **Firmware test** (for tuning an interface's firmware): a fixed set of runs, the same each time, labelled
