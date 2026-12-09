@@ -46,8 +46,8 @@ frames, 3 periods (0.6.0), so about half of that was the bluebox.
 
 ## The patch
 
-Seven instruction edits, 11 bytes. Their addresses and old and new bytes are listed in the script.
-Nothing is added and no code moves:
+Seven instruction edits and the version the screens show, 12 bytes in all. Their addresses and old and
+new bytes are listed in the script. Nothing is added and no code moves:
 
 1. The pre-fill on SET_INTERFACE, both rings: size/2 becomes size/4 (192 to 96 frames).
 2. The playback feedback loop's target, which it reads as free space: 192 free becomes 288 free, so the
@@ -56,6 +56,10 @@ Nothing is added and no code moves:
    block to stay in a window around the level, 160 to 224 frames. Moved to 64 to 128. Linux reads
    feedback, so the Brick never uses this path; with the old window, such a host would have pulled the
    ring back to the old level.
+4. The version on the TOOLS and start-up screens reads **1.5.3**, so a patched bluebox can be told
+   apart at a glance. It's display text only (`0x08146bd0`, one byte); nothing compares it or writes it
+   into projects. It isn't 1010music's: if they ever release a 1.5.3 of their own, the two are
+   different firmware, and this patch only ever takes the official 1.5.2.
 
 96 frames still holds two USB packets, or three engine blocks, above empty, so a packet the host sends
 a millisecond late is still in time.
@@ -68,7 +72,7 @@ python3 tools/bluebox/bluebox_usb.py patched/BLUEBOX.BIN --restore --output orig
 
 Only the official desktop 1.5.2 file is patched (its SHA-256, `38a7944c…22607126`, is checked), and
 only this patch's output is restored. Restoring gives back the official file byte for byte. The
-patched file's SHA-256 is `a551a763…85001d0a84ebc9422e88e5a30feb57f39b9380b`. It goes on the bluebox the
+patched file's SHA-256 is `3e41fd0c…cc979cb64b1030437f9d649a949de2c`. It goes on the bluebox the
 usual way (on the SD card, as for an official update). Never commit a firmware file: this repository
 holds the patch, not the firmware.
 

@@ -43,6 +43,9 @@ PATCHES = [
      "no-feedback slip window, high edge: cmp r6,#0xe0 -> #0x80 (224 -> 128 frames)"),
     (0x0804c93c, "e021", "8021",
      "no-feedback slip window, high edge: movlt r1,#0xe0 -> #0x80"),
+    # The version the screens show (TOOLS, the start-up screen): display text only, nothing reads it.
+    (0x08146bd0, "312e352e3200", "312e352e3300",
+     "version shown on the bluebox: \"1.5.2\" -> \"1.5.3\""),
 ]
 
 
@@ -89,7 +92,7 @@ def main(argv=None):
         print("Not the official bluebox desktop 1.5.2 BLUEBOX.BIN, nor this patch's output. Refused.")
         return 1
     print("%s: %s (sha256 %s)" % (a.firmware, "official desktop 1.5.2" if kind == "stock"
-                                  else "1.5.2 with bluebox_usb " + VERSION, sha(data)))
+                                  else "1.5.3 (1.5.2 with bluebox_usb " + VERSION + ")", sha(data)))
     for addr, _, _, what in PATCHES:
         print("  %#010x  %s" % (addr, what))
     if a.check:
