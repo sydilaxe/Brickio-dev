@@ -289,28 +289,33 @@ static inline int pwf_release(int card, const char *name, const char *product, c
     if (!pwf_held(card, -1)) return 0;
     if (!pwf_env()) return 0;
     char cmd[1400], st[8192], out[256];
-    snprintf(cmd, sizeof cmd, "%swpctl status 2>&1", pwf.env);
-    int r = pwf_sh(cmd, st, sizeof st);
-    if (r == 127 || r < 0) {
-        if (note && n) snprintf(note, n, "PipeWire has card %d, and wpctl isn't there to ask it to let go", card);
-        return -1;
-    }
-    int id = 0, ids[32];
+    int r = 0, id = 0, ids[32], nd = 0;
     char seen[400];
-    int nd = pwf_device_ids(st, ids, 32, seen, sizeof seen);
-    for (int i = 0; i < nd && !id; i++) { /* by its ALSA card number: the name it's listed under varies */
-        char in[4096];
-        snprintf(cmd, sizeof cmd, "%swpctl inspect %d 2>&1", pwf.env, ids[i]);
-        if (pwf_sh(cmd, in, sizeof in) == 0 && pwf_is_card(in, card)) id = ids[i];
+    /* a card just plugged in: PipeWire holds it a moment before wpctl lists its device. Asked again, up to 3 s */
+    for (int tries = 0; tries < 4 && !id; tries++) {
+        if (tries) sleep(1);
+        snprintf(cmd, sizeof cmd, "%swpctl status 2>&1", pwf.env);
+        r = pwf_sh(cmd, st, sizeof st);
+        if (r == 127 || r < 0) {
+            if (note && n) snprintf(note, n, "PipeWire has card %d, and wpctl isn't there to ask it to let go", card);
+            return -1;
+        }
+        nd = pwf_device_ids(st, ids, 32, seen, sizeof seen);
+        for (int i = 0; i < nd && !id; i++) { /* by its ALSA card number: the name it's listed under varies */
+            char in[4096];
+            snprintf(cmd, sizeof cmd, "%swpctl inspect %d 2>&1", pwf.env, ids[i]);
+            if (pwf_sh(cmd, in, sizeof in) == 0 && pwf_is_card(in, card)) id = ids[i];
+        }
+        if (!id) { /* (pw-dump: every object, the devices' ALSA card numbers among them) */
+            char *dump = malloc(1 << 20);
+            snprintf(cmd, sizeof cmd, "%spw-dump 2>/dev/null", pwf.env);
+            if (dump && pwf_sh(cmd, dump, 1 << 20) == 0) id = pwf_dump_device(dump, card);
+            free(dump);
+        }
+        if (!id) id = pwf_device(st, product);
+        if (!id) id = pwf_device(st, name);
+        if (!pwf_held(card, -1)) return 0; /* (let go of meanwhile) */
     }
-    if (!id) { /* (pw-dump: every object, the devices' ALSA card numbers among them) */
-        char *dump = malloc(1 << 20);
-        snprintf(cmd, sizeof cmd, "%spw-dump 2>/dev/null", pwf.env);
-        if (dump && pwf_sh(cmd, dump, 1 << 20) == 0) id = pwf_dump_device(dump, card);
-        free(dump);
-    }
-    if (!id) id = pwf_device(st, product);
-    if (!id) id = pwf_device(st, name);
     if (!id) {
         if (note && n)
             snprintf(note, n, "PipeWire has card %d, but none of wpctl's devices is it (exit %d; it lists: %.240s)", card, r,

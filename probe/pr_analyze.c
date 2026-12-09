@@ -387,14 +387,19 @@ static const char *way_short(int w)
 
 void pr_run_key(const PrRun *r, char *out, size_t n)
 {
-    snprintf(out, n, "%s|%s|%s|%d|%dx%d", r->card, r->driver ? "new" : "built-in", way_short(r->way), r->rate, r->frames, r->periods);
+    snprintf(out, n, "%s%s%s|%s|%s|%d|%dx%d", r->card, r->via[0] ? "@" : "", r->via, r->driver ? "new" : "built-in", way_short(r->way), r->rate,
+             r->frames, r->periods);
 }
+
+int pr_frames(const PrRun *r) { return r->got_frames > 0 ? r->got_frames : r->frames; }
 
 int pr_clean(const PrRun *r)
 {
     if (r->state != PR_DONE || r->xruns || r->rejected) return 0;
     if (r->periods_expected && r->periods_done + r->periods_expected / 500 + 1 < r->periods_expected) return 0;
     if (r->loop && r->sent >= 2 && r->found * 2 < r->sent) return 0;
+    PrBbmSum b;
+    if (pr_bbm_sum(&r->bbm, &b) && b.out_drops + b.out_missed + b.silent + b.cap_drop_frames + b.cap_missed + b.fb_missed) return 0;
     return 1;
 }
 
@@ -409,7 +414,7 @@ static int better(const PrRun *a, const PrRun *b)
     double sa = pr_score(a), sb = pr_score(b);
     if (fabs(sa - sb) > 0.05) return sa < sb;
     if (a->late != b->late) return a->late < b->late;
-    return a->frames * a->periods > b->frames * b->periods;
+    return pr_frames(a) * a->periods > pr_frames(b) * b->periods;
 }
 
 int pr_pick(const PrRun *runs, int n, int driver, int way, int rate, int *safer)
@@ -418,6 +423,7 @@ int pr_pick(const PrRun *runs, int n, int driver, int way, int rate, int *safer)
     for (int i = 0; i < n; i++) {
         const PrRun *r = runs + i;
         if ((driver >= 0 && r->driver != driver) || (way && r->way != way) || (rate && r->rate != rate) || !pr_clean(r)) continue;
+        if (r->debug || r->phase == PR_PHASE_CABLE) continue; /* (a 2 s diagnosis, the cable check: no choice) */
         if (best < 0 || better(r, runs + best)) best = i;
     }
     if (safer) *safer = best;
@@ -429,7 +435,7 @@ int pr_pick(const PrRun *runs, int n, int driver, int way, int rate, int *safer)
     for (int i = 0; i < n; i++) {
         const PrRun *r = runs + i;
         if (i == best || !pr_clean(r) || r->driver != b->driver || r->way != b->way || r->rate != b->rate) continue;
-        if (r->frames < b->frames || r->frames * r->periods <= b->frames * b->periods) continue;
+        if (pr_frames(r) < pr_frames(b) || pr_frames(r) * r->periods <= pr_frames(b) * b->periods) continue;
         if (pick < 0 || better(r, runs + pick)) pick = i;
     }
     *safer = pick >= 0 ? pick : best;
@@ -471,10 +477,13 @@ int pr_journal_unfinished(const char *text, char keys[][160], int max)
 
 int pr_froze_driver(char keys[][160], int n, const char *card, int driver)
 {
-    char pre[100];
-    int pn = snprintf(pre, sizeof pre, "%s|%s|", card, driver ? "new" : "built-in");
+    const char *dn = driver ? "new" : "built-in";
+    size_t cl = strlen(card), dl = strlen(dn);
     for (int i = 0; i < n; i++) {
-        if (strncmp(keys[i], pre, (size_t)pn)) continue;
+        /* "<card>[@<via>]|<driver>|...": the card whichever way it was connected */
+        if (strncmp(keys[i], card, cl) || (keys[i][cl] != '|' && keys[i][cl] != '@')) continue;
+        const char *d = strchr(keys[i] + cl, '|');
+        if (!d || strncmp(d + 1, dn, dl) || d[1 + dl] != '|') continue;
         /* "<card>|<driver>|<way>|<rate>|<frames>x<periods>": a risky size (below one USB packet) doesn't count */
         const char *r = strrchr(keys[i], '|');
         int frames = r ? atoi(r + 1) : 0, rate = 0;
@@ -487,6 +496,33 @@ int pr_froze_driver(char keys[][160], int n, const char *card, int driver)
         return 1;
     }
     return 0;
+}
+
+/* ---------------------------------------------------------------- how it's connected */
+void pr_usb_path(const char *devname, const char *speed, const char *root_speed, const char *hub_id, const char *hub_name,
+                 const char *hub_speed, char *via, size_t vn, char *line, size_t ln)
+{
+    if (vn) via[0] = 0;
+    if (ln) line[0] = 0;
+    const char *ports = devname ? strchr(devname, '-') : NULL;
+    if (!ports) return;
+    int hubs = 0;
+    for (const char *q = ports; *q; q++) hubs += *q == '.';
+    int full = speed && (!strcmp(speed, "12") || !strcmp(speed, "1.5"));
+    const char *ctl = root_speed && !strcmp(root_speed, "480") ? "the high-speed controller (EHCI)"
+                      : root_speed && !strcmp(root_speed, "12") ? "the full-speed controller (OHCI)" : "its controller";
+    if (!hubs) {
+        snprintf(via, vn, "direct");
+        snprintf(line, ln, "Connected directly, on %s.", ctl);
+        return;
+    }
+    snprintf(via, vn, "hub");
+    int hub_hs = hub_speed && !strcmp(hub_speed, "480");
+    char hub[160];
+    snprintf(hub, sizeof hub, "%s%s%s%s", hub_id && *hub_id ? hub_id : "?", hub_name && *hub_name ? " '" : "", hub_name && *hub_name ? hub_name : "",
+             hub_name && *hub_name ? "'" : "");
+    if (hubs > 1) snprintf(line, ln, "Through %d hubs (the last: %s), on %s%s.", hubs, hub, ctl, full && hub_hs ? ": its full-speed packets go through the hub's translator" : "");
+    else snprintf(line, ln, "Through the hub %s, on %s%s.", hub, ctl, full && hub_hs ? ": its full-speed packets go through the hub's translator" : "");
 }
 
 /* ---------------------------------------------------------------- an app's audio.txt */

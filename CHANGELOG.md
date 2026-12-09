@@ -1,5 +1,24 @@
 # Changes
 
+## 0.7.2
+
+**Taking it into an app:** nothing to change.
+
+From the first Probe reports (a bluebox through a hub and directly, a MixPre-6 II, an OP-Z):
+
+- The apps take buffers of whole USB packets: 48, 96, 192 frames (and 1.5 times any larger power of two), set by the Probe, in `audio.txt` or on the pop-up's BUFFER row (which now steps AUTO, 32, 48, 64, 96, 128 ...). A USB interface's position moves a packet (48 frames at 48 kHz) at a time: the MixPre-6 II ran 48 x 2 clean for 30 s twice, where 64 x 2 failed both long runs. AUTO grown from a buffer of whole packets stays one (48 -> 96 -> 192). AUTO still starts where it did.
+- PipeWire is asked again, for up to 3 s, when an interface just plugged in isn't in its device list yet (the MixPre-6 II's first probe ran nothing for that).
+- The Probe:
+  - tries 48 x 2, 48 x 3, 96 x 2 and 96 x 3 (at 48 kHz; a packet's frames at other rates) in place of 32, which never started on a high-speed interface (an I/O error after 10 s on the MixPre-6 II; the OP-Z stopped answering and was killed). 32, and 48 on a full-speed interface, only with risky runs allowed;
+  - says the period the interface gave where it isn't the one asked ("32 frames" was 48), and A writes that one;
+  - runs the other driver's best long, the way the apps would run it there, and makes that the choice when it ran clean with at least half a millisecond less (the OP-Z: 19.3 ms on the newer driver against 39.2 on the built-in), A then setting `driver=` for the interface;
+  - "won't start on the newer driver" only when a way never started there, not when one size failed on both drivers;
+  - a run where the bluebox lost packets (its metrics add-on) isn't clean, whatever the Brick saw;
+  - the firmware test names its BEST (either driver), and A can apply it;
+  - says how each interface is connected (directly, or through a hub, which, on which controller; a full-speed interface on a high-speed hub goes through the hub's translator), and keeps it in each run's key: a firmware test is compared only with one connected the same way, and the journal's keys say it too. The bluebox did much better through a hub (the high-speed controller) than directly (the full-speed one);
+  - the host controller's schedule says when the high-speed controller's isn't there, so the full-speed one's isn't taken for it
+- A debug diagnosis run (2 s) and the cable check are never a choice
+
 ## 0.7.1
 
 **Taking it into an app:** nothing to change.

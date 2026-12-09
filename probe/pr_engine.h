@@ -24,7 +24,7 @@
 #include "pr_analyze.h"
 
 #define PR_MAXCARDS 8
-#define PR_PHASE_CABLE 1 /* PrRun.phase of the cable check */
+/* (PR_PHASE_CABLE: pr_analyze.h) */
 
 typedef struct {
     char id[32], name[96];
@@ -46,6 +46,9 @@ typedef struct {
     int cfg_more, cfg_more_uac, cfg_more_in, cfg_more_out; /* one with more channels (0: none), what it offers */
     int cfg_switched;        /* 1: moved to cfg_active by the probe (PrOptions.more_channels), put back at the end */
     int pcm_out, pcm_in;     /* the ALSA PCM device each way with the most channels (uadev.h; 0 the first) */
+    /* new in 0.7.2 */
+    char via[8];             /* "direct" or "hub": part of each run's key (pr_run_key) */
+    char path[240];          /* how it's connected, a line for the report (pr_usb_path) */
 } PrCard;
 
 typedef struct {

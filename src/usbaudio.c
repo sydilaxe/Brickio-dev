@@ -766,7 +766,11 @@ static int read_hw(int card, int capture, char *out, int n, int *period)
     return ok;
 }
 
-static int valid_buffer(int b) { return b == 32 || b == 64 || b == 128 || b == 256 || b == 512 || b == 1024 || b == 2048 || b == 4096; }
+/* a buffer the apps take: a power of two from 32 to 4096, or (0.7.2) one of whole USB packets at 48 kHz, 1.5 times
+ * one (48, 96, 192 ... 3072): the position of a USB interface moves a packet (48 frames at 48 kHz) at a time, and
+ * a period of whole packets ends on one. The MixPre-6 II ran 48 x 2 clean where 64 x 2 didn't (BrickIO Probe) */
+static int pow2(int b) { return b > 0 && !(b & (b - 1)); }
+static int valid_buffer(int b) { return b >= 32 && b <= 4096 && (pow2(b) || (b % 3 == 0 && pow2(b / 3) && b >= 48)); }
 /* the buffers in frames for 48 kHz, scaled to the rate (192 kHz: four times the frames, the same time) */
 static int rmul(void) { return rate_hz > 96000 ? 4 : rate_hz > 48000 ? 2 : 1; }
 static int sdl_start(void) { return 256 * rmul(); }
@@ -1471,8 +1475,12 @@ int ua_tick(void)
     if ((Sint32)(now - grow_at) >= 0) {
         unsigned d = atomic_load(&dropouts);
         if (!buf_user && d - drop_mark >= 3 && buffer < max_buffer()) {
-            int nb = 32; /* the next of the buffers (one matched to an odd period: the step above it), the largest at most */
-            while (nb <= buffer) nb *= 2;
+            /* the next of the buffers: whole packets stay whole packets (48 -> 96 -> 192); a power of two, or one
+             * matched to an odd period, the power of two above it. The largest at most */
+            int nb = 32;
+            if (valid_buffer(buffer) && !pow2(buffer)) nb = buffer * 2;
+            else
+                while (nb <= buffer) nb *= 2;
             buffer = nb < max_buffer() ? nb : max_buffer();
             if (duplex_on) { /* kept for this card: the next start begins here */
                 char id[48], key[24];
@@ -1551,9 +1559,11 @@ void ua_cycle_pair(int capture, int dir)
 static void keep_buffer(int frames);
 void ua_cycle_buffer(int dir)
 {
-    static const int B[9] = {0, 32, 64, 128, 256, 512, 1024, 2048, 4096};
-    int k = 0, last = rate_hz > 48000 ? 8 : 7; /* (4096 above 48 kHz: the same time as 2048 at 48) */
-    for (int i = 0; i < 9; i++) if (B[i] == buf_user) k = i;
+    /* (48 and 96: one USB packet and two at 48 kHz; 0.7.2) */
+    static const int B[] = {0, 32, 48, 64, 96, 128, 256, 512, 1024, 2048, 4096};
+    const int nb = (int)(sizeof B / sizeof B[0]);
+    int k = 0, last = rate_hz > 48000 ? nb - 1 : nb - 2; /* (4096 above 48 kHz: the same time as 2048 at 48) */
+    for (int i = 0; i < nb; i++) if (B[i] == buf_user) k = i;
     k += dir;
     if (k < 0 || k > last) return; /* the ends: AUTO and the largest (no wrapping round from AUTO to it) */
     keep_buffer(B[k]);
