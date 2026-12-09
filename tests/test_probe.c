@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../probe/pr_analyze.h"
+#include "../src/pwfree.h"
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -187,6 +188,16 @@ int main(void)
               "the newer driver froze with desktop; the built-in only at a risky size");
     }
     CHECK(pr_journal_unfinished("", keys, 8) == 0 && pr_journal_unfinished(NULL, keys, 8) == 0, "no journal: nothing");
+
+    /* ---- PipeWire's device list (wpctl status), the interface's id */
+    {
+        const char *st = "PipeWire 'pipewire-0' [0.3.65]\n"
+                         "Audio\n \xe2\x94\x9c\xe2\x94\x80 Devices:\n \xe2\x94\x82      42. audiocodec                          [alsa]\n"
+                         " \xe2\x94\x82      57. MixPre-6 II                         [alsa]\n \xe2\x94\x82\n"
+                         " \xe2\x94\x9c\xe2\x94\x80 Sinks:\n \xe2\x94\x82  *   63. MixPre-6 II Analog Stereo           [vol: 1.00]\n";
+        CHECK(pwf_device(st, "MixPre-6 II") == 57 && pwf_device(st, "audiocodec") == 42, "wpctl's device ids (%d)", pwf_device(st, "MixPre-6 II"));
+        CHECK(pwf_device(st, "bluebox") == 0 && pwf_device(st, "") == 0 && pwf_device("", "MixPre-6 II") == 0, "not listed: 0 (never a sink's id)");
+    }
 
     /* ---- audio.txt */
     char out[1024];

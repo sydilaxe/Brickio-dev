@@ -21,6 +21,7 @@
 #include "tune.h"
 #include "kdrv.h"
 #include "rtsys.h"
+#include "pwfree.h"
 #include "blocktime.h"
 
 static int rate_hz = 48000; /* UaConfig.rate */
@@ -123,6 +124,8 @@ static void go_realtime(atomic_int *flag, int prio, int core)
  * effects at small buffers: the capture side overran, and an interface whose playback follows its
  * capture (implicit feedback) slowed its output too */
 static char pin_note[160]; /* logged once the log is set up (ua_start) */
+static int pw_keep;          /* <APP>_PIPEWIRE=keep: an interface PipeWire holds is left to it (pw_free) */
+static char pw_note[200];    /* (a PipeWire give-back at start, logged in ua_start) */
 static void pin_cores(const char *app)
 {
     char envn[64];
@@ -235,6 +238,7 @@ static void at_exit(void)
     rts_irq_restore(&irq_saved), restore_pm();
     rts_noidle_close(&noidle_fd);
     tune_stop();
+    pwf_give_back();
 }
 
 void ua_pin(const char *app)
@@ -248,6 +252,11 @@ void ua_pin(const char *app)
     pin_cores(app);
     tune_for(app);
     driver_for(app);
+    char envn[64];
+    snprintf(envn, sizeof envn, "%s_PIPEWIRE", app);
+    const char *pe = getenv(envn);
+    pw_keep = pe && !strcmp(pe, "keep");
+    pwf_init("pipewire-off.txt", pw_note, sizeof pw_note); /* (in the working folder, as driver.run) */
 }
 
 int ua_cores(int *out, int *in)
@@ -566,6 +575,32 @@ static int asked_out(void)
     return *out_want || (env && *env && strcasecmp(env, "auto"));
 }
 
+/* PipeWire letting go (pwfree.h): MustardOS's PipeWire can hold a USB interface as the system's sound, and
+ * DIRECT and DUPLEX then can't open it. Asked to let go before they open it, given back when the app ends
+ * (a crash included: the giver process; a freeze: pipewire-off.txt at the next start). <APP>_PIPEWIRE=keep
+ * leaves it to PipeWire */
+static void pw_free(const char *dev)
+{
+    int usb, card = card_of(dev, &usb);
+    if (pw_keep || card < 0 || !usb) return;
+    char name[128] = "", product[128] = "", p[96], note[320];
+    snprintf(p, sizeof p, "/sys/class/sound/card%d/device/../product", card);
+    FILE *f = fopen(p, "r");
+    if (f) { if (fgets(product, sizeof product, f)) product[strcspn(product, "\r\n")] = 0; fclose(f); }
+    f = fopen("/proc/asound/cards", "r");
+    char line[256];
+    while (f && fgets(line, sizeof line, f)) { /* " 1 [II   ]: USB-Audio - MixPre-6 II": the name after " - " */
+        int k;
+        char *dash = strstr(line, " - ");
+        if (sscanf(line, " %d", &k) == 1 && k == card && dash) {
+            snprintf(name, sizeof name, "%s", dash + 3);
+            name[strcspn(name, "\r\n")] = 0;
+        }
+    }
+    if (f) fclose(f);
+    if (pwf_release(card, name, product, note, sizeof note) != 0 && *note) lg("AUDIO", "%s", note);
+}
+
 /* DIRECT: the device through plughw:CARD=<id>. SDL's ALSA backend opens $AUDIODEV when given no
  * name, so that is set around the call. Only on ALSA, only for a USB card, and checked afterwards
  * (ua_tick) that this card's stream is the one that opened. */
@@ -584,6 +619,7 @@ static SDL_AudioDeviceID open_direct(const char *name, int capture, SDL_AudioSpe
     int had = was != NULL;
     if (had) snprintf(keep, sizeof keep, "%s", was);
     snprintf(devs, sizeof devs, "plughw:CARD=%s,DEV=0", id);
+    pw_free(name);
     setenv("AUDIODEV", devs, 1);
     SDL_AudioDeviceID d = SDL_OpenAudioDevice(NULL, capture, want, have, 0);
     if (had) setenv("AUDIODEV", keep, 1);
@@ -763,6 +799,8 @@ static int start_duplex(const char *o, const char *i)
     if (atomic_load(&guard)) notes |= UA_NOTE_UNGUARD;
     atomic_store(&guard, 0);
     int per = !periods_env && *dx_more && !strcmp(dx_more, id) && buffer <= dx_more_frames ? 3 : duplex_periods;
+    pw_free(keep_o);
+    if (chi > 0 && *keep_i && strcmp(keep_i, keep_o)) pw_free(keep_i);
     DxConfig c = {.card = id, .ch_in = chi, .ch_out = cho, .frames = buffer, .periods = per, .rate = rate_hz,
                   .on_thread = dx_thread, .period = dx_period, .ud = NULL, .log = lg, .resample = resample_on, .native = native_want};
     if (dx_start(&c, err, sizeof err) < 0) {
@@ -975,6 +1013,7 @@ void ua_start(const UaConfig *c)
     ua_pin(cfg.app); /* (if the app didn't before SDL_Init) */
     memset(&wl, 0, sizeof wl), wl.t0 = now_ns();
     if (*pin_note) lg("AUDIO", "%s", pin_note);
+    if (*pw_note) lg("AUDIO", "%s", pw_note), pw_note[0] = 0;
     if (*tune_note()) lg("AUDIO", "audio mode: %s", tune_note());
     else if (!tune_env && set_tune == 0) lg("AUDIO", "audio mode: off (chosen on the audio pop-up, kept in audio.txt)");
     if (*kd_note()) lg("AUDIO", "driver: %s", kd_note());
@@ -1182,6 +1221,7 @@ void ua_stop(void)
     rts_noidle_close(&noidle_fd);
     started = 0;
     tune_stop(); /* (and if the app never gets here, the keeper puts it back as it ends) */
+    pwf_give_back(); /* (PipeWire has the interface back: the system's sound as it was) */
 }
 
 void ua_cycle_device(int capture, int dir)
