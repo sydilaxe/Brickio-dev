@@ -179,13 +179,48 @@ static int alsa_load(void)
     return 0;
 }
 
-/* one direction of hw:CARD=id: what ALSA accepts. 1 if it has that direction */
+/* the programs holding /dev/snd/pcmC<num>D0<p|c> open: "pipewire (pid 812)", ...; "" none found */
+static void pcm_holders(int num, int capture, char *out, size_t n)
+{
+    char want[64];
+    snprintf(want, sizeof want, "/dev/snd/pcmC%dD0%c", num, capture ? 'c' : 'p');
+    out[0] = 0;
+    size_t w = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        int pid = atoi(de->d_name);
+        if (pid <= 0 || pid == getpid()) continue;
+        char fdd[64];
+        snprintf(fdd, sizeof fdd, "/proc/%d/fd", pid);
+        DIR *f = opendir(fdd);
+        struct dirent *fe;
+        int hit = 0;
+        while (f && !hit && (fe = readdir(f))) {
+            char lp[400], tgt[128];
+            snprintf(lp, sizeof lp, "%s/%s", fdd, fe->d_name);
+            ssize_t k = readlink(lp, tgt, sizeof tgt - 1);
+            if (k > 0) tgt[k] = 0, hit = !strcmp(tgt, want);
+        }
+        if (f) closedir(f);
+        if (!hit) continue;
+        char cp[64], comm[64] = "?";
+        snprintf(cp, sizeof cp, "/proc/%d/comm", pid);
+        read_line(cp, comm, sizeof comm);
+        int k = snprintf(out + w, n - w, "%s%s (pid %d)", w ? ", " : "", comm, pid);
+        if (k > 0 && (size_t)k < n - w) w += (size_t)k;
+    }
+    if (d) closedir(d);
+}
+
+/* one direction of hw:CARD=id: what ALSA accepts. 1 if it has that direction; -1 if another program has it */
 static int pcm_caps(PrBuf *b, const char *id, int capture, int *ch, int rate_ok[6])
 {
     char dev[64];
     snprintf(dev, sizeof dev, "hw:CARD=%s,DEV=0", id);
     snd_pcm_t *p = NULL;
     int e = A.open(&p, dev, capture, 1 /* SND_PCM_NONBLOCK: never wait for a busy device */);
+    if (e == -EBUSY) return -1; /* (said by the caller, with who has it) */
     if (e < 0) {
         pr_printf(b, "  %s: %s\n", capture ? "input" : "output", e == -ENOENT ? "none" : A.strerror(e));
         return 0;
@@ -609,10 +644,26 @@ int pr_inventory(PrEngine *e)
         c->driver = card_driver(c->num);
         for (int k = 0; k < 6; k++) c->rate_ok[k] = -1;
         PrBuf caps = {0};
-        if (alsa) {
-            c->has_play = pcm_caps(&caps, c->id, 0, &c->ch_out, c->rate_ok);
-            c->has_cap = pcm_caps(&caps, c->id, 1, &c->ch_in, c->rate_ok);
-        }
+        if (alsa)
+            for (int dir = 0; dir < 2; dir++) {
+                int *has = dir ? &c->has_cap : &c->has_play, *ch = dir ? &c->ch_in : &c->ch_out;
+                /* in use by another program (a sound server that took it as its output, say): such a server lets an
+                 * idle device go after a few seconds, so look again for up to 8 s before giving up on it */
+                c->busy[dir][0] = 0;
+                for (int t = 0; (*has = pcm_caps(&caps, c->id, dir, ch, c->rate_ok)) < 0 && t < 16; t++) {
+                    if (!t) pcm_holders(c->num, dir, c->busy[dir], sizeof c->busy[dir]);
+                    usleep(500000);
+                }
+                if (*has < 0) {
+                    *has = 0;
+                    if (!c->busy[dir][0]) pcm_holders(c->num, dir, c->busy[dir], sizeof c->busy[dir]);
+                    if (!c->busy[dir][0]) snprintf(c->busy[dir], sizeof c->busy[dir], "another program");
+                    pr_printf(&caps, "  %s: in use by %s (still after 8 s)\n", dir ? "input" : "output", c->busy[dir]);
+                } else if (c->busy[dir][0]) {
+                    pr_printf(&caps, "    (it was in use by %s at first, and let go)\n", c->busy[dir]);
+                    c->busy[dir][0] = 0;
+                }
+            }
         for (int k = 0; k < 6; k++) if (c->rate_ok[k] < 0) c->rate_ok[k] = 0;
         if (!c->has_cap) c->ch_in = 0;
         for (int d = 0; d < 8; d++) {
@@ -986,8 +1037,19 @@ static void plan(PrEngine *e)
             e->first = e->nruns, e->long_hw = 0;
             if (e->o.firmware) fw_prep();
             if (!c->has_play || !c->has_cap) { /* (a MIDI-only interface, or one way only): no duplex to run */
-                pr_printf(&e->summary, "%s has %s: what it is, no runs.\n", c->id,
-                          c->has_play ? "output only" : c->has_cap ? "input only" : "no audio (MIDI only?)");
+                if (c->busy[0][0] || c->busy[1][0]) {
+                    for (int dir = 0; dir < 2; dir++)
+                        if (c->busy[dir][0])
+                            pr_printf(&e->summary, "NOTHING RUN: %s's %s is in use by %s, so it can't be tested.\n", c->id, dir ? "input" : "output", c->busy[dir]);
+                    if (strstr(c->busy[0], "pipewire") || strstr(c->busy[1], "pipewire") || strstr(c->busy[0], "wireplumber") ||
+                        strstr(c->busy[1], "wireplumber"))
+                        pr_printf(&e->summary, "PipeWire (the system's sound) has taken it as its own output. Set the system's audio back to the "
+                                               "Brick's speaker (or unplug it, open the probe, then plug it in), and run again.\n");
+                    else
+                        pr_printf(&e->summary, "Quit that program (or unplug it and plug it in again) and run again.\n");
+                } else
+                    pr_printf(&e->summary, "%s has %s: what it is, no runs.\n", c->id,
+                              c->has_play ? "output only" : c->has_cap ? "input only" : "no audio (MIDI only?)");
                 e->stage = S_REPORT;
                 continue;
             }

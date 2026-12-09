@@ -224,6 +224,8 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
         text(5, row++, C_DIM, "%s, %s driver, %d out / %d in, %s%s", c[i].full_speed ? "USB full speed (1.1)" : "USB high speed", c[i].driver == 1 ? "newer" : "built-in",
              c[i].ch_out, c[i].ch_in, c[i].sum.uac ? (c[i].sum.uac == 2 ? "UAC 2" : "UAC 1") : "",
              c[i].sum.out_sync == 1 ? ", own clock (async)" : c[i].sum.out_sync == 2 ? ", follows the Brick (adaptive)" : "");
+        for (int d = 0; d < 2; d++)
+            if (c[i].busy[d][0]) text(5, row++, C_BAD, "its %s is in use by %.60s: it can't be tested", d ? "input" : "output", c[i].busy[d]);
     }
     char unf[4][160];
     int nu = pr_unfinished(e, unf, 4);
