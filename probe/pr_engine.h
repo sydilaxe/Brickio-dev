@@ -45,6 +45,7 @@ typedef struct {
     int cfg_active;          /* the USB configuration in use (bConfigurationValue; 0 unknown) */
     int cfg_more, cfg_more_uac, cfg_more_in, cfg_more_out; /* one with more channels (0: none), what it offers */
     int cfg_switched;        /* 1: moved to cfg_active by the probe (PrOptions.more_channels), put back at the end */
+    int pcm_out, pcm_in;     /* the ALSA PCM device each way with the most channels (uadev.h; 0 the first) */
 } PrCard;
 
 typedef struct {

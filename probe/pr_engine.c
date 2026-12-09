@@ -217,11 +217,21 @@ static void pcm_holders(int num, int capture, char *out, size_t n)
     if (d) closedir(d);
 }
 
-/* one direction of hw:CARD=id: what ALSA accepts. 1 if it has that direction; -1 if another program has it */
-static int pcm_caps(PrBuf *b, const char *id, int capture, int *ch, int rate_ok[6])
+/* the most channels one way at a rate (uadev.h: every PCM device's every setting), and the PCM device that has them
+ * (*pcm, if given); 0 if the stream files don't say (then what ALSA accepts on the first device is used) */
+static int uad_ch_at(int card, int capture, int rate, int *pcm)
+{
+    static UadDir d;
+    int dev = 0, ch = uad_read(card, capture, &d) ? uad_channels(&d, rate, &dev) : 0;
+    if (pcm && ch > 0) *pcm = dev;
+    return ch > 32 ? 32 : ch;
+}
+
+/* one direction of hw:CARD=id,DEV=pcm: what ALSA accepts. 1 if it has that direction; -1 if another program has it */
+static int pcm_caps(PrBuf *b, const char *id, int pcm, int capture, int *ch, int rate_ok[6])
 {
     char dev[64];
-    snprintf(dev, sizeof dev, "hw:CARD=%s,DEV=0", id);
+    snprintf(dev, sizeof dev, "hw:CARD=%s,DEV=%d", id, pcm);
     snd_pcm_t *p = NULL;
     int e = A.open(&p, dev, capture, 1 /* SND_PCM_NONBLOCK: never wait for a busy device */);
     if (e == -EBUSY) return -1; /* (said by the caller, with who has it) */
@@ -244,7 +254,7 @@ static int pcm_caps(PrBuf *b, const char *id, int capture, int *ch, int rate_ok[
     A.period_min(hw, &smin, &dir), A.period_max(hw, &smax, &dir);
     A.buffer_min(hw, &bmin), A.buffer_max(hw, &bmax);
     A.periods_min(hw, &pmin, &dir), A.periods_max(hw, &pmax, &dir);
-    pr_printf(b, "  %s (hw:):\n    channels %u%s", capture ? "input" : "output", cmin, cmin != cmax ? "" : "\n");
+    pr_printf(b, "  %s (%s):\n    channels %u%s", capture ? "input" : "output", dev, cmin, cmin != cmax ? "" : "\n");
     if (cmin != cmax) pr_printf(b, " to %u\n", cmax);
     *ch = (int)(cmin == cmax ? cmin : cmax > 32 ? 32 : cmax);
     pr_printf(b, "    formats:");
@@ -615,7 +625,7 @@ static int pw_release(PrCard *c, PrBuf *caps, int dir, int *ch)
     if (*note) pr_printf(caps, "  (%s)\n", note);
     if (r <= 0) return -1;
     int has = -1;
-    for (int t = 0; t < 10 && (has = pcm_caps(caps, c->id, dir, ch, c->rate_ok)) < 0; t++) usleep(300000);
+    for (int t = 0; t < 10 && (has = pcm_caps(caps, c->id, dir ? c->pcm_in : c->pcm_out, dir, ch, c->rate_ok)) < 0; t++) usleep(300000);
     if (has > 0) c->busy[dir][0] = 0;
     return has;
 }
@@ -735,13 +745,15 @@ int pr_inventory(PrEngine *e)
         }
         for (int k = 0; k < 6; k++) c->rate_ok[k] = -1;
         PrBuf caps = {0};
+        c->pcm_out = c->pcm_in = 0; /* (each way, the PCM device with the most channels at 48 kHz: uadev.h) */
+        if (c->num >= 0) uad_ch_at(c->num, 0, 48000, &c->pcm_out), uad_ch_at(c->num, 1, 48000, &c->pcm_in);
         if (alsa)
             for (int dir = 0; dir < 2; dir++) {
                 int *has = dir ? &c->has_cap : &c->has_play, *ch = dir ? &c->ch_in : &c->ch_out;
                 /* in use by another program (a sound server that took it as its output, say): such a server lets an
                  * idle device go after a few seconds, so look again for up to 8 s before giving up on it */
                 c->busy[dir][0] = 0;
-                for (int t = 0; (*has = pcm_caps(&caps, c->id, dir, ch, c->rate_ok)) < 0 && t < 16; t++) {
+                for (int t = 0; (*has = pcm_caps(&caps, c->id, dir ? c->pcm_in : c->pcm_out, dir, ch, c->rate_ok)) < 0 && t < 16; t++) {
                     if (!t) pcm_holders(c->num, dir, c->busy[dir], sizeof c->busy[dir]);
                     if (strstr(c->busy[dir], "pipewire") || strstr(c->busy[dir], "wireplumber")) break; /* (it keeps it: asked below) */
                     usleep(500000);
@@ -760,6 +772,15 @@ int pr_inventory(PrEngine *e)
             }
         for (int k = 0; k < 6; k++) if (c->rate_ok[k] < 0) c->rate_ok[k] = 0;
         if (!c->has_cap) c->ch_in = 0;
+        for (int dir = 0; dir < 2 && c->num >= 0; dir++) { /* the channels at each rate: ADAT carries half as many at 88.2 / 96 kHz */
+            int n[6], differ = 0, any = 0;
+            for (int k = 0; k < 6; k++) n[k] = c->rate_ok[k] ? uad_ch_at(c->num, dir, RATES[k], NULL) : 0, any |= n[k] > 0;
+            for (int k = 0; k < 6; k++) differ |= n[k] > 0 && n[k] != (dir ? c->ch_in : c->ch_out);
+            if (!any || !differ) continue;
+            pr_printf(&caps, "  %s channels by rate:", dir ? "input" : "output");
+            for (int k = 0; k < 6; k++) if (n[k] > 0) pr_printf(&caps, " %d Hz %d", RATES[k], n[k]);
+            pr_printf(&caps, " (each run uses the rate's)\n");
+        }
         for (int d = 0; d < 8; d++) {
             snprintf(p, sizeof p, "/dev/snd/midiC%dD%d", c->num, d);
             if (access(p, F_OK) == 0) c->midi_ports++;
@@ -844,7 +865,12 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     snprintf(r->card, sizeof r->card, "%s", c->id);
     r->cardnum = c->num, r->driver = e->drv_now < 0 ? 0 : e->drv_now;
     r->way = way, r->rate = rate, r->frames = frames, r->periods = periods, r->secs = s, r->phase = phase;
-    r->ch_in = c->ch_in, r->ch_out = c->ch_out;
+    r->ch_in = c->ch_in, r->ch_out = c->ch_out, r->pcm_in = c->pcm_in, r->pcm_out = c->pcm_out;
+    if (c->num >= 0) { /* this rate's own (ADAT: 8 at 48 kHz, 4 at 96), and the PCM device that has them */
+        int ch = uad_ch_at(c->num, 0, rate, &r->pcm_out);
+        if (ch > 0) r->ch_out = ch;
+        if (c->ch_in > 0 && (ch = uad_ch_at(c->num, 1, rate, &r->pcm_in)) > 0) r->ch_in = ch;
+    }
     r->risky = c->full_speed && frames < dx_packet_frames((unsigned)rate);
     r->full_speed = c->full_speed, r->deep = e->o.firmware;
     r->loop = phase == S_CABLE ? 1 : e->loop;
@@ -1597,8 +1623,11 @@ static void write_report(PrEngine *e)
     for (int i = 0; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
         if (strcmp(r->card, c->id)) continue;
-        pr_printf(&b, "-- %s, %s driver, %s, %d Hz, %d x %d, %d s%s\n", phase_name(e, r->phase), r->driver ? "newer" : "built-in", dx_way_name(r->way), r->rate, r->frames,
-                  r->periods, r->secs, r->debug ? ", the driver's debug messages on" : "");
+        char chs[64];
+        snprintf(chs, sizeof chs, ", %d out / %d in", r->ch_out, r->ch_in);
+        if (r->pcm_out || r->pcm_in) snprintf(chs + strlen(chs), sizeof chs - strlen(chs), " (PCM %d / %d)", r->pcm_out, r->pcm_in);
+        pr_printf(&b, "-- %s, %s driver, %s, %d Hz, %d x %d%s, %d s%s\n", phase_name(e, r->phase), r->driver ? "newer" : "built-in", dx_way_name(r->way), r->rate,
+                  r->frames, r->periods, chs, r->secs, r->debug ? ", the driver's debug messages on" : "");
         pr_printf(&b, "   %s%s%s\n", pr_state_name(r->state), *r->err ? ": " : "", r->err);
         if (r->state == PR_DONE)
             pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns, %u late, longest gap %.2f ms\n"
@@ -2001,7 +2030,7 @@ int pr_child_main(const char *path)
     prl_init(&lat, me->rate, me->min_thr, !me->loop);
     DxConfig c = {.card = me->card, .ch_in = me->ch_in, .ch_out = me->ch_out, .frames = me->frames, .periods = me->periods,
                   .on_thread = child_thread, .period = child_period, .log = child_log, .rate = me->rate, .resample = 1, .native = 1,
-                  .way = me->way, .any_period = 1};
+                  .way = me->way, .any_period = 1, .dev_out = me->pcm_out, .dev_in = me->pcm_in};
     char err[400];
     uint64_t t0 = now_ns();
     t_start = t0;
