@@ -446,10 +446,11 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--inventory")) inv = 1, use_cli = 1;
         else if (!strcmp(a, "--card") && i + 1 < argc) o.card = argv[++i];
         else if (!strcmp(a, "--secs") && i + 1 < argc) o.secs = atoi(argv[++i]);
+        else if (!strcmp(a, "--keep-pipewire")) o.keep_pipewire = 1;
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--card id] [--secs n] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--card id] [--secs n] [--keep-pipewire] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }

@@ -48,6 +48,7 @@ typedef struct {
     int drivers;             /* 1: compare the two drivers (the newer driver must be there) */
     int quiet;               /* 1: no clicks out at all (no cable check, no measured latency) */
     int keep_wifi;           /* 1: Wi-Fi left on (a probe run over SSH) */
+    int keep_pipewire;       /* 1: an interface PipeWire holds is left to it (not asked to let go for the test) */
     const char *card;        /* only this card (its ALSA id), or NULL: every USB audio interface */
     const char *dir;         /* where reports and the journal go */
     const char *ko;          /* the newer driver's module, or NULL: looked for */

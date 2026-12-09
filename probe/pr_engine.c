@@ -73,6 +73,75 @@ static int read_line(const char *path, char *out, size_t n)
     return 0;
 }
 
+/* ---------------------------------------------------------------- PipeWire: letting go of an interface for the test */
+/* MustardOS's PipeWire takes a new USB interface as the system's sound and keeps it open. WirePlumber's own tool
+ * (wpctl) turns the device's profile off for the test (PipeWire closes it) and back on after. Its tools need the
+ * server's environment: taken from the pipewire process's own. */
+static int pw_env(char *env, size_t n)
+{
+    env[0] = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *de;
+    int pid = 0;
+    while (d && !pid && (de = readdir(d))) {
+        int p = atoi(de->d_name);
+        if (p <= 0) continue;
+        char cp[64], comm[64];
+        snprintf(cp, sizeof cp, "/proc/%d/comm", p);
+        if (read_line(cp, comm, sizeof comm) == 0 && !strcmp(comm, "pipewire")) pid = p;
+    }
+    if (d) closedir(d);
+    if (!pid) return 0;
+    char ep[64], buf[8192];
+    snprintf(ep, sizeof ep, "/proc/%d/environ", pid);
+    FILE *f = fopen(ep, "r");
+    size_t k = f ? fread(buf, 1, sizeof buf - 1, f) : 0, w = 0;
+    if (f) fclose(f);
+    buf[k] = 0;
+    static const char *const KEEP[] = {"XDG_RUNTIME_DIR=", "PIPEWIRE_RUNTIME_DIR=", "PIPEWIRE_REMOTE=", "DBUS_SESSION_BUS_ADDRESS=", "HOME="};
+    for (size_t i = 0; i < k; i += strlen(buf + i) + 1)
+        for (size_t j = 0; j < sizeof KEEP / sizeof *KEEP; j++)
+            if (!strncmp(buf + i, KEEP[j], strlen(KEEP[j])) && !strchr(buf + i, '\'')) {
+                int r = snprintf(env + w, n - w, "%.*s'%s' ", (int)strlen(KEEP[j]), buf + i, buf + i + strlen(KEEP[j]));
+                if (r > 0 && (size_t)r < n - w) w += (size_t)r;
+            }
+    return pid;
+}
+
+/* a command's output (stderr too), up to n; its exit status (-1: it couldn't run) */
+static int sh_out(const char *cmd, char *out, size_t n)
+{
+    out[0] = 0;
+    FILE *f = popen(cmd, "r");
+    if (!f) return -1;
+    size_t w = 0, r;
+    while (w < n - 1 && (r = fread(out + w, 1, n - 1 - w, f)) > 0) w += r;
+    out[w] = 0;
+    char sink[256];
+    while (fread(sink, 1, sizeof sink, f) > 0) {}
+    int st = pclose(f);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* the id wpctl gives the device named (its "Devices:" lines: " 45. MixPre-6 II   [alsa]"); 0 none */
+static int pw_device(const char *status, const char *name)
+{
+    const char *dv = strstr(status, "Devices:");
+    for (const char *l = dv; l && *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        char line[256];
+        snprintf(line, sizeof line, "%.*s", (int)(len < 255 ? len : 255), l);
+        if (l != dv && !strstr(line, "[alsa]") && strchr(line, ':')) break; /* (the next section) */
+        const char *dig = line + strcspn(line, "0123456789");
+        int id = atoi(dig);
+        if (id > 0 && name[0] && strstr(line, name) && strstr(line, "[alsa]")) return id;
+        if (!e) break;
+        l = e + 1;
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- libasound: what each direction accepts, the controls */
 typedef struct snd_pcm snd_pcm_t;
 typedef struct snd_hw snd_pcm_hw_params_t;
@@ -361,6 +430,8 @@ struct PrEngine {
     int safer;
     char unf[32][160];
     int nunf;
+    int pw_id[PR_MAXCARDS], pw_prof[PR_MAXCARDS]; /* a device PipeWire let go of for the test (wpctl's id, its profile) */
+    char pw_envs[1024];
     char phase[200], report[512];
 };
 
@@ -405,6 +476,26 @@ static int card_num(const char *id)
     return -1;
 }
 
+/* give PipeWire back what it let go of (this run's, or a run that never ended: pipewire-off.txt) */
+static void pw_give_back(PrEngine *e)
+{
+    char fp[400], t[512], cmd[1600], out[512];
+    snprintf(fp, sizeof fp, "%s/pipewire-off.txt", e->dir);
+    if (read_text(fp, t, sizeof t) <= 0) return;
+    if (!e->pw_envs[0]) pw_env(e->pw_envs, sizeof e->pw_envs);
+    for (char *l = t; l && *l;) {
+        int id = 0, prof = 0;
+        if (sscanf(l, "%d %d", &id, &prof) == 2 && id > 0) {
+            snprintf(cmd, sizeof cmd, "%swpctl set-profile %d %d 2>&1", e->pw_envs, id, prof);
+            sh_out(cmd, out, sizeof out);
+        }
+        l = strchr(l, '\n');
+        if (l) l++;
+    }
+    unlink(fp);
+    memset(e->pw_id, 0, sizeof e->pw_id);
+}
+
 PrEngine *pr_new(const PrOptions *o)
 {
     PrEngine *e = calloc(1, sizeof *e);
@@ -428,6 +519,7 @@ PrEngine *pr_new(const PrOptions *o)
     snprintf(jp, sizeof jp, "%s/probe-journal.txt", e->dir);
     if (jt && read_text(jp, jt, 1 << 16) >= 0) e->nunf = pr_journal_unfinished(jt, e->unf, 32);
     free(jt);
+    pw_give_back(e); /* (a probe that never ended may have left an interface off in PipeWire) */
     return e;
 }
 
@@ -441,6 +533,7 @@ void pr_free_engine(PrEngine *e)
     rts_noidle_close(&e->noidle_fd);
     if (e->tune) tune_stop();
     if (e->kfd >= 0) close(e->kfd);
+    pw_give_back(e);
     pr_free(&e->inv), pr_free(&e->sys), pr_free(&e->summary);
     free(e->runs);
     free(e);
@@ -598,6 +691,54 @@ static void system_text(PrBuf *b)
     if (read_text("/proc/asound/cards", t, sizeof t) > 0) pr_printf(b, "/proc/asound/cards:\n%s", t);
 }
 
+/* ask PipeWire to let go of card i (its profile off, the old one kept to give back): pcm_caps's answer after */
+static int pw_release(PrEngine *e, int i, PrCard *c, PrBuf *caps, int dir, int *ch)
+{
+    char cmd[1600], st[8192], out[512];
+    if (!e->pw_id[i]) {
+        if (!e->pw_envs[0] && !pw_env(e->pw_envs, sizeof e->pw_envs)) {
+            pr_printf(caps, "  (PipeWire has it, but its process wasn't found)\n");
+            return -1;
+        }
+        snprintf(cmd, sizeof cmd, "%swpctl status 2>&1", e->pw_envs);
+        int r = sh_out(cmd, st, sizeof st);
+        int id = r == 0 ? pw_device(st, c->product[0] ? c->product : c->name) : 0;
+        if (!id && r == 0) id = pw_device(st, c->name);
+        if (!id) {
+            pr_printf(caps, "  (PipeWire has it; wpctl %s)\n", r < 0 || r == 127 ? "isn't there: it can't be asked to let go" : "doesn't list it by name");
+            pr_printf(&e->sys, "wpctl status (exit %d):\n%.3000s\n", r, st);
+            return -1;
+        }
+        /* its profile now, to give back: pw-dump's "Profile" param, its index */
+        int prof = 1;
+        snprintf(cmd, sizeof cmd, "%spw-dump %d 2>/dev/null", e->pw_envs, id);
+        if (sh_out(cmd, st, sizeof st) == 0) {
+            const char *p = strstr(st, "\"Profile\"");
+            const char *x = p ? strstr(p, "\"index\"") : NULL;
+            if (x) prof = atoi(x + strcspn(x, "0123456789"));
+        }
+        /* written before it's turned off: a probe that never ends still gives it back next time */
+        char fp[400], line[64];
+        snprintf(fp, sizeof fp, "%s/pipewire-off.txt", e->dir);
+        int fd = open(fp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            int k = snprintf(line, sizeof line, "%d %d\n", id, prof);
+            if (write(fd, line, (size_t)k) != k) {}
+            fsync(fd);
+            close(fd);
+        }
+        snprintf(cmd, sizeof cmd, "%swpctl set-profile %d 0 2>&1", e->pw_envs, id);
+        int r2 = sh_out(cmd, out, sizeof out);
+        e->pw_id[i] = id, e->pw_prof[i] = prof;
+        pr_printf(caps, "  (PipeWire had it: asked to let go for the test, device %d's profile %d -> off%s%s; given back after)\n", id, prof,
+                  r2 ? ": " : "", r2 ? out : "");
+    }
+    int has = -1;
+    for (int t = 0; t < 10 && (has = pcm_caps(caps, c->id, dir, ch, c->rate_ok)) < 0; t++) usleep(300000);
+    if (has > 0) c->busy[dir][0] = 0;
+    return has;
+}
+
 int pr_inventory(PrEngine *e)
 {
     pr_free(&e->inv), pr_free(&e->sys);
@@ -654,13 +795,16 @@ int pr_inventory(PrEngine *e)
                 c->busy[dir][0] = 0;
                 for (int t = 0; (*has = pcm_caps(&caps, c->id, dir, ch, c->rate_ok)) < 0 && t < 16; t++) {
                     if (!t) pcm_holders(c->num, dir, c->busy[dir], sizeof c->busy[dir]);
+                    if (strstr(c->busy[dir], "pipewire") || strstr(c->busy[dir], "wireplumber")) break; /* (it keeps it: asked below) */
                     usleep(500000);
                 }
+                if (*has < 0 && (strstr(c->busy[dir], "pipewire") || strstr(c->busy[dir], "wireplumber")) && !e->o.keep_pipewire)
+                    *has = pw_release(e, i, c, &caps, dir, ch);
                 if (*has < 0) {
                     *has = 0;
                     if (!c->busy[dir][0]) pcm_holders(c->num, dir, c->busy[dir], sizeof c->busy[dir]);
                     if (!c->busy[dir][0]) snprintf(c->busy[dir], sizeof c->busy[dir], "another program");
-                    pr_printf(&caps, "  %s: in use by %s (still after 8 s)\n", dir ? "input" : "output", c->busy[dir]);
+                    pr_printf(&caps, "  %s: in use by %s\n", dir ? "input" : "output", c->busy[dir]);
                 } else if (c->busy[dir][0]) {
                     pr_printf(&caps, "    (it was in use by %s at first, and let go)\n", c->busy[dir]);
                     c->busy[dir][0] = 0;
@@ -1045,8 +1189,7 @@ static void plan(PrEngine *e)
                             pr_printf(&e->summary, "NOTHING RUN: %s's %s is in use by %s, so it can't be tested.\n", c->id, dir ? "input" : "output", c->busy[dir]);
                     if (strstr(c->busy[0], "pipewire") || strstr(c->busy[1], "pipewire") || strstr(c->busy[0], "wireplumber") ||
                         strstr(c->busy[1], "wireplumber"))
-                        pr_printf(&e->summary, "PipeWire (the system's sound) has taken it as its own output. Set the system's audio back to the "
-                                               "Brick's speaker (or unplug it, open the probe, then plug it in), and run again.\n");
+                        pr_printf(&e->summary, "PipeWire (the system's sound) has it and couldn't be asked to let go (the report says why).\n");
                     else
                         pr_printf(&e->summary, "Quit that program (or unplug it and plug it in again) and run again.\n");
                 } else
