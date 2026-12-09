@@ -1,0 +1,6 @@
+phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean
+cable check,built-in,plughw linked,48000,256,3,4,done,44,0,221,11.09,594,116,20.12,7,0,0.00,0.00,0.00,0,0
+ways of opening,built-in,plughw linked,48000,128,2,15,done,38,502,0,0.00,-1,0,0.00,0,0,0.00,0.00,0.00,0,0
+ways of opening,built-in,plughw,48000,128,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+ways of opening,built-in,hw:,48000,128,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0
+ways of opening,built-in,hw: linked,48000,128,2,15,skipped,0,0,0,0.00,0,0,0.00,0,0,0.00,0.00,0.00,0,0

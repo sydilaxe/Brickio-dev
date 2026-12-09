@@ -1,0 +1,314 @@
+brickio probe 0.7.0, 2026-12-08 21:19:28
+full mode
+
+== the finding
+USB-Audio - 1010music bluebox desktop (desktop)
+Full-speed USB (1.1): the smallest safe buffer is 64 frames at 48000 Hz.
+The apps run it as hw: linked on the built-in driver.
+A cable loop was found: latencies are measured.
+BEST: 256 frames, 3 periods (hw: linked), built-in driver: 30.7 ms round trip, clean over 90 s.
+SAFER: 512 frames, 2 periods: 36.4 ms.
+The newer driver: best 128 x 3 (hw: linked), 20.2 ms: LOWER, worth a longer test (set driver= in the apps).
+
+== the runs (driver, way, rate, frames x periods: how long it took to open, xruns, callbacks late, the longest gap, latency)
+-- cable check
+built-in  plughw linked  48000  256x3     40 ms open  xruns 0   late 222  gap  11.2 ms  round trip  34.1 ms (34.1-34.1, 7/7)  clean
+-- ways of opening
+built-in  plughw linked  48000  128x2     34 ms open  xruns 507 late 0    gap   0.0 ms  round trip: no click back (0 sent)  NOT clean
+built-in  plughw         48000  128x2     28 ms open  xruns 483 late 792  gap  64.0 ms  round trip  15.3 ms (12.7-15.4, 3/6)  NOT clean
+built-in  hw:            48000  128x2     25 ms open  xruns 5   late 2    gap  34.1 ms  round trip  18.4 ms (17.4-18.4, 29/29)  NOT clean
+built-in  hw: linked     48000  128x2     34 ms open  xruns 507 late 0    gap   0.0 ms  round trip: no click back (0 sent)  NOT clean
+-- buffer sizes
+built-in  hw: linked     48000  512x2     35 ms open  xruns 0   late 0    gap  11.6 ms  round trip  36.4 ms (36.4-37.4, 29/29)  clean
+built-in  hw: linked     48000  512x3     34 ms open  xruns 0   late 0    gap  11.6 ms  round trip  45.7 ms (45.7-45.7, 29/29)  clean
+built-in  hw: linked     48000  256x2     36 ms open  xruns 1   late 0    gap   6.2 ms  round trip  27.1 ms (27.1-27.1, 29/29)  NOT clean
+built-in  hw: linked     48000  256x3     35 ms open  xruns 0   late 0    gap   6.2 ms  round trip  32.7 ms (32.7-32.7, 29/29)  clean
+built-in  hw: linked     48000  128x3     51 ms open  xruns 1   late 0    gap   3.4 ms  round trip  21.1 ms (21.1-21.1, 29/29)  NOT clean
+built-in  hw: linked     48000   64x2     51 ms open  xruns 572 late 0    gap   0.0 ms  round trip: no click back (0 sent)  NOT clean
+built-in  hw: linked     48000   64x3     52 ms open  xruns 523 late 0    gap   0.0 ms  round trip: no click back (0 sent)  NOT clean
+built-in  hw: linked     48000   32x2  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+built-in  hw: linked     48000   32x3  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+built-in  hw:            48000  128x3     45 ms open  xruns 1   late 0    gap   3.3 ms  round trip  25.1 ms (25.1-25.1, 29/29)  NOT clean
+built-in  hw:            48000   64x2     43 ms open  xruns 710 late 0    gap   0.0 ms  round trip: no click back (0 sent)  NOT clean
+built-in  hw:            48000   64x3     44 ms open  xruns 501 late 474  gap 251.0 ms  round trip  15.5 ms (15.5-15.5, 1/3)  NOT clean
+built-in  hw:            48000   32x2  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+built-in  hw:            48000   32x3  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- sample rates
+built-in  hw: linked     44100  128x2  wouldn't start: hw: output: the interface runs 48000 Hz, not 44100
+built-in  hw: linked     44100   64x2  wouldn't start: hw: output: the interface runs 48000 Hz, not 44100
+-- the other driver
+newer     plughw linked  48000  128x2     48 ms open  xruns 3   late 2725 gap   6.2 ms  round trip  21.4 ms (21.4-21.4, 29/29)  NOT clean
+newer     plughw         48000  128x2     51 ms open  xruns 1   late 4    gap   4.9 ms  round trip  23.1 ms (23.1-23.1, 29/29)  NOT clean
+newer     hw:            48000  128x2     42 ms open  xruns 1   late 1    gap  17.2 ms  round trip  14.7 ms (12.5-15.9, 23/29)  low-latency ON NOT clean
+newer     hw: linked     48000  128x2     43 ms open  xruns 1   late 1    gap  21.0 ms  round trip  15.3 ms (14.2-16.4, 22/29)  low-latency ON NOT clean
+newer     hw: linked     48000  256x2     44 ms open  xruns 0   late 0    gap   6.6 ms  round trip  26.1 ms (25.6-26.1, 29/29)  low-latency ON clean
+newer     hw: linked     48000  256x3     44 ms open  xruns 0   late 0    gap   6.3 ms  round trip  29.0 ms (28.6-29.7, 29/29)  low-latency ON clean
+newer     hw: linked     48000  128x3     45 ms open  xruns 0   late 0    gap   3.8 ms  round trip  20.2 ms (20.1-21.1, 29/29)  low-latency ON clean
+newer     hw: linked     48000   64x2     42 ms open  xruns 863 late 131  gap 1296.1 ms  round trip  14.4 ms (14.4-14.4, 1/2)  low-latency ON NOT clean
+newer     hw: linked     48000   64x3     42 ms open  xruns 2   late 602  gap  19.0 ms  round trip  14.7 ms (14.7-14.7, 25/29)  low-latency ON NOT clean
+newer     hw: linked     48000   32x2  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+newer     hw: linked     48000   32x3  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+newer     hw:            48000  128x3     43 ms open  xruns 1   late 1    gap  19.1 ms  round trip  14.4 ms (8.6-17.1, 25/29)  low-latency ON NOT clean
+newer     hw:            48000   64x2     42 ms open  xruns 925 late 656  gap  75.0 ms  round trip: no click back (2 sent)  low-latency ON NOT clean
+newer     hw:            48000   64x3     43 ms open  xruns 250 late 1941 gap  60.0 ms  round trip  13.1 ms (11.1-15.5, 14/22)  low-latency ON NOT clean
+newer     hw:            48000   32x2  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+newer     hw:            48000   32x3  skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- confirming the best (a long run)
+built-in  hw: linked     48000  256x3     53 ms open  xruns 0   late 0    gap   6.6 ms  round trip  30.7 ms (30.7-33.7, 179/179)  clean
+
+== each run in full
+-- cable check, built-in driver, plughw linked, 48000 Hz, 256 x 3, 4 s
+   done
+   ran 256 frames a period, float through ALSA's plug, linked; opened in 40 ms, closed in 22 ms; 748 of 750 periods, 0 xruns, 222 late, longest gap 11.21 ms
+   holds 637 out + 94 in (20.6 ms with a period); input noise 0.0003, click back at 0.023; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, plughw linked, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, float through ALSA's plug, linked; opened in 34 ms, closed in 34 ms; 0 of 5630 periods, 507 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, plughw, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, float through ALSA's plug; opened in 28 ms, closed in 23 ms; 813 of 5629 periods, 483 xruns, 792 late, longest gap 64.03 ms
+   holds 250 out + 20 in (8.3 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, hw:, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, the interface's own format; opened in 25 ms, closed in 14 ms; 5578 of 5630 periods, 5 xruns, 2 late, longest gap 34.05 ms
+   holds 319 out + 28 in (9.9 ms with a period); input noise 0.0003, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- ways of opening, built-in driver, hw: linked, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, the interface's own format, linked; opened in 34 ms, closed in 38 ms; 0 of 5629 periods, 507 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 512 x 2, 15 s
+   done
+   ran 512 frames a period, the interface's own format, linked; opened in 35 ms, closed in 27 ms; 1407 of 1407 periods, 0 xruns, 0 late, longest gap 11.60 ms
+   holds 894 out + 20 in (29.7 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 512 x 3, 15 s
+   done
+   ran 512 frames a period, the interface's own format, linked; opened in 34 ms, closed in 20 ms; 1406 of 1407 periods, 0 xruns, 0 late, longest gap 11.56 ms
+   holds 1413 out + 22 in (40.6 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 256 x 2, 15 s
+   done
+   ran 256 frames a period, the interface's own format, linked; opened in 36 ms, closed in 15 ms; 2805 of 2814 periods, 1 xruns, 0 late, longest gap 6.25 ms
+   holds 493 out + 18 in (16.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 256 x 3, 15 s
+   done
+   ran 256 frames a period, the interface's own format, linked; opened in 35 ms, closed in 17 ms; 2814 of 2816 periods, 0 xruns, 0 late, longest gap 6.23 ms
+   holds 694 out + 23 in (20.3 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 128 x 3, 15 s
+   done
+   ran 128 frames a period, the interface's own format, linked; opened in 51 ms, closed in 22 ms; 5617 of 5632 periods, 1 xruns, 0 late, longest gap 3.38 ms
+   holds 319 out + 18 in (9.7 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 64 x 2, 15 s
+   done
+   ran 64 frames a period, the interface's own format, linked; opened in 51 ms, closed in 28 ms; 0 of 11265 periods, 572 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 64 x 3, 15 s
+   done
+   ran 64 frames a period, the interface's own format, linked; opened in 52 ms, closed in 41 ms; 0 of 11264 periods, 523 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 32 x 2, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- buffer sizes, built-in driver, hw: linked, 48000 Hz, 32 x 3, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- buffer sizes, built-in driver, hw:, 48000 Hz, 128 x 3, 15 s
+   done
+   ran 128 frames a period, the interface's own format; opened in 45 ms, closed in 23 ms; 5620 of 5633 periods, 1 xruns, 0 late, longest gap 3.27 ms
+   holds 506 out + 23 in (13.7 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw:, 48000 Hz, 64 x 2, 15 s
+   done
+   ran 64 frames a period, the interface's own format; opened in 43 ms, closed in 17 ms; 0 of 11266 periods, 710 xruns, 0 late, longest gap 0.00 ms
+   holds -1 out + 0 in (0.0 ms with a period); input noise 0.0000, click back at 0.000; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw:, 48000 Hz, 64 x 3, 15 s
+   done
+   ran 64 frames a period, the interface's own format; opened in 44 ms, closed in 17 ms; 908 of 11265 periods, 501 xruns, 474 late, longest gap 251.00 ms
+   holds 159 out + 26 in (5.2 ms with a period); input noise 0.0002, click back at 0.023; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+-- buffer sizes, built-in driver, hw:, 48000 Hz, 32 x 2, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- buffer sizes, built-in driver, hw:, 48000 Hz, 32 x 3, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- sample rates, built-in driver, hw: linked, 44100 Hz, 128 x 2, 15 s
+   wouldn't start: hw: output: the interface runs 48000 Hz, not 44100
+-- sample rates, built-in driver, hw: linked, 44100 Hz, 64 x 2, 15 s
+   wouldn't start: hw: output: the interface runs 48000 Hz, not 44100
+-- the other driver, newer driver, plughw linked, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, float through ALSA's plug, linked; opened in 48 ms, closed in 14 ms; 5602 of 5632 periods, 3 xruns, 2725 late, longest gap 6.22 ms
+   holds 441 out + 151 in (15.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback OFF: the card is written by MMAP_INTERLEAVED (ALSA's plug layer does that when it converts the format), the usual path
+-- the other driver, newer driver, plughw, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, float through ALSA's plug; opened in 51 ms, closed in 16 ms; 5622 of 5633 periods, 1 xruns, 4 late, longest gap 4.91 ms
+   holds 489 out + 151 in (16.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback OFF: the card is written by MMAP_INTERLEAVED (ALSA's plug layer does that when it converts the format), the usual path
+-- the other driver, newer driver, hw:, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, the interface's own format; opened in 42 ms, closed in 12 ms; 5625 of 5633 periods, 1 xruns, 1 late, longest gap 17.24 ms
+   holds 278 out + 24 in (9.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 128 x 2, 15 s
+   done
+   ran 128 frames a period, the interface's own format, linked; opened in 43 ms, closed in 16 ms; 5624 of 5632 periods, 1 xruns, 1 late, longest gap 21.01 ms
+   holds 278 out + 24 in (9.0 ms with a period); input noise 0.0002, click back at 0.023; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 256 x 2, 15 s
+   done
+   ran 256 frames a period, the interface's own format, linked; opened in 44 ms, closed in 24 ms; 2814 of 2816 periods, 0 xruns, 0 late, longest gap 6.60 ms
+   holds 678 out + 26 in (20.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 256 x 3, 15 s
+   done
+   ran 256 frames a period, the interface's own format, linked; opened in 44 ms, closed in 22 ms; 2814 of 2816 periods, 0 xruns, 0 late, longest gap 6.31 ms
+   holds 853 out + 27 in (23.7 ms with a period); input noise 0.0003, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 128 x 3, 15 s
+   done
+   ran 128 frames a period, the interface's own format, linked; opened in 45 ms, closed in 24 ms; 5629 of 5632 periods, 0 xruns, 0 late, longest gap 3.80 ms
+   holds 443 out + 21 in (12.3 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 64 x 2, 15 s
+   done
+   ran 64 frames a period, the interface's own format, linked; opened in 42 ms, closed in 19 ms; 894 of 11266 periods, 863 xruns, 131 late, longest gap 1296.11 ms
+   holds 158 out + 30 in (5.2 ms with a period); input noise 0.0003, click back at 0.023; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 64 x 3, 15 s
+   done
+   ran 64 frames a period, the interface's own format, linked; opened in 42 ms, closed in 11 ms; 11233 of 11264 periods, 2 xruns, 602 late, longest gap 19.02 ms
+   holds 215 out + 25 in (6.3 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 32 x 2, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- the other driver, newer driver, hw: linked, 48000 Hz, 32 x 3, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- the other driver, newer driver, hw:, 48000 Hz, 128 x 3, 15 s
+   done
+   ran 128 frames a period, the interface's own format; opened in 43 ms, closed in 17 ms; 5625 of 5633 periods, 1 xruns, 1 late, longest gap 19.10 ms
+   holds 276 out + 27 in (9.0 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw:, 48000 Hz, 64 x 2, 15 s
+   done
+   ran 64 frames a period, the interface's own format; opened in 42 ms, closed in 11 ms; 141 of 11266 periods, 925 xruns, 656 late, longest gap 75.05 ms
+   holds 96 out + 32 in (4.0 ms with a period); input noise 0.0003, click back at 0.000; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw:, 48000 Hz, 64 x 3, 15 s
+   done
+   ran 64 frames a period, the interface's own format; opened in 43 ms, closed in 13 ms; 8165 of 11267 periods, 250 xruns, 1941 late, longest gap 59.97 ms
+   holds 155 out + 24 in (5.1 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio-bk, low-latency playback ON (written with writei, RW_INTERLEAVED)
+-- the other driver, newer driver, hw:, 48000 Hz, 32 x 2, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- the other driver, newer driver, hw:, 48000 Hz, 32 x 3, 15 s
+   skipped: below one USB packet on a full-speed interface: can freeze the Brick (allow risky runs to try)
+-- confirming the best (a long run), built-in driver, hw: linked, 48000 Hz, 256 x 3, 90 s
+   done
+   ran 256 frames a period, the interface's own format, linked; opened in 53 ms, closed in 16 ms; 16878 of 16879 periods, 0 xruns, 0 late, longest gap 6.62 ms
+   holds 676 out + 21 in (19.9 ms with a period); input noise 0.0002, click back at 0.024; card 1 on snd-usb-audio: no low-latency playback (that's Linux 5.15's driver)
+
+== the Brick
+kernel: Linux 4.9.191 #535 SMP PREEMPT Wed Oct 9 07:30:02 UTC 2024 (aarch64)
+system: 2606.0_ANDROMEDA
+model: sun50iw10
+cores online: 0-3
+processor: governor schedutil, 408000-2000000 kHz, now 600000 kHz
+idle states (core 0): WFI (wakes in 1 us) cpu-sleep-0 (wakes in 105 us) cluster-sleep-0 (wakes in 121 us)
+memory: 974 MB, 765 MB available
+real time: priority limit set, sched_rt_runtime_us 950000 (real-time threads are held back for 5 % of every second if they'd use it all), running as root
+sound servers: PipeWire WirePlumber 
+ALSA: Advanced Linux Sound Architecture Driver Version k4.9.191.
+interrupt: 357:        322          0    1000021        209  wakeupgen  33 Level     ehci_hcd:usb1 (cores 3)
+interrupt: 358:          0         52      15954          0  wakeupgen  34 Level     ohci_hcd:usb2 (cores 1)
+newer driver (snd-usb-audio-bk): loaded; vid=-1,-1,-1,-1,-1,-1,-1,-1 ignore_ctl_error=N implicit_fb=N,N,N,N,N,N,N,N autoclock=Y use_vmalloc=Y quirk_flags=0,0,0,0,0,0,0,0 index=-1,-1,-1,-1,-1,-1,-1,-1 enable=Y,Y,Y,Y,Y,Y,Y,Y device_setup=0,0,0,0,0,0,0,0 pid=-1,-1,-1,-1,-1,-1,-1,-1 lowlatency=Y skip_validation=N
+USB devices:
+  2-1: 368e:0018 1010music 1010music bluebox desktop, USB2.00, 12 Mbit/s, 0mA
+    2-1:1.2 class 01/02: snd-usb-audio
+    2-1:1.0 class 01/01: snd-usb-audio
+    2-1:1.3 class 01/01: snd-usb-audio
+    2-1:1.1 class 01/02: snd-usb-audio
+    2-1:1.4 class 01/03: snd-usb-audio
+  usb1: 1d6b:0002 Linux 4.9.191 ehci_hcd SW USB2.0 'Enhanced' Host Controller (EHCI) Driver, USB2.00, 480 Mbit/s, 0mA
+    1-0:1.0 class 09/00: hub
+  usb2: 1d6b:0001 Linux 4.9.191 ohci_hcd SW USB2.0 'Open' Host Controller (OHCI) Driver, USB1.10, 12 Mbit/s, 0mA
+    2-0:1.0 class 09/00: hub
+/proc/asound/cards:
+ 0 [audiocodec     ]: audiocodec - audiocodec
+                      audiocodec
+ 1 [desktop        ]: USB-Audio - 1010music bluebox desktop
+                      1010music 1010music bluebox desktop at usb-sunxi-ohci-1, full speed
+
+== the interfaces
+
+== card 1 'desktop' (USB-Audio - 1010music bluebox desktop): USB full speed (USB 1.1: a packet every millisecond), on the built-in driver, output, input, 2 out / 2 in
+USB device 2-1 (1010music bluebox desktop)
+-- USB descriptors
+device: USB 2.00, class 239/2, max packet (ep0) 64, id 368e:0018, release 1.13, 1 configuration
+configuration 1: 5 interfaces, self-powered, up to 0 mA
+  function: interfaces 0-2, class 1/0
+  interface 0 alt 0: audio control (class 1/1, protocol 0), 0 endpoints
+    audio control header: UAC 1 (1.00)
+    input terminal 3: USB streaming (0x0101), 2 channels
+    output terminal 5: speaker (0x0301), from 3
+    input terminal 4: microphone (0x0201), 2 channels
+    output terminal 2: USB streaming (0x0101), from 4
+  interface 1 alt 0: audio streaming (class 1/2, protocol 0), 0 endpoints
+  interface 1 alt 1: audio streaming (class 1/2, protocol 0), 2 endpoints
+    stream: terminal 3, delay 1 frame, format tag 0x0001
+    format: type 1, 2 channels, 3 bytes a sample, 24 bits, rates 48000 Hz
+    endpoint 0x01 OUT isochronous, 320 bytes, interval 1, async, data, sync endpoint 0x81
+      (the endpoint: rate control, lock delay 0 units)
+    endpoint 0x81 IN isochronous, 3 bytes, interval 1, no sync, feedback, refresh 4
+  interface 2 alt 0: audio streaming (class 1/2, protocol 0), 0 endpoints
+  interface 2 alt 1: audio streaming (class 1/2, protocol 0), 1 endpoint
+    stream: terminal 2, delay 1 frame, format tag 0x0001
+    format: type 1, 2 channels, 3 bytes a sample, 24 bits, rates 48000 Hz
+    endpoint 0x82 IN isochronous, 320 bytes, interval 1, async, data
+      (the endpoint: rate control, lock delay 0 units)
+  function: interfaces 3-4, class 1/0
+  interface 3 alt 0: audio control (class 1/1, protocol 0), 0 endpoints
+    audio control header: UAC 1 (1.00)
+  interface 4 alt 0: MIDI streaming (class 1/3, protocol 0), 2 endpoints
+    MIDI in jack 1 (embedded)
+    MIDI in jack 2 (external)
+    MIDI out jack 3 (embedded)
+    MIDI out jack 4 (external)
+    endpoint 0x03 OUT bulk, 64 bytes, interval 0
+      (MIDI endpoint: 1 jack)
+    endpoint 0x83 IN bulk, 64 bytes, interval 0
+      (MIDI endpoint: 1 jack)
+-- in short: UAC 1; output asynchronous (the interface's own clock), with a feedback endpoint; input asynchronous (the interface's own clock)
+-- what ALSA accepts
+  output (hw:):
+    channels 2
+    formats: S24_3LE
+    access: mmap-interleaved rw-interleaved
+    rates 48000 to 48000 Hz; runs: 48000
+    period 48 to 87381 frames, buffer 96 to 174762 frames, 2 to 1024 periods
+    batch (the position moves a packet at a time) block transfer can pause 
+  input (hw:):
+    channels 2
+    formats: S24_3LE
+    access: mmap-interleaved rw-interleaved
+    rates 48000 to 48000 Hz; runs: 48000
+    period 48 to 87381 frames, buffer 96 to 174762 frames, 2 to 1024 periods
+    batch (the position moves a packet at a time) block transfer can pause 
+-- /proc/asound/card1/stream0
+1010music 1010music bluebox desktop at usb-sunxi-ohci-1, full speed : USB Audio
+
+Playback:
+  Status: Stop
+  Interface 1
+    Altset 1
+    Format: S24_3LE
+    Channels: 2
+    Endpoint: 1 OUT (ASYNC)
+    Rates: 48000
+
+Capture:
+  Status: Stop
+  Interface 2
+    Altset 1
+    Format: S24_3LE
+    Channels: 2
+    Endpoint: 2 IN (ASYNC)
+    Rates: 48000
+-- /proc/asound/card1/usbid
+368e:0018
+-- /proc/asound/card1/usbbus
+002/002
+-- /proc/asound/card1/midi0
+1010music bluebox desktop
+
+Output 0
+  Tx bytes     : 0
+Input 0
+  Rx bytes     : 0
+-- mixer
+  controls (2):
+    pcm 'Playback Channel Map' 0..36 x2 = 0 0 (read-only)
+    pcm 'Capture Channel Map' 0..36 x2 = 0 0 (read-only)
+-- MIDI ports: 1
