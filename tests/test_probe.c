@@ -284,6 +284,20 @@ int main(void)
         pr_bbm_text(&t, &b);
         CHECK(t.s && strstr(t.s, "load 10.0 %") && strstr(t.s, "dropped (ring full) 1") && strstr(t.s, "~480 MHz"), "the report's lines:\n%s", t.s ? t.s : "");
         pr_free(&t);
+        /* 30 s at 400 MHz: the cycle sums wrap (twice), and the silent blocks start again with each 1.6 s window */
+        memset(&b, 0, sizeof b);
+        uint32_t c[PB_COUNT];
+        memcpy(c, a, sizeof c);
+        c[PB_SILENT] = 150, c[PB_PERIOD_SUM] = 4000000000u, c[PB_BUSY_SUM] = 4100000000u;
+        pr_bbm_add(&b, c);
+        for (int i = 0; i < 300; i++) {
+            c[PB_TICK] += 100, c[PB_BLOCKS] += 150, c[PB_PERIOD_SUM] += 150u * 266667, c[PB_BUSY_SUM] += 150u * 120000;
+            c[PB_SILENT] = (i % 16 == 15) ? 0 : c[PB_SILENT] + (i == 3);
+            pr_bbm_add(&b, c);
+        }
+        CHECK(pr_bbm_sum(&b, &s) && fabs(s.secs - 30) < 1e-9 && fabs(s.mhz - 400) < 0.01 && fabs(s.load_pct - 45) < 0.01,
+              "wrapped cycle sums: %f s, %f MHz, %f %%", s.secs, s.mhz, s.load_pct);
+        CHECK(s.silent == 1, "a window starting again isn't a loss (%u silent)", s.silent);
         memset(&b, 0, sizeof b);
         b.state = -1, snprintf(b.why, sizeof b.why, "none (stalled)");
         pr_bbm_text(&t, &b);

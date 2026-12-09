@@ -105,6 +105,8 @@ typedef struct {
     char why[96];
     int n;                   /* snapshots taken */
     uint32_t first[PB_COUNT], last[PB_COUNT]; /* the first (its peaks reset by it) and the last */
+    uint64_t acc[PB_COUNT];  /* each count's growth, added up a read at a time: the cycle sums wrap every ~10 s, and
+                              * the silent blocks and the window counts start again every 1.6 s */
     int play_lo, play_hi, cap_lo, cap_hi; /* the rings' fills, frames, as sampled */
     double fb_lo, fb_hi;     /* the feedback it sends, Hz, as sampled */
 } PrBbm;

@@ -682,8 +682,29 @@ int pr_bbm_parse(const uint8_t *buf, int n, uint32_t *w, char *why, size_t wn)
     return 0;
 }
 
+/* a count the firmware keeps as a total plus the 1.6 s window going (added in when the window ends) */
+static uint32_t bb_both(const uint32_t *a, const uint32_t *z, int total, int win)
+{
+    uint32_t d = (z[total] + z[win]) - (a[total] + a[win]);
+    return (int32_t)d < 0 ? 0 : d;
+}
+
+/* what each count grew by from one read (a) to the next (z) */
+static void bb_step(uint64_t *acc, const uint32_t *a, const uint32_t *z)
+{
+    static const int plain[] = {PB_TICK, PB_OUT_INC, PB_CAP_DROP_BYTES, PB_CAP_DROP_EVENTS, PB_TRIMS, PB_BLOCKS, PB_BUSY_SUM, PB_PERIOD_SUM, PB_CONNECTS, PB_WINDOWS};
+    for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) acc[plain[i]] += (uint32_t)(z[plain[i]] - a[plain[i]]);
+    acc[PB_OUT_DROPS] += bb_both(a, z, PB_OUT_DROPS, PB_WIN_OUT_DROPS);
+    acc[PB_CAP_INC] += bb_both(a, z, PB_CAP_INC, PB_WIN_CAP_INC);
+    acc[PB_FB_INC] += bb_both(a, z, PB_FB_INC, PB_WIN_FB_INC);
+    /* the silent blocks: the firmware clears them every 1.6 s (with its window), so a count that went down
+     * started again (what it had counted since the read before is lost: at most 100 ms of 1.6 s) */
+    acc[PB_SILENT] += z[PB_SILENT] >= a[PB_SILENT] ? z[PB_SILENT] - a[PB_SILENT] : z[PB_SILENT];
+}
+
 void pr_bbm_add(PrBbm *b, const uint32_t *w)
 {
+    if (b->n) bb_step(b->acc, b->last, w);
     int pf = bb_fill(w[PB_P_WRITE], w[PB_P_READ]), cf = bb_fill(w[PB_C_WRITE], w[PB_C_READ]);
     double fb = bb_fb_hz(w[PB_FB]);
     if (!b->n) {
@@ -701,35 +722,29 @@ void pr_bbm_add(PrBbm *b, const uint32_t *w)
     b->state = 1;
 }
 
-/* a count the firmware keeps as a total plus the 1.6 s window going (added in when the window ends) */
-static unsigned bb_both(const uint32_t *a, const uint32_t *z, int total, int win)
-{
-    uint32_t d = (z[total] + z[win]) - (a[total] + a[win]);
-    return (int32_t)d < 0 ? 0 : d;
-}
-
 int pr_bbm_sum(const PrBbm *b, PrBbmSum *s)
 {
     memset(s, 0, sizeof *s);
     if (b->state != 1 || b->n < 2) return 0;
-    const uint32_t *a = b->first, *z = b->last;
-    s->secs = (z[PB_TICK] - a[PB_TICK]) / 1000.0;
-    s->out_drops = bb_both(a, z, PB_OUT_DROPS, PB_WIN_OUT_DROPS);
-    s->out_missed = z[PB_OUT_INC] - a[PB_OUT_INC];
-    s->silent = z[PB_SILENT] - a[PB_SILENT];
-    s->cap_drop_frames = (z[PB_CAP_DROP_BYTES] - a[PB_CAP_DROP_BYTES]) / BB_FRAME;
-    s->cap_missed = bb_both(a, z, PB_CAP_INC, PB_WIN_CAP_INC);
-    s->fb_missed = bb_both(a, z, PB_FB_INC, PB_WIN_FB_INC);
-    s->trims = z[PB_TRIMS] - a[PB_TRIMS];
+    const uint64_t *d = b->acc;
+    const uint32_t *z = b->last;
+    s->secs = d[PB_TICK] / 1000.0;
+    s->out_drops = (unsigned)d[PB_OUT_DROPS];
+    s->out_missed = (unsigned)d[PB_OUT_INC];
+    s->silent = (unsigned)d[PB_SILENT];
+    s->cap_drop_frames = (unsigned)(d[PB_CAP_DROP_BYTES] / BB_FRAME);
+    s->cap_missed = (unsigned)d[PB_CAP_INC];
+    s->fb_missed = (unsigned)d[PB_FB_INC];
+    s->trims = (unsigned)d[PB_TRIMS];
     /* the peaks were reset by the first snapshot: what's in the last is the run's */
     s->play_min = z[PB_PMIN] >= 9999 ? -1 : (int)z[PB_PMIN];
     s->play_max = z[PB_PMIN] >= 9999 ? -1 : (int)z[PB_PMAX];
     s->cap_min = z[PB_CAP_MIN] >= BB_RING ? -1 : (int)(z[PB_CAP_MIN] / BB_FRAME);
     s->cap_max = z[PB_CAP_MIN] >= BB_RING ? -1 : (int)(z[PB_CAP_MAX] / BB_FRAME);
-    uint32_t blocks = z[PB_BLOCKS] - a[PB_BLOCKS], per = z[PB_PERIOD_SUM] - a[PB_PERIOD_SUM], busy = z[PB_BUSY_SUM] - a[PB_BUSY_SUM];
-    if (per) s->load_pct = 100.0 * busy / per;
+    uint64_t blocks = d[PB_BLOCKS], per = d[PB_PERIOD_SUM], busy = d[PB_BUSY_SUM];
+    if (per) s->load_pct = 100.0 * (double)busy / (double)per;
     /* cycles a microsecond, from the engine's own block period: 32 frames at 48 kHz */
-    if (blocks >= 2) s->mhz = per / (blocks * 32.0 / 48000.0) / 1e6;
+    if (blocks >= 2) s->mhz = (double)per / ((double)blocks * 32.0 / 48000.0) / 1e6;
     if (s->mhz > 0) s->busy_peak_us = z[PB_BUSY_MAX] / s->mhz, s->gap_peak_us = z[PB_PERIOD_MAX] / s->mhz;
     s->fb_hz = bb_fb_hz(z[PB_FB]);
     return 1;
