@@ -180,6 +180,8 @@ typedef struct {
     unsigned nev_all;
     float ev_t[32], ev_ms[32]; /* when (s from the start), and how long the gap was (ms; 0 for an xrun seen by count) */
     char ev_kind[32];        /* 'x' an xrun, 'g' a callback gap over two periods */
+    unsigned sd_reads, sd_writes, sd_busy_ms; /* the microSD (mmcblk0) during the run: reads, writes, ms with I/O going; sd_ok 0: not read */
+    int sd_ok;
     char sched[1024];        /* the host controller's periodic schedule / bandwidth (debugfs), mid-run */
     PrUsbmon mon;            /* a second and a half of the interface's packets (usbmon), mid-run */
     PrBbm bbm;               /* a bluebox's own counters, read every 100 ms (with its metrics add-on) */

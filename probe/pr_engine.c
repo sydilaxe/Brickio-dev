@@ -336,6 +336,8 @@ struct PrEngine {
     PrCard cards[PR_MAXCARDS];
     int ncards, ci;
     PrBuf inv, sys, summary;
+    unsigned long long sd0[3]; /* the microSD's counts as the run started (reads, writes, io ms) */
+    int sd0_ok;
     PrBuf notes; /* what the card's runs had to say (a driver skipped, a stuck run...), put in its finding */
     PrRun *runs;
     int nruns, cap, next;
@@ -848,12 +850,26 @@ static void kmsg_take(int fd, PrRun *r)
         static const char *NOISE[] = {"xradio", "XRADIO", "sunxi-mmc", "mmc1:", "wlan0", "[STA_", "[TXRX_", "[WSM_"};
         int noise = 0;
         for (size_t k2 = 0; k2 < sizeof NOISE / sizeof *NOISE; k2++) noise |= strstr(msg, NOISE[k2]) != NULL;
+        if (noise && (strstr(msg, "mmc0") || strstr(msg, "sdc0"))) noise = 0; /* (the microSD's, not the Wi-Fi's: kept) */
         if (noise) continue;
         r->kmsg_lines++;
         char line[400];
         int n2 = snprintf(line, sizeof line, "[%llu.%03llu] %s\n", ts / 1000000, (ts / 1000) % 1000, msg);
         if (n2 > 0 && w + (size_t)n2 < sizeof r->kmsg) memcpy(r->kmsg + w, line, (size_t)n2 + 1), w += (size_t)n2; /* (whole lines only) */
     }
+}
+
+/* the microSD's counts (/sys/block/mmcblk0/stat): reads and writes done, ms with I/O going. 0 if not there */
+static int sd_stat(unsigned long long v[3])
+{
+    char t[256];
+    unsigned long long f[11] = {0};
+    if (read_text("/sys/block/mmcblk0/stat", t, sizeof t) <= 0) return 0;
+    if (sscanf(t, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu", f, f + 1, f + 2, f + 3, f + 4, f + 5, f + 6, f + 7, f + 8, f + 9,
+               f + 10) < 10)
+        return 0;
+    v[0] = f[0], v[1] = f[4], v[2] = f[9];
+    return 1;
 }
 
 static int dyndbg(int on)
@@ -884,6 +900,7 @@ static void begin(PrEngine *e, int i)
     r->state = PR_RUNNING;
     memcpy(e->shm, r, sizeof *r);
     journal(e, "start", r);
+    e->sd0_ok = sd_stat(e->sd0);
     if (r->debug && dyndbg(1) != 0) snprintf(r->lowlat_why, sizeof r->lowlat_why, "(the driver's debug messages couldn't be turned on)");
     e->kfd = kmsg_open();
     e->cur = i;
@@ -939,6 +956,9 @@ static int poll_run(PrEngine *e)
     }
     if (r->debug) dyndbg(0);
     if (e->kfd >= 0) kmsg_take(e->kfd, r), close(e->kfd), e->kfd = -1;
+    unsigned long long sd1[3];
+    if (e->sd0_ok && sd_stat(sd1))
+        r->sd_ok = 1, r->sd_reads = (unsigned)(sd1[0] - e->sd0[0]), r->sd_writes = (unsigned)(sd1[1] - e->sd0[1]), r->sd_busy_ms = (unsigned)(sd1[2] - e->sd0[2]);
     journal(e, "end", r);
     e->pid = -1, e->cur = -1;
     return 0;
@@ -1503,6 +1523,9 @@ static void write_report(PrEngine *e)
                       r->resampling ? ", rate converted by ALSA" : "", r->open_ms, r->stop_ms, r->periods_done, r->periods_expected, r->xruns, r->late,
                       r->gap_max_ms, r->held_out, r->held_in, r->est_ms, r->noise, r->peak, r->lowlat_why);
         if (r->state == PR_DONE) run_firmware(&b, r);
+        if (r->sd_ok)
+            pr_printf(&b, "   the microSD meanwhile: %u reads, %u writes, busy %u ms%s\n", r->sd_reads, r->sd_writes, r->sd_busy_ms,
+                      r->sd_busy_ms > 50 && r->nev ? " (with stalls in the run: see whether they match)" : "");
         if (r->kmsg_lines) pr_printf(&b, "   the kernel said (%d):\n%s", r->kmsg_lines, r->kmsg);
     }
     pr_printf(&b, "\n%s\n== the interfaces\n%s", e->sys.s ? e->sys.s : "", e->inv.s ? e->inv.s : "");
