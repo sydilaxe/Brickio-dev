@@ -11,6 +11,8 @@
   - risky runs (below one USB packet) always come last, after the report, even when allowed;
   - after a run gets stuck in the kernel, the probe no longer changes the driver (that waited on the stuck device and froze the Brick): it writes the report and stops;
   - on the newer driver, when hw: linked won't start, the debug re-run now happens when that driver is the one compared too, and the buffer sizes of hw: unlinked (the low-latency candidate) are run when it starts.
+  - the best clean size of the newer driver's hw: unlinked gets a run as long as the confirmation;
+  - the kernel's messages in the report leave out the Wi-Fi going down, and keep whole lines only.
 
 - **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
   line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:

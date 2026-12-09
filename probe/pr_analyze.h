@@ -86,7 +86,7 @@ typedef struct {
     volatile double elapsed;
     double open_ms, stop_ms;
     int got_frames, native, linked, resampling, lowlat;
-    char lowlat_why[160];
+    char lowlat_why[256];
     volatile unsigned xruns, periods_done;
     unsigned periods_expected;
     double gap_max_ms;

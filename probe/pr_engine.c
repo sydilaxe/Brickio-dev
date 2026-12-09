@@ -312,6 +312,7 @@ struct PrEngine {
     float loop_thr;
     double loop_ms;
     int app_way[2], base_rate, hung, confirms;
+    int long_hw; /* the newer driver's hw: (low-latency) best: its long run asked */
     int first; /* this card's first run: the runs before it are another card's */
     int choice; /* index of the confirmed run (-1 none) */
     int safer;
@@ -746,12 +747,15 @@ static void kmsg_take(int fd, PrRun *r)
         sscanf(rec, "%d,%llu,%llu", &pri, &seq, &ts);
         char *msg = semi + 1;
         msg[strcspn(msg, "\n")] = 0;
+        /* (the Wi-Fi going down as the run starts: not the interface's) */
+        static const char *NOISE[] = {"xradio", "XRADIO", "sunxi-mmc", "mmc1:", "wlan0", "[STA_", "[TXRX_", "[WSM_"};
+        int noise = 0;
+        for (size_t k2 = 0; k2 < sizeof NOISE / sizeof *NOISE; k2++) noise |= strstr(msg, NOISE[k2]) != NULL;
+        if (noise) continue;
         r->kmsg_lines++;
-        if (w + 16 < sizeof r->kmsg) {
-            int n2 = snprintf(r->kmsg + w, sizeof r->kmsg - w, "[%llu.%03llu] %s\n", ts / 1000000, (ts / 1000) % 1000, msg);
-            if (n2 > 0) w += (size_t)n2;
-            if (w >= sizeof r->kmsg) w = sizeof r->kmsg - 1, r->kmsg[w] = 0;
-        }
+        char line[400];
+        int n2 = snprintf(line, sizeof line, "[%llu.%03llu] %s\n", ts / 1000000, (ts / 1000) % 1000, msg);
+        if (n2 > 0 && w + (size_t)n2 < sizeof r->kmsg) memcpy(r->kmsg + w, line, (size_t)n2 + 1), w += (size_t)n2; /* (whole lines only) */
     }
 }
 
@@ -930,7 +934,7 @@ static void plan(PrEngine *e)
             e->base_rate = c->rate_ok[1] || c->num < 0 ? 48000 : c->rate_ok[0] ? 44100 : 48000;
             e->drv_app = e->drv_now = c->driver < 0 ? 0 : c->driver;
             e->loop = 0, e->loop_thr = 0.02f, e->loop_ms = 0, e->confirms = 0, e->choice = e->safer = -1;
-            e->first = e->nruns;
+            e->first = e->nruns, e->long_hw = 0;
             if (!c->has_play || !c->has_cap) { /* (a MIDI-only interface, or one way only): no duplex to run */
                 pr_printf(&e->summary, "%s has %s: what it is, no runs.\n", c->id,
                           c->has_play ? "output only" : c->has_cap ? "input only" : "no audio (MIDI only?)");
@@ -1032,6 +1036,19 @@ static void plan(PrEngine *e)
             }
             hw_sizes(e, w, R, s, S_DRV_RUNS);
             if (e->nruns > n0) { e->stage = S_DRV_RUNS; return; }
+            /* the newer driver's low-latency way (hw: unlinked, writei): its best clean size, as long as the
+             * confirmation (on this driver: the apps' choice is confirmed on theirs after) */
+            if (e->drv_now == 1 && !e->long_hw) {
+                e->long_hw = 1;
+                int b = pick(e, 1, DX_WAY_HW, R, NULL);
+                if (b >= 0) {
+                    PrRun want = e->runs[b];
+                    if (add(e, want.way, want.rate, want.frames, want.periods, e->o.secs > 0 ? e->o.secs * 3 : e->o.quick ? 30 : 90, S_CONFIRM)) {
+                        e->stage = S_DRV_RUNS;
+                        return;
+                    }
+                }
+            }
             continue;
         }
         case S_DRV_BACK:
@@ -1046,7 +1063,7 @@ static void plan(PrEngine *e)
             /* the last confirmation: passed (that's the choice), or failed (that one rejected: try the next) */
             for (int i = e->nruns - 1; i >= 0; i--) {
                 PrRun *r = e->runs + i;
-                if (r->phase != S_CONFIRM || strcmp(r->card, c->id)) continue;
+                if (r->phase != S_CONFIRM || strcmp(r->card, c->id) || r->driver != e->drv_app) continue; /* (the other driver's long run: not a choice) */
                 if (pr_clean(r)) e->choice = i, e->safer = sf;
                 else
                     for (int j = 0; j < e->nruns; j++)
