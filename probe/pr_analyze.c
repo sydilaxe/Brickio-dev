@@ -660,3 +660,98 @@ int pr_fixed_delay(const PrRun *runs, int n, int driver, double *med, double *mn
     *mn = v[0], *mx = v[k - 1], *med = k % 2 ? v[k / 2] : (v[k / 2 - 1] + v[k / 2]) / 2;
     return k;
 }
+
+/* ---------------------------------------------------------------- the bluebox's own counters */
+#define BB_RING 0x900u /* both rings, bytes */
+#define BB_FRAME 6u    /* 2 channels, 3 bytes */
+static int bb_fill(uint32_t write, uint32_t read) { return (int)(((write - read + BB_RING) % BB_RING) / BB_FRAME); }
+static double bb_fb_hz(uint32_t fb) { return fb * 1000.0 / 16384.0; }
+
+int pr_bbm_parse(const uint8_t *buf, int n, uint32_t *w, char *why, size_t wn)
+{
+    uint32_t h[2];
+    if (n < 8) { snprintf(why, wn, "a short reply (%d bytes)", n); return -1; }
+    memcpy(h, buf, 8);
+    if (h[0] != PR_BBM_MAGIC) { snprintf(why, wn, "not a metrics reply"); return -1; }
+    unsigned version = h[1] & 0xffff, len = h[1] >> 16;
+    if (version != 1 || len != PB_COUNT * 4 || n < (int)len) {
+        snprintf(why, wn, "layout %u, %u bytes (got %d): the probe reads layout 1", version, len, n);
+        return -1;
+    }
+    memcpy(w, buf, len);
+    return 0;
+}
+
+void pr_bbm_add(PrBbm *b, const uint32_t *w)
+{
+    int pf = bb_fill(w[PB_P_WRITE], w[PB_P_READ]), cf = bb_fill(w[PB_C_WRITE], w[PB_C_READ]);
+    double fb = bb_fb_hz(w[PB_FB]);
+    if (!b->n) {
+        memcpy(b->first, w, sizeof b->first);
+        b->play_lo = b->play_hi = pf, b->cap_lo = b->cap_hi = cf, b->fb_lo = b->fb_hi = fb;
+    }
+    memcpy(b->last, w, sizeof b->last);
+    if (pf < b->play_lo) b->play_lo = pf;
+    if (pf > b->play_hi) b->play_hi = pf;
+    if (cf < b->cap_lo) b->cap_lo = cf;
+    if (cf > b->cap_hi) b->cap_hi = cf;
+    if (fb > 0 && (fb < b->fb_lo || b->fb_lo <= 0)) b->fb_lo = fb;
+    if (fb > b->fb_hi) b->fb_hi = fb;
+    b->n++;
+    b->state = 1;
+}
+
+/* a count the firmware keeps as a total plus the 1.6 s window going (added in when the window ends) */
+static unsigned bb_both(const uint32_t *a, const uint32_t *z, int total, int win)
+{
+    uint32_t d = (z[total] + z[win]) - (a[total] + a[win]);
+    return (int32_t)d < 0 ? 0 : d;
+}
+
+int pr_bbm_sum(const PrBbm *b, PrBbmSum *s)
+{
+    memset(s, 0, sizeof *s);
+    if (b->state != 1 || b->n < 2) return 0;
+    const uint32_t *a = b->first, *z = b->last;
+    s->secs = (z[PB_TICK] - a[PB_TICK]) / 1000.0;
+    s->out_drops = bb_both(a, z, PB_OUT_DROPS, PB_WIN_OUT_DROPS);
+    s->out_missed = z[PB_OUT_INC] - a[PB_OUT_INC];
+    s->silent = z[PB_SILENT] - a[PB_SILENT];
+    s->cap_drop_frames = (z[PB_CAP_DROP_BYTES] - a[PB_CAP_DROP_BYTES]) / BB_FRAME;
+    s->cap_missed = bb_both(a, z, PB_CAP_INC, PB_WIN_CAP_INC);
+    s->fb_missed = bb_both(a, z, PB_FB_INC, PB_WIN_FB_INC);
+    s->trims = z[PB_TRIMS] - a[PB_TRIMS];
+    /* the peaks were reset by the first snapshot: what's in the last is the run's */
+    s->play_min = z[PB_PMIN] >= 9999 ? -1 : (int)z[PB_PMIN];
+    s->play_max = z[PB_PMIN] >= 9999 ? -1 : (int)z[PB_PMAX];
+    s->cap_min = z[PB_CAP_MIN] >= BB_RING ? -1 : (int)(z[PB_CAP_MIN] / BB_FRAME);
+    s->cap_max = z[PB_CAP_MIN] >= BB_RING ? -1 : (int)(z[PB_CAP_MAX] / BB_FRAME);
+    uint32_t blocks = z[PB_BLOCKS] - a[PB_BLOCKS], per = z[PB_PERIOD_SUM] - a[PB_PERIOD_SUM], busy = z[PB_BUSY_SUM] - a[PB_BUSY_SUM];
+    if (per) s->load_pct = 100.0 * busy / per;
+    /* cycles a microsecond, from the engine's own block period: 32 frames at 48 kHz */
+    if (blocks >= 2) s->mhz = per / (blocks * 32.0 / 48000.0) / 1e6;
+    if (s->mhz > 0) s->busy_peak_us = z[PB_BUSY_MAX] / s->mhz, s->gap_peak_us = z[PB_PERIOD_MAX] / s->mhz;
+    s->fb_hz = bb_fb_hz(z[PB_FB]);
+    return 1;
+}
+
+void pr_bbm_text(PrBuf *out, const PrBbm *b)
+{
+    if (!b->state) return;
+    PrBbmSum s;
+    if (b->state < 0 || !pr_bbm_sum(b, &s)) {
+        pr_printf(out, "   the bluebox's own counters: %s\n", *b->why ? b->why : "not read");
+        return;
+    }
+    pr_printf(out, "   the bluebox's own counters (%d reads over %.1f s; up %.0f s, %u connections):\n", b->n, s.secs, b->last[PB_TICK] / 1000.0, b->last[PB_CONNECTS]);
+    pr_printf(out, "     playback ring: %d to %d frames sampled", b->play_lo, b->play_hi);
+    if (s.play_min >= 0) pr_printf(out, ", low/high %d/%d", s.play_min, s.play_max);
+    pr_printf(out, "; packets dropped (ring full) %u, missed %u; blocks played silent %u\n", s.out_drops, s.out_missed, s.silent);
+    pr_printf(out, "     capture ring: %d to %d frames sampled", b->cap_lo, b->cap_hi);
+    if (s.cap_min >= 0) pr_printf(out, ", low/high %d/%d", s.cap_min, s.cap_max);
+    pr_printf(out, "; frames dropped (ring full) %u, packets missed %u, trims %u\n", s.cap_drop_frames, s.cap_missed, s.trims);
+    pr_printf(out, "     feedback sent: %.3f to %.3f Hz, reads missed %u\n", b->fb_lo, b->fb_hi, s.fb_missed);
+    if (s.mhz > 0)
+        pr_printf(out, "     engine: load %.1f %%, busiest block %.0f us, longest gap between blocks %.0f us (of %.0f; ~%.0f MHz)\n", s.load_pct, s.busy_peak_us,
+                  s.gap_peak_us, 32e6 / 48000, s.mhz);
+}
