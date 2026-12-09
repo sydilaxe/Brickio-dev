@@ -898,6 +898,17 @@ static void begin(PrEngine *e, int i)
         if (e->shm == MAP_FAILED) { e->shm = NULL; r->state = PR_FAILED; return; }
     }
     r->state = PR_RUNNING;
+    {
+        /* where the run writes its bluebox timeline, if it reads one: reports/<card>-timeline-<date>-<n>.csv */
+        char rd[400], day[32];
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        strftime(day, sizeof day, "%Y%m%d-%H%M%S", &tm);
+        snprintf(rd, sizeof rd, "%s/reports", e->dir);
+        mkdir(rd, 0755);
+        snprintf(r->bbm.csv, sizeof r->bbm.csv, "%.120s/%.24s-timeline-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
+    }
     memcpy(e->shm, r, sizeof *r);
     journal(e, "start", r);
     e->sd0_ok = sd_stat(e->sd0);
@@ -1666,8 +1677,20 @@ static int on_core = -1;
 static uint64_t clk_t0, clk_t1; /* the clock: the first callback after the settling, and the last */
 static int64_t clk_f0, clk_f1;
 
+/* every dropout's start, for the bluebox timeline (the report keeps the first PR_EVENTS) */
+#define ALL_EV 8192
+static double all_ev_t[ALL_EV];
+static float all_ev_ms[ALL_EV];
+static char all_ev_k[ALL_EV];
+static volatile int all_ev_n;
 static void event(char kind, double t, double ms)
 {
+    if (all_ev_n < ALL_EV) {
+        int k = all_ev_n;
+        all_ev_t[k] = t, all_ev_ms[k] = (float)ms, all_ev_k[k] = kind;
+        __sync_synchronize();
+        all_ev_n = k + 1;
+    }
     me->nev_all++;
     if (me->nev >= PR_EVENTS) return;
     int i = me->nev;
@@ -1799,6 +1822,16 @@ static int bbm_open(void)
     return fd;
 }
 
+/* each read, for the timeline */
+typedef struct {
+    double t;
+    uint64_t lost, out_missed, cap_missed, fb_missed, cap_drop_frames, silent, trims;
+    int play, cap;
+    double fb;
+} BbRow;
+static BbRow *bb_rows;
+static int bb_nrows, bb_cap;
+
 /* one snapshot (reset: its peaks cleared after it). 0, or -1 with why (and no more asked) */
 static int bbm_read(int fd, int reset)
 {
@@ -1820,7 +1853,54 @@ static int bbm_read(int fd, int reset)
         return -1;
     }
     pr_bbm_add(&me->bbm, w);
+    if (bb_nrows < bb_cap) {
+        const uint64_t *a = me->bbm.acc;
+        BbRow *r = bb_rows + bb_nrows++;
+        r->t = (double)(now_ns() - t_start) / 1e9;
+        r->lost = pr_bbm_lost(&me->bbm);
+        r->out_missed = a[PB_OUT_INC], r->cap_missed = a[PB_CAP_INC], r->fb_missed = a[PB_FB_INC];
+        r->cap_drop_frames = a[PB_CAP_DROP_BYTES] / 6, r->silent = a[PB_SILENT], r->trims = a[PB_TRIMS];
+        r->play = (int)(((w[PB_P_WRITE] - w[PB_P_READ] + 0x900u) % 0x900u) / 6u);
+        r->cap = (int)(((w[PB_C_WRITE] - w[PB_C_READ] + 0x900u) % 0x900u) / 6u);
+        r->fb = w[PB_FB] * 1000.0 / 16384.0;
+    }
     return 0;
+}
+
+/* the run's end: which came first, each dropout or the bluebox's losses; and the timeline, in time order */
+static void bbm_finish(void)
+{
+    int n = bb_nrows, m = all_ev_n;
+    double *rt = malloc(sizeof *rt * (size_t)(n + 1)), *st = malloc(sizeof *st * (size_t)(m + 1));
+    uint64_t *lost = malloc(sizeof *lost * (size_t)(n + 1));
+    if (rt && st && lost) {
+        for (int i = 0; i < n; i++) rt[i] = bb_rows[i].t, lost[i] = bb_rows[i].lost;
+        /* a gap is seen at its end: it began its length before. An xrun is seen at the next 0.1 s look */
+        for (int i = 0; i < m; i++) st[i] = all_ev_k[i] == 'g' ? all_ev_t[i] - all_ev_ms[i] / 1000.0 : all_ev_t[i] - 0.1;
+        me->bbm.drops = pr_bbm_order(rt, lost, n, st, m, &me->bbm.lost_before, &me->bbm.lost_after, &me->bbm.lost_none);
+    }
+    FILE *f = n && *me->bbm.csv ? fopen(me->bbm.csv, "w") : NULL;
+    if (!f) me->bbm.csv[0] = 0;
+    else {
+        char key[160];
+        pr_run_key(me, key, sizeof key);
+        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,run=%s\n", key);
+        int i = 0, j = 0;
+        while (i < n || j < m) {
+            double ej = j < m ? (st ? st[j] : all_ev_t[j]) : 1e30;
+            if (i < n && bb_rows[i].t <= ej) {
+                const BbRow *r = bb_rows + i++;
+                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
+                        (unsigned long long)r->out_missed, (unsigned long long)r->cap_missed, (unsigned long long)r->fb_missed,
+                        (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims);
+            } else {
+                fprintf(f, "%.3f,%s,%.1f\n", ej, all_ev_k[j] == 'g' ? "gap" : "xrun", all_ev_ms[j]);
+                j++;
+            }
+        }
+        fclose(f);
+    }
+    free(rt), free(st), free(lost);
 }
 
 int pr_child_main(const char *path)
@@ -1857,6 +1937,11 @@ int pr_child_main(const char *path)
     char sp[64];
     snprintf(sp, sizeof sp, "/proc/asound/card%d/stream0", me->cardnum);
     int bbfd = me->cardnum >= 0 ? bbm_open() : -1;
+    if (bbfd >= 0) {
+        bb_cap = me->secs * 12 + 200;
+        bb_rows = calloc((size_t)bb_cap, sizeof *bb_rows);
+        if (!bb_rows) bb_cap = 0;
+    } else me->bbm.csv[0] = 0;
     while (alive) {
         usleep(100000);
         double el = (double)(now_ns() - t_start) / 1e9;
@@ -1890,7 +1975,8 @@ int pr_child_main(const char *path)
         if (el >= me->secs) break;
     }
     if (mon_on) pthread_join(mon_th, NULL);
-    if (bbfd >= 0) close(bbfd);
+    if (bbfd >= 0) close(bbfd), bbm_finish();
+    else if (!me->bbm.n) me->bbm.csv[0] = 0;
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));
     if (clk_t1 > clk_t0 + 2000000000ull && clk_f1 > clk_f0) {
         double secs = (double)(clk_t1 - clk_t0) / 1e9;

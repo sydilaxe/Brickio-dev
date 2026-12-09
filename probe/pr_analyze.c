@@ -752,6 +752,52 @@ int pr_bbm_sum(const PrBbm *b, PrBbmSum *s)
     return 1;
 }
 
+uint64_t pr_bbm_lost(const PrBbm *b)
+{
+    return b->acc[PB_OUT_INC] + b->acc[PB_CAP_INC] + b->acc[PB_FB_INC] + b->acc[PB_CAP_DROP_EVENTS];
+}
+
+/* the losses by time t: at the last read at or before it (0 before the first) */
+static uint64_t lost_at(const double *rt, const uint64_t *lost, int n, double t)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < n && rt[i] <= t; i++) v = lost[i];
+    return v;
+}
+
+static int cmp_d(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *start, int m, int *before, int *after, int *none)
+{
+    const double win = 0.3;
+    *before = *after = *none = 0;
+    if (m <= 0 || n < 2) return 0;
+    double *s = malloc(sizeof *s * (size_t)m);
+    if (!s) return 0;
+    memcpy(s, start, sizeof *s * (size_t)m);
+    qsort(s, (size_t)m, sizeof *s, cmp_d);
+    int drops = 0;
+    for (int i = 0; i < m;) {
+        double t = s[i];
+        int j = i + 1;
+        while (j < m && s[j] - s[j - 1] <= win) j++; /* one dropout: an xrun and the stall that came with it */
+        i = j;
+        /* (not when the reads don't cover it) */
+        if (t - win < rt[0] || t + win > rt[n - 1]) continue;
+        drops++;
+        uint64_t a = lost_at(rt, lost, n, t - win), b = lost_at(rt, lost, n, t), c = lost_at(rt, lost, n, t + win);
+        if (b > a) (*before)++;
+        else if (c > b) (*after)++;
+        else (*none)++;
+    }
+    free(s);
+    return drops;
+}
+
 void pr_bbm_text(PrBuf *out, const PrBbm *b)
 {
     if (!b->state) return;
@@ -771,4 +817,9 @@ void pr_bbm_text(PrBuf *out, const PrBbm *b)
     if (s.mhz > 0)
         pr_printf(out, "     engine: load %.1f %%, busiest block %.0f us, longest gap between blocks %.0f us (of %.0f; ~%.0f MHz)\n", s.load_pct, s.busy_peak_us,
                   s.gap_peak_us, 32e6 / 48000, s.mhz);
+    if (b->drops)
+        pr_printf(out, "     the Brick's %d dropouts, against its losses: %d with the bluebox losing packets in the 0.3 s before (the bluebox or the USB first), "
+                       "%d only after (the Brick first), %d with no loss\n",
+                  b->drops, b->lost_before, b->lost_after, b->lost_none);
+    if (*b->csv) pr_printf(out, "     timeline (every 0.1 s read, every dropout): %s\n", b->csv);
 }
