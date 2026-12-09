@@ -313,6 +313,7 @@ struct PrEngine {
     double loop_ms;
     int app_way[2], base_rate, hung, confirms;
     int long_hw; /* the newer driver's hw: (low-latency) best: its long run asked */
+    int add_debug; /* the next add(): a run with the driver's debug messages on (a key of its own) */
     int first; /* this card's first run: the runs before it are another card's */
     int choice; /* index of the confirmed run (-1 none) */
     int safer;
@@ -680,6 +681,7 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     r->min_thr = phase == S_CABLE ? 0.02f : e->loop_thr;
     r->prio = e->tune ? 90 : 80;
     r->state = PR_WAIT;
+    r->debug = e->add_debug; /* (before known(): a debug re-run is not the run it repeats) */
     if (phase != S_CONFIRM && known(e, r)) return NULL; /* run already */
     char key[160];
     pr_run_key(r, key, sizeof key);
@@ -899,8 +901,9 @@ static int diag(PrEngine *e, int ways_phase, int phase)
     for (int i = e->first, n0 = e->nruns; i < n0; i++) {
         PrRun *r = e->runs + i;
         if (r->phase == ways_phase && r->driver == 1 && (r->way == DX_WAY_HW_LINKED || r->way == DX_WAY_HW) && r->state == PR_FAILED) {
+            e->add_debug = 1;
             PrRun *d = add(e, r->way, r->rate, 128, 2, 2, phase);
-            if (d) d->debug = 1;
+            e->add_debug = 0;
             return d != NULL;
         }
     }
@@ -1152,15 +1155,18 @@ static void write_report(PrEngine *e)
     int w = e->app_way[e->drv_app];
     if (!w && c->has_play) pr_printf(s, "No way of running it as one duplex stream started: the apps use two streams (a cushion more).\n");
     else if (w) pr_printf(s, "The apps run it as %s on the %s driver.\n", dx_way_name(w), e->drv_app ? "newer" : "built-in");
-    int hwfail = 0;
+    int hwfail = 0, lowlat = 0;
     char hwerr[240] = "";
     for (int i = 0; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
         if (!strcmp(r->card, c->id) && (r->phase == S_WAYS || r->phase == S_DRV_RUNS) && (r->way == DX_WAY_HW || r->way == DX_WAY_HW_LINKED) &&
             r->state == PR_FAILED && r->driver == 1)
             hwfail = 1, snprintf(hwerr, sizeof hwerr, "%s", r->err);
+        if (!strcmp(r->card, c->id) && r->driver == 1 && r->lowlat && r->state == PR_DONE) lowlat = 1;
     }
-    if (hwfail) pr_printf(s, "hw: won't start on the newer driver (%s): no low-latency playback. The kernel's messages are in the report.\n", hwerr);
+    if (hwfail)
+        pr_printf(s, "hw:%s won't start on the newer driver (%s)%s. The kernel's messages are in the report.\n", lowlat ? " linked" : "", hwerr,
+                  lowlat ? "; hw: unlinked runs with low-latency playback" : ": no low-latency playback");
     if (e->loop) pr_printf(s, "A cable loop was found: latencies are measured.\n");
     else if (!e->o.quiet && c->has_cap) pr_printf(s, "No cable loop found: latencies are estimates. A cable from output 1 to input 1 measures them.\n");
     if (e->choice >= 0) {

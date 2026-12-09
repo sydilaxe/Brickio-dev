@@ -13,6 +13,7 @@
   - on the newer driver, when hw: linked won't start, the debug re-run now happens when that driver is the one compared too, and the buffer sizes of hw: unlinked (the low-latency candidate) are run when it starts.
   - the best clean size of the newer driver's hw: unlinked gets a run as long as the confirmation;
   - the kernel's messages in the report leave out the Wi-Fi going down, and keep whole lines only.
+  - the debug re-run of a hw: way that won't start on the newer driver now happens (it was taken for the run it repeats, and skipped); the finding says when hw: unlinked runs with low-latency playback while hw: linked won't start.
 
 - **BrickIO Probe** (`probe/`, new; `BrickIO-Probe.muxapp` in the release): a MustardOS app (and a command
   line, `brickio-probe --cli`) that tests the USB audio interface plugged in and finds its best settings:
