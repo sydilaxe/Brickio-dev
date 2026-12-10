@@ -2,6 +2,7 @@
 /* The probe's own reasoning: see pr_analyze.h */
 #define _GNU_SOURCE
 #include "pr_analyze.h"
+#include "../src/uadev.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -392,6 +393,12 @@ void pr_run_key(const PrRun *r, char *out, size_t n)
 }
 
 int pr_frames(const PrRun *r) { return r->got_frames > 0 ? r->got_frames : r->frames; }
+
+int pr_app_frames(const PrRun *r)
+{
+    if (uad_valid_buffer(pr_frames(r))) return pr_frames(r);
+    return uad_valid_buffer(r->frames) ? r->frames : uad_buffer_at_least(r->frames);
+}
 
 int pr_clean(const PrRun *r)
 {

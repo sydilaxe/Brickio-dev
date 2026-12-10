@@ -1195,14 +1195,16 @@ static int sizes(const PrEngine *e, int R, int top, int *F)
 {
     /* (a packet's frames: 48 at 48 kHz. dx_packet_frames is the power of two above, the least a full-speed
      * interface is run at: there, 48 is a risky run, only when allowed) */
-    int pk = (R + 999) / 1000, n = 0;
+    /* (rounded up to a buffer the apps take: at 44.1 kHz a packet is 45 frames, and the apps take 48 and 96, not 45
+     * and 90; 0.7.3) */
+    int pk = uad_buffer_at_least((R + 999) / 1000), pk2 = uad_buffer_at_least((R + 999) / 1000 * 2), n = 0;
     const PrCard *c = e->ci < e->ncards ? e->cards + e->ci : NULL;
     int fs = c && c->full_speed;
     static const int P2[] = {512, 256, 128, 64};
     for (int i = 0; i < 4; i++) {
         if (P2[i] > top) continue;
         F[n++] = P2[i];
-        if (i < 3 && pk * 2 < P2[i] && pk * 2 > P2[i + 1] && pk * 2 <= top) F[n++] = pk * 2;
+        if (i < 3 && pk2 < P2[i] && pk2 > P2[i + 1] && pk2 <= top) F[n++] = pk2;
     }
     if (pk < 64 && (!fs || e->o.risky)) F[n++] = pk;
     if (e->o.risky && pk > 32) F[n++] = 32;
@@ -1694,6 +1696,7 @@ static void write_report(PrEngine *e)
         pr_printf(s, "BEST: %d frames, %d periods (%s), %s: %.1f ms round trip%s, clean over %d s.", pr_frames(r), r->periods, dx_way_name(r->way),
                   r->driver ? "newer driver" : "built-in driver", pr_score(r), r->loop && r->found ? "" : " (estimated)", r->secs);
         if (pr_frames(r) != r->frames) pr_printf(s, " (%d asked: the interface gave %d)", r->frames, pr_frames(r));
+        if (pr_app_frames(r) != pr_frames(r)) pr_printf(s, " A writes %d: the apps don't take %d.", pr_app_frames(r), pr_frames(r));
         pr_printf(s, "\n");
         if (sf != r) pr_printf(s, "SAFER: %d frames, %d periods: %.1f ms.\n", pr_frames(sf), sf->periods, pr_score(sf));
         if (e->drv_switch && !e->o.firmware) {
@@ -1701,7 +1704,7 @@ static void write_report(PrEngine *e)
             pr_printf(s, "That's on the %s driver, not the one it's on: it ran clean as long", r->driver ? "newer" : "built-in");
             if (a >= 0) pr_printf(s, ", with %.1f ms less than the %s driver's best (%.1f ms)", pr_score(e->runs + a) - pr_score(r), e->drv_app ? "newer" : "built-in",
                                   pr_score(e->runs + a));
-            pr_printf(s, ". A sets driver=%s for it in the apps.\n", r->driver ? "new" : "built-in");
+            pr_printf(s, ". A sets driver@%s=%s for it in the apps.\n", *c->key ? c->key : c->id, r->driver ? "new" : "builtin");
         }
     } else if (w > 0) pr_printf(s, "No setting ran clean long enough to recommend.\n");
     /* the other driver */
@@ -1845,7 +1848,7 @@ int pr_choice(const PrEngine *e, char *cardid, int n, int *frames, int *periods,
     if (e->choice < 0) return -1;
     const PrRun *r = e->runs + e->choice;
     snprintf(cardid, (size_t)n, "%s", r->card);
-    *frames = pr_frames(r), *periods = r->periods, *driver = r->driver;
+    *frames = pr_app_frames(r), *periods = r->periods, *driver = r->driver;
     return 0;
 }
 
