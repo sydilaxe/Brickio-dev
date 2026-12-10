@@ -28,7 +28,7 @@ typedef struct {
     const char *name;             /* the name to start from (made fit: upper case, the characters allowed) */
     const char *const *folders;   /* the folders it can go in (copied); NULL / 0: no FOLDER row */
     int nfolders;
-    int folder;                   /* the one chosen at first (its index), -1: the first */
+    int folder;                   /* the one chosen at first (its index; nfolders: + NEW FOLDER), -1: the first */
     int allow_new;                /* + NEW FOLDER after them */
     const char *new_name;         /* a new folder's name to start from ("SAMPLES3") */
 } NpOpen;

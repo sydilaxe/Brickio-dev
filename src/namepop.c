@@ -61,7 +61,7 @@ void np_open(const NpOpen *o)
     for (int i = 0; o->folders && i < o->nfolders && i < NP_FOLDERS_MAX; i++)
         snprintf(folders[nfolders++], sizeof folders[0], "%s", o->folders[i] ? o->folders[i] : "");
     allow_new = o->allow_new;
-    folder = o->folder >= 0 && o->folder < nfolders ? o->folder : nfolders || !allow_new ? 0 : nfolders;
+    folder = o->folder >= 0 && o->folder < nfolders + (allow_new ? 1 : 0) ? o->folder : nfolders || !allow_new ? 0 : nfolders;
     field = F_NAME, editing = 0, kx = ky = 0, cur = (int)strlen(name);
     open_ = 1;
 }

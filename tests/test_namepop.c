@@ -98,6 +98,14 @@ int main(void)
     np_result(s, sizeof s, &fo, nf, sizeof nf);
     CHECK(fo == -1 && !strcmp(nf, "SAMPLESA") && !strcmp(s, "REC1"), "a new folder: %s %d %s", s, fo, nf);
 
+    /* + NEW FOLDER chosen at first */
+    NpOpen o3 = {"NAME REC2", "rec2", f, 3, 3, 1, "samples1"};
+    np_open(&o3);
+    np_result(NULL, 0, &fo, nf, sizeof nf);
+    CHECK(fo == -1 && !strcmp(nf, "SAMPLES1"), "+ NEW at first: %d %s", fo, nf);
+    np_close();
+    CHECK(!np_is_open(), "np_close");
+
     /* an emptied name comes back as something; B cancels; no folders: no FOLDER row */
     NpOpen o2 = {"SAVE TAKE", "take", NULL, 0, -1, 0, NULL};
     np_open(&o2);
