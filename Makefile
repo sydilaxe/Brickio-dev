@@ -80,7 +80,7 @@ build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 build/test_uapanel: tests/test_uapanel.c src/uapanel.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -I$(SDL_INC) -o $@ tests/test_uapanel.c src/uapanel.c
-build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h
+build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h src/uadev.h
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_probe.c probe/pr_analyze.c -lm
 build/test_tune: tests/test_tune.c src/tune.c $(HDR)

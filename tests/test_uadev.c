@@ -152,6 +152,15 @@ int main(void)
     CHECK(uad_better_config(cf, nc, 1) == 0, "a USB Audio 3.0 one isn't offered");
     CHECK(uad_parse_configs(raw, 10, cf, 4) == 0 && uad_parse_configs(NULL, 0, cf, 4) == 0, "too short: none");
 
+    /* the buffers the apps take (0.7.2's rule, shared with the Probe in 0.7.3) */
+    CHECK(uad_valid_buffer(32) && uad_valid_buffer(48) && uad_valid_buffer(96) && uad_valid_buffer(3072) && uad_valid_buffer(4096),
+          "powers of two and whole packets taken");
+    CHECK(!uad_valid_buffer(24) && !uad_valid_buffer(45) && !uad_valid_buffer(90) && !uad_valid_buffer(144) && !uad_valid_buffer(6144) &&
+              !uad_valid_buffer(0) && !uad_valid_buffer(-64),
+          "others not");
+    CHECK(uad_buffer_at_least(45) == 48 && uad_buffer_at_least(90) == 96 && uad_buffer_at_least(48) == 48 && uad_buffer_at_least(100) == 128 &&
+              uad_buffer_at_least(1) == 32 && uad_buffer_at_least(9000) == 4096,
+          "the least taken at or above (45: %d, 90: %d, 100: %d)", uad_buffer_at_least(45), uad_buffer_at_least(90), uad_buffer_at_least(100));
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
