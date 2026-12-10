@@ -254,7 +254,7 @@ Every choice is kept in `audio.txt` as it is made: the devices, the pairs, the b
 BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUNE`, `<APP>_DRIVER` and
 `<APP>_BUFFER` in launch.sh still win, and the pop-up says so.
 
-## 4e. The routing page: what each lane hears and where it goes (0.7.3)
+## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
 `uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way
 and none keeps its own routing table. The app names its **lanes** (TrimFX's modules, Hi5's voices, Conduit's

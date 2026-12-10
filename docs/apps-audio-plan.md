@@ -82,7 +82,7 @@ How each app applies brickio 0.7.2. Each app's own prompt starts from here: sync
 - **Output, multichannel:** 1–2 the mix; 3–7 strings 1–5, each mono.
 - **Input:** none (`no_input = 1`, as now).
 
-## The routing page in each app (brickio 0.7.3)
+## The routing page in each app (brickio 0.7.4)
 
 Each app's multichannel layout above becomes a preset on brickio's routing page (`uaroute.h`,
 integrating.md 4e), so every app routes the same way and the app's own routing table (`route.c`,

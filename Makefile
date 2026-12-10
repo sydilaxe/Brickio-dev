@@ -14,7 +14,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_probe test_uadev test_uaclock
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -86,6 +86,9 @@ build/test_uaroute: tests/test_uaroute.c src/uaroute.c $(HDR)
 build/test_namepop: tests/test_namepop.c src/namepop.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_namepop.c src/namepop.c
+build/test_samplefs: tests/test_samplefs.c src/samplefs.c src/namepop.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_samplefs.c src/samplefs.c src/namepop.c
 build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h src/uadev.h
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_probe.c probe/pr_analyze.c -lm
