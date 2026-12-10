@@ -128,6 +128,12 @@ int main(void)
     char key[24];
     CHECK(uad_key(1, key, sizeof key) && !strcmp(key, "0926:0206"), "a USB card's key: vendor:product (%s)", key);
     CHECK(uad_key(0, key, sizeof key) && !strcmp(key, "audiocodec") && !uad_key(5, key, sizeof key), "not USB: its id; no card: none");
+    /* packets under a millisecond (0.7.2: such an interface stays on the built-in driver) */
+    put("/proc/asound/card2/stream0", "MCHStreamer ADAT at usb-sunxi-ehci-1, high speed : USB Audio\n\nPlayback:\n  Interface 1\n    Altset 1\n"
+                                       "    Data packet interval: 125 us\n");
+    put("/proc/asound/card3/stream0", "OP-Z at usb-sunxi-ehci-1, high speed : USB Audio\n\nPlayback:\n    Data packet interval: 1000 us\n");
+    CHECK(uad_packets_under_ms(2) && !uad_packets_under_ms(3) && !uad_packets_under_ms(1) && !uad_packets_under_ms(7),
+          "125 us packets: yes; 1000 us, none said, no card: no");
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}

@@ -4,6 +4,12 @@
 
 **Taking it into an app:** nothing to change.
 
+From both rounds of Probe reports, in the apps:
+
+- **Known interfaces start where their reports found them:** AUTO on the direct path starts at the buffer that ran clean long, and 3 periods are queued where 2 ran dry. The MCHStreamer ADAT gets 64 frames, with 3 periods up to 256. The MixPre-6 II gets 64 frames, 3 periods up to 64. The bluebox gets 128 x 2. The OP-Z gets 128 x 3. What `audio.txt` keeps for an interface (`auto@`, `buffer@`, `periods3@`) and `<APP>_BUFFER` / `<APP>_PERIODS` still win, and AUTO still grows from there. Any other interface starts at 64 x 2, as before.
+- **Interfaces with sub-millisecond packets stay on the built-in driver for now.** These are high-speed interfaces whose packets come more often than every millisecond, such as the MCHStreamer and the MixPre-6 II's USB 2 mode. The newer driver couldn't open them before this release, and its fix hasn't run on a Brick yet. The log says so; `driver@<vendor:product>=new` moves one anyway. The OP-Z, the bluebox and the MixPre's USB 1 mode use 1 ms packets and stay on the newer driver.
+- **The clock source** (`uaclock.h`, header only): an interface with more than one clock runs on the source chosen for it. That is `clock@<vendor:product>=<source>` in `audio.txt`, or the pop-up's new CLOCK row, shown for such an interface; for the MCHStreamer, `internal` or `adat`. It's set before the streams open and after a hot-plug, and checked once they're open: a source that isn't locked (an ADAT clock with nothing on the ADAT input) is logged as an ISSUE and shown (`UA_NOTE_CLOCK`, and NOT LOCKED on the CLOCK row). `ua_clock` and `ua_cycle_clock` are new.
+
 From the first Probe reports (a bluebox through a hub and directly, a MixPre-6 II, an OP-Z):
 
 - The apps take buffers of whole USB packets: 48, 96, 192 frames (and 1.5 times any larger power of two), set by the Probe, in `audio.txt` or on the pop-up's BUFFER row (which now steps AUTO, 32, 48, 64, 96, 128 ...). A USB interface's position moves a packet (48 frames at 48 kHz) at a time: the MixPre-6 II ran 48 x 2 clean for 30 s twice, where 64 x 2 failed both long runs. AUTO grown from a buffer of whole packets stays one (48 -> 96 -> 192). AUTO still starts where it did.

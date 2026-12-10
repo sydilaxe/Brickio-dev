@@ -246,6 +246,23 @@ static inline int uad_key(int card, char *key, size_t n)
     return *key != 0;
 }
 
+/* 1 if one of card's streams has packets more often than every millisecond (a high-speed interface's 125 us: the
+ * kernel's stream files say "Data packet interval: 125 us"), 0 if not or not said. New in 0.7.2 */
+static inline int uad_packets_under_ms(int card)
+{
+    char p[PATH_MAX], t[4096];
+    if (card < 0) return 0;
+    for (int s = 0; s < 4; s++) {
+        snprintf(p, sizeof p, "%s/proc/asound/card%d/stream%d", uad_root_dir, card, s);
+        if (uad_read_file(p, t, sizeof t) <= 0) break;
+        for (const char *q = t; (q = strstr(q, "Data packet interval: ")); q++) {
+            int us = atoi(q + 22);
+            if (us > 0 && us < 1000) return 1;
+        }
+    }
+    return 0;
+}
+
 static inline int uad_usbdir(int card, char *dir, size_t n)
 {
     char p[PATH_MAX + 64], r[PATH_MAX];
