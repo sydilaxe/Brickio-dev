@@ -2,8 +2,9 @@
 
 ## 0.7.3 (not released yet)
 
-**Taking it into an app:** nothing to change.
+**Taking it into an app:** nothing to change. `namepop.c` is new: compile it to use the name pop-up.
 
+- **The name pop-up** (`namepop.c/h`): name a sample and choose its folder, the same in every app. NAME opens an on-screen keyboard (A-Z, 0-9 and '-', so the name is always a safe file name; L1 / R1 move the cursor, B and Y delete, START is done), FOLDER steps through the folders the app offers and + NEW FOLDER (named on the same keyboard), then SAVE or CANCEL. Drawn through the same `UapDraw` as the audio pop-up. It touches no files: the app renames and moves with `np_result`. `np_fit` makes any name fit.
 - **The Probe writes only buffers the apps take.** At 44.1 kHz (an interface without 48 kHz) it tried 45 and 90 frames, a packet and two, and A wrote the period the interface gave, whatever it was. The apps take powers of two and whole 48 kHz packets (48, 96, 192 ...), so they left those `auto@` and `periods3@` lines out without a word, and the next save deleted them. The Probe now rounds a packet's frames up to the next buffer the apps take (48 and 96 at 44.1 kHz), and A writes the period the interface gave only where the apps take it, else the one asked. The rule is one function now, `uad_valid_buffer` in `uadev.h`, for both.
 - The apps log an `auto@` or `periods3@` line they leave out of `audio.txt`.
 - `driver=built-in` and `driver@<vendor:product>=built-in` are read as `builtin`. Before, the general `driver=built-in` chose the newer driver. The Probe's report now names the line A writes: `driver@<vendor:product>=builtin` or `=new`.
