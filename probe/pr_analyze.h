@@ -197,6 +197,9 @@ typedef struct {
     char fb_fmt[16];         /* the feedback's format, as the driver read it: "10.14" */
     double ppm;              /* the frames the callbacks got against the Brick's clock: the interface's clock, ppm (0: not known) */
     double ppm_secs;         /* over how long */
+    unsigned xruns_start;    /* of xruns, those in the first half second (the streams settling, as for the gaps): the
+                              * high-speed interfaces' first start often has one (the MCHStreamer, the MixPre-6 II's
+                              * USB 2 mode), and the run goes on as if it hadn't: not counted against it */
     int nev;                 /* dropouts and stalls, in time order (up to PR_EVENTS kept) */
     unsigned nev_all;
     float ev_t[32], ev_ms[32]; /* when (s from the start), and how long the gap was (ms; 0 for an xrun seen by count) */
@@ -211,7 +214,7 @@ typedef struct {
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:
  * "desktop@hub|new|..." (a hub and a direct connection are different paths: never compared as one) */
 void pr_run_key(const PrRun *r, char *out, size_t n);
-/* ran clean: started, no xrun, every period in (to 0.2 %), with a loop most clicks found, and (a bluebox with its
+/* ran clean: started, no xrun past the first half second, every period in (to 0.2 %), with a loop most clicks found, and (a bluebox with its
  * metrics add-on) nothing lost on the bluebox's side either */
 int pr_clean(const PrRun *r);
 /* the period it ran at: the one ALSA gave (got_frames) where it differs from the one asked */

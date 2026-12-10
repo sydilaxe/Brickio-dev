@@ -1482,8 +1482,10 @@ static void run_line(PrBuf *b, const PrRun *r)
     if (r->loop && r->found) pr_printf(b, "round trip %5.1f ms (%.1f-%.1f, %d/%d)", r->lat_med, r->lat_min, r->lat_max, r->found, r->sent);
     else if (r->loop) pr_printf(b, "round trip: no click back (%d sent)", r->sent);
     else pr_printf(b, "held ~%5.1f ms", r->est_ms);
-    pr_printf(b, "  %s%s%s%s\n", r->got_frames && r->got_frames != r->frames ? "(ran at other frames) " : "", r->lowlat == 1 ? "low-latency ON " : "",
+    pr_printf(b, "  %s%s%s%s", r->got_frames && r->got_frames != r->frames ? "(ran at other frames) " : "", r->lowlat == 1 ? "low-latency ON " : "",
               r->rejected ? "(failed when run long) " : "", pr_clean(r) ? "clean" : "NOT clean");
+    if (r->xruns_start) pr_printf(b, " (%u xrun%s at the start: not counted)", r->xruns_start, r->xruns_start == 1 ? "" : "s");
+    pr_printf(b, "\n");
 }
 
 /* the interface's own side of a run, for the report: its feedback, its clock, its stalls, its packets */
@@ -1671,16 +1673,19 @@ static void write_report(PrEngine *e)
     for (int wi = 0; wi < 2; wi++) {
         int way = wi ? DX_WAY_HW : DX_WAY_HW_LINKED, failed = 0, started = 0, other = 0;
         char err[240] = "";
+        int said = 0; /* lines from the kernel in any of those runs */
         for (int i = e->first; i < e->nruns; i++) {
             const PrRun *r = e->runs + i;
             if (strcmp(r->card, c->id) || r->driver != 1) continue;
             if (r->way == way && r->state == PR_DONE) started = 1;
+            if (r->way == way && r->state == PR_FAILED) said += r->kmsg_lines;
             if (r->way == way && r->state == PR_FAILED && !*err) failed = 1, snprintf(err, sizeof err, "%s", r->err);
             if (r->way == (wi ? DX_WAY_HW_LINKED : DX_WAY_HW) && r->state == PR_DONE) other = 1;
         }
         if (failed && !started)
-            pr_printf(s, "%s won't start on the newer driver (%s)%s. The kernel's messages are in the report.\n", dx_way_name(way), err,
-                      other ? (wi ? "; hw: linked runs" : "; hw: unlinked runs") : "");
+            pr_printf(s, "%s won't start on the newer driver (%s)%s. %s\n", dx_way_name(way), err,
+                      other ? (wi ? "; hw: linked runs" : "; hw: unlinked runs") : "",
+                      said ? "The kernel's messages are in the report." : "The kernel said nothing (a refusal of the driver's own, not the interface's).");
     }
     if (e->loop) pr_printf(s, "A cable loop was found: latencies are measured.\n");
     else if (!e->o.quiet && c->has_cap) pr_printf(s, "No cable loop found: latencies are estimates. A cable from output 1 to input 1 measures them.\n");
@@ -1738,10 +1743,11 @@ static void write_report(PrEngine *e)
                   r->frames, r->periods, chs, r->secs, r->debug ? ", the driver's debug messages on" : "");
         pr_printf(&b, "   %s%s%s\n", pr_state_name(r->state), *r->err ? ": " : "", r->err);
         if (r->state == PR_DONE)
-            pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns, %u late, longest gap %.2f ms\n"
+            pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns%s, %u late, longest gap %.2f ms\n"
                           "   holds %d out + %d in (%.1f ms with a period); input noise %.4f, click back at %.3f; %s\n",
                       r->got_frames, r->native ? ", the interface's own format" : ", float through ALSA's plug", r->linked ? ", linked" : "",
-                      r->resampling ? ", rate converted by ALSA" : "", r->open_ms, r->stop_ms, r->periods_done, r->periods_expected, r->xruns, r->late,
+                      r->resampling ? ", rate converted by ALSA" : "", r->open_ms, r->stop_ms, r->periods_done, r->periods_expected, r->xruns,
+                      r->xruns_start ? (r->xruns_start == r->xruns ? " (at the start)" : " (some at the start)") : "", r->late,
                       r->gap_max_ms, r->held_out, r->held_in, r->est_ms, r->noise, r->peak, r->lowlat_why);
         if (r->state == PR_DONE) run_firmware(&b, r);
         if (r->sd_ok)
@@ -1763,14 +1769,14 @@ static void write_report(PrEngine *e)
     snprintf(csv, sizeof csv, "%s/%s-%s%s.csv", rd, c->id, e->o.firmware ? "fw-" : "", day);
     if ((f = fopen(csv, "w"))) {
         fprintf(f, "phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean,"
-                   "fb_mean,fb_sd,fb_min,fb_max,ppm,stalls\n");
+                   "fb_mean,fb_sd,fb_min,fb_max,ppm,stalls,xruns_start\n");
         for (int i = 0; i < e->nruns; i++) {
             const PrRun *r = e->runs + i;
             if (strcmp(r->card, c->id)) continue;
-            fprintf(f, "%s,%s,%s,%d,%d,%d,%d,%s,%.0f,%u,%u,%.2f,%d,%d,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%.3f,%.4f,%.3f,%.3f,%.1f,%u\n",
+            fprintf(f, "%s,%s,%s,%d,%d,%d,%d,%s,%.0f,%u,%u,%.2f,%d,%d,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%.3f,%.4f,%.3f,%.3f,%.1f,%u,%u\n",
                     phase_name(e, r->phase), r->driver ? "newer" : "built-in", dx_way_name(r->way), r->rate, r->frames, r->periods, r->secs,
                     pr_state_name(r->state), r->open_ms, r->xruns, r->late, r->gap_max_ms, r->held_out, r->held_in, r->est_ms, r->sent, r->found,
-                    r->lat_min, r->lat_med, r->lat_max, r->lowlat, pr_clean(r), r->fb_mean, r->fb_sd, r->fb_min, r->fb_max, r->ppm, r->nev_all);
+                    r->lat_min, r->lat_med, r->lat_max, r->lowlat, pr_clean(r), r->fb_mean, r->fb_sd, r->fb_min, r->fb_max, r->ppm, r->nev_all, r->xruns_start);
         }
         fclose(f);
     }
@@ -2178,7 +2184,10 @@ int pr_child_main(const char *path)
         double el = (double)(now_ns() - t_start) / 1e9;
         me->elapsed = el;
         me->xruns = dx_xruns(), me->periods_done = dx_periods_done();
-        if (me->xruns > xr_seen) event('x', el, 0), xr_seen = me->xruns;
+        if (me->xruns > xr_seen) {
+            if (el <= 0.55) me->xruns_start += me->xruns - xr_seen; /* (read every 100 ms: up to the one at 0.5 s) */
+            event('x', el, 0), xr_seen = me->xruns;
+        }
         /* the rate the driver follows (the interface's feedback), every 100 ms */
         if (me->cardnum >= 0 && el > 0.5) {
             static char st[4096];

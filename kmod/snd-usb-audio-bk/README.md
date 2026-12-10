@@ -45,6 +45,14 @@ after, every change marked `bk:`.
   still say `USB-Audio` in `/proc/asound/cards`, and `stream0` reads as before, so brickio finds them
   unchanged.
 - **`endpoint.c`**: 4.9 keeps a stream's state in `runtime->status`.
+  A stop whose URBs the host controller hasn't given back within the second (the Brick's EHCI, a
+  full-speed interface behind a hub's translator) kills them before going on: one that came back
+  after the stream had started again faulted the kernel (brickio 0.7.2).
+- **`pcm.c`**, the stream's rules: 4.9's ALSA core takes up to three variables a rule depends on
+  (5.12 made it four). A high-speed interface's streams have a fourth (the period time, packets
+  under a millisecond), and 4.9 refused the rule, so every open failed with `Invalid argument` and
+  no message (the MCHStreamer, the MixPre-6 II in its USB 2 mode; full-speed interfaces were fine).
+  The period time is a rule of its own now (brickio 0.7.2).
 
 ### Checked
 
@@ -99,7 +107,7 @@ Allwinner's Linux 4.9.191 for the A133 from Creality's Sonic Pad SDK, as
 [plastron](https://github.com/ericreinsmidt/plastron) keeps it (pinned by sha256);
 `config/trimui-brick-4.9.191.config` is the config built into TrimUI's kernels (the Brick's and the
 Brick Pro's are the same). `prebuilt/` is this build, debug information stripped:
-`sha256 9709278064606e538bab51fc3065bc7320e8b1dba73a6aa4278fdee9ef9db3d9`.
+`sha256 feaa3a5d39661db82511c0089246a9b258fbbf78fc129e2711b36ed981b7053f`.
 
 ## Licence
 

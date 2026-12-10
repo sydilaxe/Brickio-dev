@@ -395,7 +395,7 @@ int pr_frames(const PrRun *r) { return r->got_frames > 0 ? r->got_frames : r->fr
 
 int pr_clean(const PrRun *r)
 {
-    if (r->state != PR_DONE || r->xruns || r->rejected) return 0;
+    if (r->state != PR_DONE || r->xruns > r->xruns_start || r->rejected) return 0;
     if (r->periods_expected && r->periods_done + r->periods_expected / 500 + 1 < r->periods_expected) return 0;
     if (r->loop && r->sent >= 2 && r->found * 2 < r->sent) return 0;
     PrBbmSum b;

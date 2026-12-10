@@ -1007,14 +1007,35 @@ static int wait_clear_urbs(struct snd_usb_endpoint *ep)
 		alive = atomic_read(&ep->submitted_urbs);
 		if (!alive)
 			break;
+		if (alive < 0) /* bk: the count gone wrong: killed below */
+			break;
 
 		schedule_timeout_uninterruptible(1);
 	} while (time_before(jiffies, end_time));
 
-	if (alive)
+	if (alive) {
+		unsigned int i;
+
 		usb_audio_err(ep->chip,
 			"timeout: still %d active urbs on EP #%x\n",
 			alive, ep->ep_num);
+		/*
+		 * bk: an URB the host controller hasn't given back within the
+		 * second (the Brick's EHCI, a full-speed interface behind a
+		 * hub's translator) came back later, after the stream had been
+		 * started again: its completion then worked on the restarted
+		 * endpoint's lists, the count went below zero, and the next
+		 * start faulted on freed memory (prepare_outbound_urb). Each
+		 * one still out is killed here (usb_kill_urb waits for it to
+		 * come back, and its completion only clears it: the endpoint
+		 * is stopping), so none is left when the stream starts again.
+		 */
+		for (i = 0; i < ep->nurbs; i++)
+			if (ep->urb[i].urb)
+				usb_kill_urb(ep->urb[i].urb);
+		atomic_set(&ep->submitted_urbs, 0);
+		ep->active_mask = 0;
+	}
 
 	if (ep_state_update(ep, EP_STATE_STOPPING, EP_STATE_STOPPED)) {
 		ep->sync_sink = NULL;

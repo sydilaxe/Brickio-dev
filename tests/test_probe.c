@@ -183,6 +183,12 @@ int main(void)
         /* a bluebox's own losses: not clean */
         g.bbm.n = 0;
         CHECK(pr_clean(&g), "clean without the bluebox's counters");
+        /* an xrun as the streams start (the MCHStreamer's 48 x 3, 30 s): not counted; one later is */
+        g.xruns = 1, g.xruns_start = 1;
+        CHECK(pr_clean(&g), "an xrun at the start alone: clean");
+        g.xruns = 2;
+        CHECK(!pr_clean(&g), "an xrun after the start: not clean");
+        g.xruns = 0, g.xruns_start = 0;
         /* a debug run (2 s) and the cable check: never the choice */
         PrRun d[2] = {r[4], r[4]};
         d[0].debug = 1, d[1].phase = PR_PHASE_CABLE;

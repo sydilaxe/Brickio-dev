@@ -18,6 +18,12 @@ From the first Probe reports (a bluebox through a hub and directly, a MixPre-6 I
   - says how each interface is connected (directly, or through a hub, which, on which controller; a full-speed interface on a high-speed hub goes through the hub's translator), and keeps it in each run's key: a firmware test is compared only with one connected the same way, and the journal's keys say it too. The bluebox did much better through a hub (the high-speed controller) than directly (the full-speed one);
   - the host controller's schedule says when the high-speed controller's isn't there, so the full-speed one's isn't taken for it
 - A debug diagnosis run (2 s) and the cable check are never a choice
+- The newer driver (`kmod/snd-usb-audio-bk`, rebuilt), from the second round of reports (the MCHStreamer ADAT, the MixPre-6 II in More channels mode, the bluebox):
+  - opens high-speed interfaces' streams: every open of one failed with `Invalid argument` (a rule of 5.15's that 4.9's ALSA core refused, with no message), so the MCHStreamer and the MixPre-6 II's USB 2 mode only ever ran on the built-in driver. Full-speed interfaces (the bluebox, the OP-Z, the MixPre's USB 1 mode) weren't affected;
+  - a stop whose USB transfers don't come back within a second (the bluebox through a hub, after its stream had stalled) no longer faults the kernel when the stream starts again: those transfers are cancelled first.
+  An app or Probe that already loaded the older module this boot keeps using it: restart the Brick once after updating. The Probe still skips the newer driver for an interface it got stuck on before (the bluebox): Y on the home screen, or `--forget`, tries it again
+- The Probe doesn't count xruns in a run's first half second, the streams settling (the gaps there already weren't): the high-speed interfaces' first start often has one or two and then runs on clean. They're shown ("1 xrun at the start: not counted"; `xruns_start` in the CSV). The MCHStreamer's 48 x 3 and the MixPre-6 II's 48 x 2 (USB 2 mode) failed their long runs on those alone
+- The Probe's "won't start on the newer driver" says the kernel said nothing when it didn't, rather than pointing to messages the report hasn't
 - The bluebox's playback packets it counts as missed are reported as packets the Brick didn't send (the Brick's driver, not the bluebox), and those away from any dropout are counted: each is about 1 ms of silence, a click no xrun shows (`bb_out_missed_alone` in the firmware test's CSV)
 
 ## 0.7.1
