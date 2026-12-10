@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.4 (not released yet)
+
+**Taking it into an app:** nothing to change. An effect app that wants the clock's beat (not only its tempo) adds `mcbeat.c` to its build.
+
+- **`mcbeat`: a beat position for the musical clock to follow, for an app with no sequencer of its own** (an effect: TrimFX). `mclock` already held every sequencer app's phase to a clock and put it back on the downbeat at START; an effect only took the tempo, so its tempo-synced LFOs, delays and repeats ran at the right speed but anywhere in the bar. `mcb_host()` is a `ClockHost` made of atomics (no lock to share with the audio thread); `mcb_block(frames, rate)` gives the audio thread the position at each block's start in 16th notes, or -1 while no clock leads (the app's LFOs then run free, as before), and `mcb_phase(pos, sixteenths)` where a cycle is. The clock's START puts it on the downbeat as heard; STOP and a clock gone quiet let it go. `tests/test_mcbeat.c`: within a 128-frame block of the leader's beat (mean under 1 ms) at 120 BPM with 1 ms of USB jitter, and through a tempo change.
+- `docs/integrating.md` says what the apps share for the clock and the transport: one START button, MIDI START / STOP followed (or not, by a setting), the clock's START on the downbeat.
+
 ## 0.7.3
 
 **Taking it into an app:** nothing to change. `UapRow` has a sixth field, `flags`: rows written with five fields still mean what they did (0), though `-Wextra` without `-Wno-missing-field-initializers` now warns about them. `namepop.c` and `samplefs.c` are new: compile them to use the name pop-up and the shared sample files.
