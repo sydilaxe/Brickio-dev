@@ -2,8 +2,9 @@
 
 ## 0.7.3 (not released yet)
 
-**Taking it into an app:** nothing to change.
+**Taking it into an app:** nothing to change. `UapRow` has a sixth field, `flags`: rows written with five fields still mean what they did (0), though `-Wextra` without `-Wno-missing-field-initializers` now warns about them.
 
+- **The audio pop-up folds the app's detail rows under a one-press preset.** An app's own rows had grown to eight or twelve (Columbia Street's outputs, HI5's voices), so the pop-up scrolled. A row flagged `UAP_ROW_FOLD` (MULTICHANNEL, say) now heads the `UAP_ROW_DETAIL` rows after it: they're hidden until A on it opens them, and A folds them away again. Its value says "(A: show 6)" or "(A: hide)"; the detail rows are set in by two characters. `uap_preset_value` and `uap_preset_adjust` make the fold row a preset: left / right step through a list (OFF, STEMS, MIX ONLY ...), each applied at once, and the row shows CUSTOM when the detail rows match none. See `uapanel.h` and integrating.md, 4d.
 - **The Probe writes only buffers the apps take.** At 44.1 kHz (an interface without 48 kHz) it tried 45 and 90 frames, a packet and two, and A wrote the period the interface gave, whatever it was. The apps take powers of two and whole 48 kHz packets (48, 96, 192 ...), so they left those `auto@` and `periods3@` lines out without a word, and the next save deleted them. The Probe now rounds a packet's frames up to the next buffer the apps take (48 and 96 at 44.1 kHz), and A writes the period the interface gave only where the apps take it, else the one asked. The rule is one function now, `uad_valid_buffer` in `uadev.h`, for both.
 - The apps log an `auto@` or `periods3@` line they leave out of `audio.txt`.
 - `driver=built-in` and `driver@<vendor:product>=built-in` are read as `builtin`. Before, the general `driver=built-in` chose the newer driver. The Probe's report now names the line A writes: `driver@<vendor:product>=builtin` or `=new`.

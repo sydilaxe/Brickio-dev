@@ -18,6 +18,9 @@ How each app applies brickio 0.7.2. Each app's own prompt starts from here: sync
   - Off: channels 1–2 carry the mix, as now, and the input is the pair chosen in the pop-up.
   - On: the layout below for that app. Channels are counted from 1.
   - At most 8 channels each way: 8 mono channels, or four stereo pairs (1–2, 3–4, 5–6, 7–8).
+- **The pop-up stays short (brickio 0.7.3):** where the app puts its multichannel rows in the audio
+  pop-up, MULTICHANNEL is a one-press preset (OFF, then the app's layouts, such as STEMS or MIX ONLY) with
+  the per-channel rows folded under it (`UAP_ROW_FOLD`, `UAP_ROW_DETAIL`).
 - **Fewer channels than the layout.** Read `in_ch` / `out_ch` on every callback: they change when the
   interface is plugged in or swapped.
   - A lane past the interface's channels is dropped, and its sound goes to the mix where there is one.

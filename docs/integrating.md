@@ -224,6 +224,29 @@ character width and row height, and its colours (`shade` darkens the page behind
 centred in the area it's given and scrolls when the rows don't fit. Put `UAP_HINT` ("hold MENU: audio") in
 the footer.
 
+**Keeping it short (0.7.3).** When the app's rows are many (an output for each voice, an input for each track),
+put a one-press preset first and fold the rest under it. The preset row is flagged `UAP_ROW_FOLD`, the rows
+under it `UAP_ROW_DETAIL`; they stay hidden until A on the preset row opens them. Left / right on it step
+through the presets, each applied at once, and it reads CUSTOM when the rows under it match none:
+
+```c
+static void mc_off(void *ud)   { set.multichannel = 0; }
+static void mc_stems(void *ud) { set.multichannel = 1; for (int v = 0; v < 5; v++) set.dest[v] = 3 + v; }
+static void mc_mix(void *ud)   { set.multichannel = 1; for (int v = 0; v < 5; v++) set.dest[v] = DEST_MIX; }
+static int mc_which(void *ud)  { /* 0, 1, 2: the preset the settings match now; -1: none (CUSTOM) */ }
+static const UapPreset mc_list[] = {{"OFF", mc_off}, {"STEMS", mc_stems}, {"MIX ONLY", mc_mix}};
+static const UapPresets mc = {mc_list, 3, mc_which, NULL};
+static const UapRow rows[] = {
+    {"MULTICHANNEL", uap_preset_value, uap_preset_adjust, NULL, (void *)&mc, UAP_ROW_FOLD},
+    {"BREAK 1", dest_value, dest_adjust, NULL, (void *)0, UAP_ROW_DETAIL},
+    /* ... */
+    {"IN GAIN", gain_value, gain_adjust, NULL, NULL, 0}, /* a plain row: shown again after the folded ones */
+};
+```
+
+The settings behind the preset are kept the way the app keeps them; the preset is only a shortcut to them. An
+app that adds to the row's value (an interface without the channels) calls `uap_preset_value` from its own.
+
 The rows are named as HI5's AUDIO pop-up names them (OUTPUT, INPUT, OUT CH, IN CH, BUFFER, LATENCY), and
 the buttons are the same: up / down a row, left / right or Y / X change it, A presses it, B closes it.
 
