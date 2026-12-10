@@ -14,7 +14,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -80,6 +80,9 @@ build/test_uaclock: tests/test_uaclock.c $(HDR)
 build/test_kdrv: tests/test_kdrv.c src/kdrv.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_kdrv.c src/kdrv.c
+build/test_padnav: tests/test_padnav.c src/padnav.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_padnav.c src/padnav.c -lm
 build/test_uapanel: tests/test_uapanel.c src/uapanel.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -I$(SDL_INC) -o $@ tests/test_uapanel.c src/uapanel.c
