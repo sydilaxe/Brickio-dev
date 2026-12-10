@@ -22,7 +22,7 @@ run unchanged against brickio's code (98 and 12 checks, all pass).
    `-Wextra` about the new fields they don't set.
 4. `midi_close()` stays (another name for `midi_stop`), and `DxConfig`'s new field is last, so older
    initialisers still line up.
-5. MIDI clock in through `mclock` and `mcbeat` (0.7.3), phase held, not just the tempo, in place of
+5. MIDI clock in through `mclock` and `mcbeat` (0.7.4), phase held, not just the tempo, in place of
    TrimFX's own four-beat average (below, "An effect: `mcbeat`").
 
 ## 1. Drop-in replacements (the same behaviour, one copy)
