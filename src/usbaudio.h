@@ -98,7 +98,8 @@ void ua_event(const SDL_Event *e);
  * it changes, ISSUE for each 10 s with dropouts, clips or reopens in it, SUMMARY at ua_stop). Returns
  * UA_NOTE_* bits for the app to show (ua_note_text gives a line for each) */
 enum { UA_NOTE_GUARD = 1, UA_NOTE_UNGUARD = 2, UA_NOTE_BUFFER = 4, UA_NOTE_REOPEN = 8,
-       UA_NOTE_CLOCK = 16 /* 0.7.2: the interface's clock source isn't locked (ua_clock) */ };
+       UA_NOTE_CLOCK = 16, /* 0.7.2: the interface's clock source isn't locked (ua_clock) */
+       UA_NOTE_LAST = UA_NOTE_CLOCK /* loop `for (b = 1; b <= UA_NOTE_LAST; b <<= 1)` to get every note, new ones too */ };
 int ua_tick(void);
 const char *ua_note_text(int note, char *buf, int n);
 /* the devices closed, everything put back, the run's SUMMARY logged; the newer driver's safety net
