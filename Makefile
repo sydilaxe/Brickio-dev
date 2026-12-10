@@ -14,7 +14,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_probe test_uadev test_uaclock
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_probe test_uadev test_uaclock
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -50,6 +50,9 @@ build/test_link: tests/test_link.c tests/golden_link.h src/link.c $(HDR)
 build/test_linkpos: tests/test_linkpos.c tests/golden_linkpos.h src/linkpos.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_linkpos.c src/linkpos.c -lm
+build/test_mcbeat: tests/test_mcbeat.c src/mcbeat.c src/mclock.c src/aclock.c src/linkpos.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_mcbeat.c src/mcbeat.c src/mclock.c src/aclock.c src/linkpos.c -lm
 build/test_mclock: tests/test_mclock.c src/mclock.c src/aclock.c src/linkpos.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_mclock.c src/mclock.c src/aclock.c src/linkpos.c -lm

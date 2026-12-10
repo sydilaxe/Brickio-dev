@@ -22,8 +22,8 @@ run unchanged against brickio's code (98 and 12 checks, all pass).
    `-Wextra` about the new fields they don't set.
 4. `midi_close()` stays (another name for `midi_stop`), and `DxConfig`'s new field is last, so older
    initialisers still line up.
-5. Later, behind a setting: `mclock` for MIDI clock in (phase held, not just the tempo) in place of
-   TrimFX's own four-beat average, and the Brick link.
+5. MIDI clock in through `mclock` and `mcbeat` (0.7.3), phase held, not just the tempo, in place of
+   TrimFX's own four-beat average (below, "An effect: `mcbeat`").
 
 ## 1. Drop-in replacements (the same behaviour, one copy)
 
@@ -184,6 +184,41 @@ The host's functions are plain reads and writes: `mclockio` holds the app's lock
 `mclock_set_latency` and `aclock_init` (then `aclock_set_latency`) on the output's real queue (above): every Brick then times its clock
 to its own heard sound, so Bricks with different interfaces (a MixPre on one, a bluebox on another) meet at
 the speakers, not just at their USB ports.
+
+### What every app does with the clock and the transport
+
+The same for all of them, so a Brick behaves alike whichever app is open:
+
+- **START plays and stops everything** the app plays (all its tracks, voices, rings or loops at once). Where
+  START is also held for combos (START + a button), the tap acts on release, and only when no combo was used.
+- **The clock follows with its phase, not only its tempo:** `mclock` through `mclockio`. The clock's START puts
+  the app on the downbeat, heard (the host's `set_playing(1)` starts from the top, a latency on); STOP stops
+  it; CONTINUE and song position go on from where the clock says.
+- **One setting lets MIDI START / STOP through or not** (`mclock_set_transport`: FOLLOW, or IGNORE: the clock
+  alone, the app started by hand and lined up to the bar).
+- **Leading, the clock goes out with START and STOP** (`mclock_set_start_out`), stepped from the heard sound.
+- **An app with no sequencer** (an effect) gives `mclock` a beat position to follow with `mcbeat` (below), so
+  its tempo-synced LFOs and repeats sit on the beat and go back to the downbeat on the clock's START.
+
+### An effect: `mcbeat`
+
+```c
+mcb_init(patch.bpm, latency_s);
+McioConfig mc = {.host = mcb_host(), .midi = 1};  /* no lock: the host is atomics */
+mcio_init(&mc);
+mcio_start();
+mclock_set_mode(MCLOCK_FOLLOW);
+
+/* audio thread, each block */
+double pos = mcb_block(frames, 48000);            /* 16th notes at the block's start; -1: no clock, run free */
+if (pos >= 0.0) lfo_phase = mcb_phase(pos, 4.0);  /* a cycle a beat (four 16ths), on the clock's beat */
+
+/* UI thread */
+float b;
+if (mcb_bpm_from_clock(&b)) patch.bpm = b;        /* the tempo the clock set, into the app's settings */
+/* and when the user sets one (a knob, tap tempo): */
+mcb_set_bpm(patch.bpm);
+```
 
 ## 4c. Apps together: audio and clock between them
 
