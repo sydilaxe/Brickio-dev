@@ -488,11 +488,11 @@ void uar_page_draw(UarPage *p, const UapDraw *d, int x, int y, int w, int h)
         line_row[nl] = i, line_head[nl++] = 0;
     }
     int cw = d->cw, lh = d->lh, pad = cw, foot = p->footer && *p->footer ? 3 : 2;
-    int bw = 64 * cw + 2 * pad, bh = (nl + 2 + foot) * lh + lh / 2 + 2 * pad, vis = nl;
+    int bw = 64 * cw + 2 * pad, bh = (nl + 1 + foot) * lh + lh / 2 + 2 * pad, vis = nl;
     if (bw > w - 2 * cw) bw = w - 2 * cw;
     if (bh > h - 2 * lh) {
         bh = h - 2 * lh;
-        vis = (bh - 2 * pad - lh / 2) / lh - 2 - foot;
+        vis = (bh - 2 * pad - lh / 2) / lh - 1 - foot;
         if (vis < 1) vis = 1;
     }
     int top = 0;

@@ -81,3 +81,32 @@ How each app applies brickio 0.7.2. Each app's own prompt starts from here: sync
 
 - **Output, multichannel:** 1–2 the mix; 3–7 strings 1–5, each mono.
 - **Input:** none (`no_input = 1`, as now).
+
+## The routing page in each app (brickio 0.7.3)
+
+Each app's multichannel layout above becomes a preset on brickio's routing page (`uaroute.h`,
+integrating.md 4e), so every app routes the same way and the app's own routing table (`route.c`,
+`RouteTable`, `RouteBox`) goes. The pop-up keeps one row, the preset, and A on it opens the page. The
+app keeps what is its own: rendering its lanes apart (stems), and anything a lane's sound does in the
+engine (Columbia Street's reverb sends). MULTICHANNEL OFF is the MIX ONLY preset with every input on
+MAIN IN: channels 1–2 (the pop-up's pairs) as before.
+
+| App | Lanes (what each can do) | Presets | Replaces |
+|---|---|---|---|
+| TrimFX | TONE, MOD, DELAY, REVERB (input, chain) | CHAIN, PER EFFECT, PARALLEL | its own routing table (done, TrimFX branch `claude/trimfx-shared-routing`) |
+| Columbia Street | BREAK 1–4, BASS, REVERB (input: the break's sampler, MAIN IN = SAME; none for BASS, REVERB) | MIX ONLY, STEMS (3, 4, 5, 6, 7, mono, in the mix) | `route.c`, `routing.txt`'s `dest`, `leave_mix` (now per lane), `rec_in` |
+| Conduit | TRACK 1–4 (input: what it records; MAIN IN = SHARED) | MIX ONLY, MIX + TRACKS (3–6 mono, in the mix), STEREO TRACKS (1–2 .. 7–8, out of the mix) | `route.c`, `P_MC`, `MC_OUT_*`, `MC_IN_*`, `trk_src` |
+| Hi5 | SUB, KICK, SNARE, PERC, HAT (input or off: "INPUT INTO THE FM VOICES") | MIX ONLY, STEMS (3–7 mono, in the mix) | the per-voice output and input rows |
+| RadioScan | VOICE A, VOICE B (input: LIVE INPUT), MORPH (none) | MIX ONLY, STEMS (3–4, 5–6, 7–8, in the mix) | `src/route.c` on the 0.7.2 branch |
+| Jaffedrone | STRING 1–5 (none) | MIX ONLY, STEMS (3–7 mono, in the mix) | the MULTICHANNEL row's own routing |
+
+For each app:
+- Sync brickio, list the lanes and presets, give the page its `UapDraw` and buttons (as the pop-up's).
+- In `process_mc`: `uar_follow`, `uar_resolve`, then `uar_take_lane` / `uar_put_lane` / `uar_put_main`
+  in place of the app's own copies. A lane with `to_mix` goes into the mix; `pl.any_own` says whether
+  to render the lanes apart.
+- Read the app's old routing file once (or its MULTICHANNEL setting) and map it to a preset, so nobody
+  loses their layout; then `routing.txt` is brickio's.
+- The routing tests the apps have (2, 4, 8 channels; mono and pair inputs; a lane past `out_ch`
+  dropped into the mix; an input past `in_ch` silent) move to brickio's `test_uaroute`; each app keeps
+  a test that its lanes come out where the plan says.
