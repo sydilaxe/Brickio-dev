@@ -26,6 +26,7 @@
 #include "pwfree.h"
 #include "blocktime.h"
 #include "uadev.h"
+#include "uaclock.h"
 
 static int rate_hz = 48000; /* UaConfig.rate, or the interface's own (rate_device) */
 static int rate_device;     /* UA_RATE_DEVICE: chosen for each interface as it opens */
@@ -178,7 +179,8 @@ void ua_settings(const char *path)
 /* an interface's own choices (0.7), by its USB identity: the driver ("driver@0926:0206=new" or "=builtin", over the
  * general one) and a USB configuration ("usbconfig@0926:0206=2"); written by the Probe, or by hand */
 #define NDEVSET 8
-static struct { char key[24]; int driver; int usbcfg; } devset[NDEVSET]; /* driver: -1 the general one */
+static struct { char key[24]; int driver; int usbcfg; char clock[64]; } devset[NDEVSET]; /* driver: -1 the general one; clock:
+                                                                                          * its clock source (uaclock.h; "": as it is) */
 
 static int devset_slot(const char *key, int make)
 {
@@ -187,7 +189,7 @@ static int devset_slot(const char *key, int make)
     for (int i = 0; i < NDEVSET; i++)
         if (!devset[i].key[0]) {
             snprintf(devset[i].key, sizeof devset[i].key, "%s", key);
-            devset[i].driver = -1, devset[i].usbcfg = 0;
+            devset[i].driver = -1, devset[i].usbcfg = 0, devset[i].clock[0] = 0;
             return i;
         }
     return -1;
@@ -201,6 +203,48 @@ static void pick_choice(const char *key, const char *v)
     else if (!strncmp(key, "driver@", 7) && key[7] && (k = devset_slot(key + 7, 1)) >= 0)
         devset[k].driver = !strcmp(v, "builtin") ? 0 : !strcmp(v, "new") ? 1 : -1;
     else if (!strncmp(key, "usbconfig@", 10) && key[10] && (k = devset_slot(key + 10, 1)) >= 0) devset[k].usbcfg = atoi(v) > 0 ? atoi(v) : 0;
+    else if (!strncmp(key, "clock@", 6) && key[6] && (k = devset_slot(key + 6, 1)) >= 0) snprintf(devset[k].clock, sizeof devset[k].clock, "%s", v);
+}
+
+/* interfaces known from the Probe's reports (0.7.2): where AUTO starts on the direct path (at 48 kHz; twice that at
+ * 96 ...), and up to which buffer DUPLEX queues 3 periods rather than 2. What audio.txt keeps for the interface
+ * (auto@, buffer@, periods3@) and <app>_BUFFER / <app>_PERIODS win over this; AUTO still grows from there if the
+ * interface can't keep up. Any other interface: AUTO from 64 x 2, as before */
+static const struct { const char *key, *name; int frames, p3_upto; } KNOWN[] = {
+    /* linked 64 x 3 clean over 30 s and 90 s (48 x 3 clean but for an xrun as it started); 2 periods ran dry at every
+     * size up to 256 */
+    {"2752:0019", "the MCHStreamer ADAT", 64, 256},
+    /* 64 x 3 clean over 90 s in its USB 2 mode (More channels), 64 x 2 failed long runs in both modes */
+    {"0926:0206", "the MixPre-6 II", 64, 64},
+    /* the newer driver's 128 x 2 clean over 90 s (through a hub); 64 x 2 lost packets on either driver */
+    {"368e:0018", "the bluebox", 128, 64},
+    /* the newer driver's 128 x 3 clean over 30 s, 64 x 2 not */
+    {"2367:000c", "the OP-Z", 128, 128},
+};
+static int known(const char *key)
+{
+    for (int i = 0; key && *key && i < (int)(sizeof KNOWN / sizeof *KNOWN); i++)
+        if (!strcmp(KNOWN[i].key, key)) return i;
+    return -1;
+}
+
+/* the newer driver for an interface whose packets come more often than every millisecond (a high-speed one's: the
+ * MCHStreamer, the MixPre-6 II's USB 2 mode): 0.7.2's module is the first that opens their streams at all (4.9's
+ * ALSA core refused one of 5.15's rules for them), and it hasn't run on a Brick yet. Until it has, such an interface
+ * stays on the built-in driver unless its own choice says otherwise (driver@<key>=new, or <app>_DRIVER=bk). 1: they
+ * go to the newer one too */
+#define NEW_DRIVER_SUBMS 0
+static char drv_note[240]; /* logged once the log is set up (ua_start) */
+
+/* 1 if the interface (its key) has a stream whose packets come more often than every millisecond (its stream0's
+ * "Data packet interval: 125 us", which the kernel writes for a high-speed interface) */
+static int sub_ms_packets(const char *key)
+{
+    for (int card = 0; card < 32; card++) {
+        char k[24];
+        if (uad_key(card, k, sizeof k) && !strcmp(k, key) && uad_packets_under_ms(card)) return 1;
+    }
+    return 0;
 }
 
 static void load_choices(void)
@@ -243,7 +287,13 @@ static int driver_general = 1; /* the newer driver for an interface with no choi
 static int want_new_driver(const char *key)
 {
     int k = devset_slot(key, 0);
-    return k >= 0 && devset[k].driver >= 0 ? devset[k].driver : driver_general;
+    if (k >= 0 && devset[k].driver >= 0) return devset[k].driver;
+    if (driver_general && !NEW_DRIVER_SUBMS && sub_ms_packets(key)) {
+        snprintf(drv_note, sizeof drv_note, "%s stays on the built-in driver: its packets come more often than every millisecond, "
+                 "which the newer driver hasn't been run with on a Brick yet (driver@%s=new to try it)", key, key);
+        return 0;
+    }
+    return driver_general;
 }
 
 static void driver_for(const char *app)
@@ -725,6 +775,64 @@ static int same_dev(char *stored, size_t n, const char *key, const char *id)
     return 0;
 }
 
+/* ---------------------------------------------------------------- the clock source (uaclock.h, 0.7.2)
+ * An interface with a clock selector (the MCHStreamer: its own clock, or the one on its ADAT input) runs on the
+ * source chosen for it (clock@<key> in audio.txt; the pop-up's CLOCK row), set before its streams open and after
+ * a hot-plug (each open goes through here). Once open, the source is checked: one that isn't locked (an ADAT clock
+ * with nothing on the ADAT input) is logged and shown (UA_NOTE_CLOCK) */
+static struct {
+    char key[24];   /* the interface it's for */
+    int n, cur;     /* its sources, the one in use (-1: not known) */
+    int valid;      /* that one locked: 1, 0 not, -1 not said */
+    char name[64];  /* its short name ("ADAT") */
+    Uint32 read_at; /* when last read (the pop-up asks each frame: read once a second at most) */
+} clk;
+
+static void clock_note(int card, const char *key)
+{
+    UcClock c;
+    clk.n = uc_read(card, &c), clk.cur = c.cur, clk.valid = -1, clk.name[0] = 0;
+    snprintf(clk.key, sizeof clk.key, "%s", key);
+    if (clk.n > 1 && c.cur >= 0) clk.valid = c.valid[c.cur], uc_short(&c, c.cur, clk.name, sizeof clk.name);
+    clk.read_at = SDL_GetTicks();
+}
+
+static void clock_apply(const char *dev)
+{
+    int usb, card = card_of(dev, &usb);
+    if (card < 0 || !usb) { clk.n = 0, clk.key[0] = 0; return; }
+    char key[24] = "";
+    uad_key(card, key, sizeof key);
+    int k = *key ? devset_slot(key, 0) : -1;
+    if (k >= 0 && devset[k].clock[0]) {
+        UcClock c;
+        int i = uc_read(card, &c) > 1 ? uc_match(&c, devset[k].clock) : -2;
+        char note[160];
+        if (i == -2) lg("AUDIO", "clock: %s has no clock source to choose (clock@%s=%s left as it is)", key, key, devset[k].clock);
+        else if (i < 0) lg("AUDIO", "clock: %s has no source '%s' (it has '%s'%s%s)", key, devset[k].clock, c.name[0], c.n > 1 ? ", '" : "", c.n > 1 ? c.name[1] : "");
+        else if (i != c.cur) {
+            if (uc_set(card, i, note, sizeof note) == 0) lg("AUDIO", "clock: %s on '%s' (clock@%s)", key, c.name[i], key);
+            else lg("AUDIO", "clock: %s", note);
+        }
+    }
+    clock_note(card, key);
+}
+
+/* once open: the source in use, locked or not */
+static void clock_check(int card)
+{
+    char key[24] = "";
+    if (card < 0) return;
+    uad_key(card, key, sizeof key);
+    clock_note(card, key);
+    if (clk.n < 2) return;
+    if (clk.valid == 0) {
+        lg("ISSUE", "clock: %s runs on '%s', which isn't locked (nothing on that input?): the audio may stop or drift. "
+           "CLOCK in the audio pop-up chooses another", key, clk.name);
+        notes |= UA_NOTE_CLOCK;
+    } else lg("AUDIO", "clock: %s runs on '%s'%s", key, clk.name, clk.valid == 1 ? " (locked)" : "");
+}
+
 /* the rate for these interfaces: UA_RATE_DEVICE, their own (uadev.h); otherwise as asked */
 static int rate_for(const char *o, const char *i)
 {
@@ -766,7 +874,11 @@ static int read_hw(int card, int capture, char *out, int n, int *period)
     return ok;
 }
 
-static int valid_buffer(int b) { return b == 32 || b == 64 || b == 128 || b == 256 || b == 512 || b == 1024 || b == 2048 || b == 4096; }
+/* a buffer the apps take: a power of two from 32 to 4096, or (0.7.2) one of whole USB packets at 48 kHz, 1.5 times
+ * one (48, 96, 192 ... 3072): the position of a USB interface moves a packet (48 frames at 48 kHz) at a time, and
+ * a period of whole packets ends on one. The MixPre-6 II ran 48 x 2 clean where 64 x 2 didn't (BrickIO Probe) */
+static int pow2(int b) { return b > 0 && !(b & (b - 1)); }
+static int valid_buffer(int b) { return b >= 32 && b <= 4096 && (pow2(b) || (b % 3 == 0 && pow2(b / 3) && b >= 48)); }
 /* the buffers in frames for 48 kHz, scaled to the rate (192 kHz: four times the frames, the same time) */
 static int rmul(void) { return rate_hz > 96000 ? 4 : rate_hz > 48000 ? 2 : 1; }
 static int sdl_start(void) { return 256 * rmul(); }
@@ -864,6 +976,7 @@ static void open_out(const char *name)
     name = *keep ? keep : NULL;
     if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
     atomic_store(&rt_out, 0);
+    clock_apply(name);
     char rates[96];
     if (!buf_user && buffer < sdl_start()) buffer = sdl_start(); /* (AUTO on two streams starts where it always did) */
     int pcm, ch = native_channels(name, 0, rates, sizeof rates, &pcm);
@@ -1017,10 +1130,14 @@ static int start_duplex(const char *o, const char *i)
     dx_stop();
     duplex_on = 0;
     dev_ids(keep_o, key, id);
-    if (!buf_user) { /* AUTO: the lowest, or where this card settled */
+    int kn = known(key);
+    if (!buf_user) { /* AUTO: where this card settled, else where the Probe's reports put it, else the lowest */
         int k = auto_slot(key, id, 0);
-        buffer = k >= 0 && valid_buffer(autobuf[k].frames) ? autobuf[k].frames : DX_AUTO * rmul();
+        buffer = k >= 0 && valid_buffer(autobuf[k].frames) ? autobuf[k].frames : kn >= 0 ? KNOWN[kn].frames * rmul() : DX_AUTO * rmul();
+        if (!(k >= 0 && valid_buffer(autobuf[k].frames)) && kn >= 0)
+            lg("AUDIO", "AUTO starts at %d frames for %s (%s), as its Probe reports found", buffer, KNOWN[kn].name, key);
     }
+    clock_apply(keep_o);
     int pcm_o = 0, pcm_i = 0;
     int cho = native_channels(keep_o, 0, rates, sizeof rates, &pcm_o), chi = cfg.no_input ? 0 : native_channels(keep_i, 1, NULL, 0, &pcm_i);
     atomic_store(&out_ch, cho), atomic_store(&in_ch, chi);
@@ -1030,7 +1147,8 @@ static int start_duplex(const char *o, const char *i)
     atomic_store(&hw_period_a, 0), atomic_store(&last_call_ns, 0);
     if (atomic_load(&guard)) notes |= UA_NOTE_UNGUARD;
     atomic_store(&guard, 0);
-    int per = !periods_env && same_dev(dx_more, sizeof dx_more, key, id) && buffer <= dx_more_frames ? 3 : duplex_periods;
+    int per = !periods_env && ((same_dev(dx_more, sizeof dx_more, key, id) && buffer <= dx_more_frames) || (kn >= 0 && buffer <= KNOWN[kn].p3_upto * rmul()))
+                  ? 3 : duplex_periods;
     pw_free(keep_o);
     if (chi > 0 && *keep_i && strcmp(keep_i, keep_o)) pw_free(keep_i);
     DxConfig c = {.card = id, .ch_in = chi, .ch_out = cho, .frames = buffer, .periods = per, .rate = rate_hz,
@@ -1146,6 +1264,7 @@ static void save(void)
         if (!devset[i].key[0]) continue;
         if (devset[i].driver >= 0) fprintf(f, "driver@%s=%s\n", devset[i].key, devset[i].driver ? "new" : "builtin");
         if (devset[i].usbcfg > 0) fprintf(f, "usbconfig@%s=%d\n", devset[i].key, devset[i].usbcfg);
+        if (devset[i].clock[0]) fprintf(f, "clock@%s=%s\n", devset[i].key, devset[i].clock);
     }
     fclose(f);
     rename(tmp, cfg.settings);
@@ -1167,7 +1286,8 @@ static void load(void)
         else if (!strcmp(line, "in_pair")) in_pair_want = atoi(v) & (MAXCH / 2 - 1);
         else if (!strcmp(line, "out_pair")) out_pair_want = atoi(v) & (MAXCH / 2 - 1);
         else if (!strcmp(line, "buffer")) buf_user = atoi(v);
-        else if (!strcmp(line, "tune") || !strcmp(line, "driver") || !strncmp(line, "driver@", 7) || !strncmp(line, "usbconfig@", 10))
+        else if (!strcmp(line, "tune") || !strcmp(line, "driver") || !strncmp(line, "driver@", 7) || !strncmp(line, "usbconfig@", 10) ||
+                 !strncmp(line, "clock@", 6))
             pick_choice(line, v);
         else if (!strncmp(line, "periods3@", 9) && valid_buffer(atoi(v)))
             snprintf(dx_more, sizeof dx_more, "%s", line + 9), dx_more_frames = atoi(v);
@@ -1303,6 +1423,7 @@ void ua_start(const UaConfig *c)
     if (*tune_note()) lg("AUDIO", "audio mode: %s", tune_note());
     else if (!tune_env && set_tune == 0) lg("AUDIO", "audio mode: off (chosen on the audio pop-up, kept in audio.txt)");
     if (*kd_note()) lg("AUDIO", "driver: %s", kd_note());
+    if (*drv_note) lg("AUDIO", "driver: %s", drv_note), drv_note[0] = 0;
     else if (!driver_env && set_driver == 0) lg("AUDIO", "driver: the built-in one (chosen on the audio pop-up, kept in audio.txt)");
     load();
     char envn[64];
@@ -1357,6 +1478,7 @@ void ua_event(const SDL_Event *e)
         char note[300];
         if (usb_configs(note, sizeof note)) lg("AUDIO", "%s", note); /* (its card goes and comes back: two more events) */
         if (kdrv_on && kd_take() > 0) lg("AUDIO", "driver: %s", kd_note());
+        if (*drv_note) lg("AUDIO", "driver: %s", drv_note), drv_note[0] = 0;
     }
     if (e->type == SDL_AUDIODEVICEADDED || e->type == SDL_AUDIODEVICEREMOVED) follow(0);
 }
@@ -1384,6 +1506,7 @@ int ua_tick(void)
         /* 5.15's low-latency playback: on, or why not (the built-in driver, mmap through plughw, implicit feedback) */
         char ll[200];
         if (co >= 0 && *hw_out && kd_lowlat(co, ll, sizeof ll) >= 0) lg("AUDIO", "driver: %s", ll);
+        if (co >= 0 && usb) clock_check(co);
         /* DIRECT must have opened this card's stream; if it didn't, the shared path for this device */
         if ((direct_out && co >= 0 && !*hw_out) || (direct_in && ci >= 0 && !*hw_in)) {
             snprintf(direct_failed, sizeof direct_failed, "%s", direct_out && !*hw_out ? out_name : in_name);
@@ -1471,8 +1594,12 @@ int ua_tick(void)
     if ((Sint32)(now - grow_at) >= 0) {
         unsigned d = atomic_load(&dropouts);
         if (!buf_user && d - drop_mark >= 3 && buffer < max_buffer()) {
-            int nb = 32; /* the next of the buffers (one matched to an odd period: the step above it), the largest at most */
-            while (nb <= buffer) nb *= 2;
+            /* the next of the buffers: whole packets stay whole packets (48 -> 96 -> 192); a power of two, or one
+             * matched to an odd period, the power of two above it. The largest at most */
+            int nb = 32;
+            if (valid_buffer(buffer) && !pow2(buffer)) nb = buffer * 2;
+            else
+                while (nb <= buffer) nb *= 2;
             buffer = nb < max_buffer() ? nb : max_buffer();
             if (duplex_on) { /* kept for this card: the next start begins here */
                 char id[48], key[24];
@@ -1499,6 +1626,7 @@ const char *ua_note_text(int note, char *b, int n)
     case UA_NOTE_UNGUARD: snprintf(b, (size_t)n, "OUTPUT: %s", *out_name ? out_name : "DEFAULT"); break;
     case UA_NOTE_BUFFER: snprintf(b, (size_t)n, "AUDIO BUFFER %d", buffer); break;
     case UA_NOTE_REOPEN: snprintf(b, (size_t)n, "AUDIO REOPENED"); break;
+    case UA_NOTE_CLOCK: snprintf(b, (size_t)n, "CLOCK %s NOT LOCKED", *clk.name ? clk.name : "SOURCE"); break;
     default: b[0] = 0;
     }
     return b;
@@ -1551,9 +1679,11 @@ void ua_cycle_pair(int capture, int dir)
 static void keep_buffer(int frames);
 void ua_cycle_buffer(int dir)
 {
-    static const int B[9] = {0, 32, 64, 128, 256, 512, 1024, 2048, 4096};
-    int k = 0, last = rate_hz > 48000 ? 8 : 7; /* (4096 above 48 kHz: the same time as 2048 at 48) */
-    for (int i = 0; i < 9; i++) if (B[i] == buf_user) k = i;
+    /* (48 and 96: one USB packet and two at 48 kHz; 0.7.2) */
+    static const int B[] = {0, 32, 48, 64, 96, 128, 256, 512, 1024, 2048, 4096};
+    const int nb = (int)(sizeof B / sizeof B[0]);
+    int k = 0, last = rate_hz > 48000 ? nb - 1 : nb - 2; /* (4096 above 48 kHz: the same time as 2048 at 48) */
+    for (int i = 0; i < nb; i++) if (B[i] == buf_user) k = i;
     k += dir;
     if (k < 0 || k > last) return; /* the ends: AUTO and the largest (no wrapping round from AUTO to it) */
     keep_buffer(B[k]);
@@ -1660,6 +1790,37 @@ void ua_set_tune(int on)
 }
 
 int ua_driver_state(void) { return kdrv_on; }
+int ua_clock(char *name, int n, int *valid)
+{
+    if (name && n) name[0] = 0;
+    if (valid) *valid = -1;
+    if (!started || !(out_dev || duplex_on)) return 0;
+    if ((Uint32)(SDL_GetTicks() - clk.read_at) > 1000) { /* (once a second at most: it opens the card's controls) */
+        int usb, card = card_of(out_name, &usb);
+        char key[24] = "";
+        if (card >= 0 && usb) uad_key(card, key, sizeof key), clock_note(card, key);
+        else clk.n = 0, clk.read_at = SDL_GetTicks();
+    }
+    if (name && n) snprintf(name, (size_t)n, "%s", clk.name);
+    if (valid) *valid = clk.valid;
+    return clk.n;
+}
+
+void ua_cycle_clock(int dir)
+{
+    int usb, card = card_of(out_name, &usb);
+    UcClock c;
+    char key[24] = "";
+    if (card < 0 || !usb || !uad_key(card, key, sizeof key) || uc_read(card, &c) < 2) return;
+    int i = ((c.cur < 0 ? 0 : c.cur) + (dir < 0 ? -1 : 1) + c.n) % c.n;
+    int k = devset_slot(key, 1);
+    if (k < 0) return;
+    snprintf(devset[k].clock, sizeof devset[k].clock, "%s", c.name[i]);
+    save();
+    clk.read_at = 0;
+    reopen("the clock source chosen"); /* (closed, set, opened again: clock_apply) */
+}
+
 int ua_driver_next(void) { return (set_driver >= 0 ? set_driver : 1) && !kd_blocked(); }
 int ua_driver_forced(void) { return driver_env; }
 int ua_driver_blocked(void) { return kd_blocked(); }

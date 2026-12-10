@@ -172,6 +172,39 @@ int main(void)
     char key[160];
     pr_run_key(r + 3, key, sizeof key);
     CHECK(!strcmp(key, "desktop|new|plughw linked|48000|64x3"), "the key (%s)", key);
+    snprintf(r[3].via, sizeof r[3].via, "hub");
+    pr_run_key(r + 3, key, sizeof key);
+    CHECK(!strcmp(key, "desktop@hub|new|plughw linked|48000|64x3"), "the key, connected through a hub (%s)", key);
+    {
+        /* the period ALSA gave: 32 asked, 48 got (the MixPre-6 II) */
+        PrRun g = r[4];
+        g.frames = 32, g.got_frames = 48;
+        CHECK(pr_frames(&g) == 48 && pr_frames(r + 4) == 128, "the period it ran at (%d)", pr_frames(&g));
+        /* a bluebox's own losses: not clean */
+        g.bbm.n = 0;
+        CHECK(pr_clean(&g), "clean without the bluebox's counters");
+        /* an xrun as the streams start (the MCHStreamer's 48 x 3, 30 s): not counted; one later is */
+        g.xruns = 1, g.xruns_start = 1;
+        CHECK(pr_clean(&g), "an xrun at the start alone: clean");
+        g.xruns = 2;
+        CHECK(!pr_clean(&g), "an xrun after the start: not clean");
+        g.xruns = 0, g.xruns_start = 0;
+        /* a debug run (2 s) and the cable check: never the choice */
+        PrRun d[2] = {r[4], r[4]};
+        d[0].debug = 1, d[1].phase = PR_PHASE_CABLE;
+        CHECK(pr_pick(d, 2, -1, 0, 0, NULL) == -1, "a diagnosis and the cable check aren't choices");
+    }
+    {
+        char via[8], line[240];
+        pr_usb_path("1-1.2", "12", "480", "1da0:2188", "USB2.0 Hub", "480", via, sizeof via, line, sizeof line);
+        CHECK(!strcmp(via, "hub") && strstr(line, "1da0:2188") && strstr(line, "translator") && strstr(line, "EHCI"), "through a hub: %s", line);
+        pr_usb_path("2-1", "12", "12", NULL, NULL, NULL, via, sizeof via, line, sizeof line);
+        CHECK(!strcmp(via, "direct") && strstr(line, "OHCI") && !strstr(line, "translator"), "direct: %s", line);
+        pr_usb_path("1-1.1.4", "480", "480", "2109:2822", "USB2.0 Hub", "480", via, sizeof via, line, sizeof line);
+        CHECK(!strcmp(via, "hub") && strstr(line, "2 hubs") && !strstr(line, "translator"), "two hubs, high speed: %s", line);
+        pr_usb_path("usb1", "480", "480", NULL, NULL, NULL, via, sizeof via, line, sizeof line);
+        CHECK(!via[0] && !line[0], "not a device: nothing");
+    }
 
     /* ---- the journal */
     const char *j = "start desktop|new|plughw|48000|128x2\nend desktop|new|plughw|48000|128x2 2\nstart desktop|new|hw: linked|48000|32x2\n"
@@ -186,6 +219,9 @@ int main(void)
         CHECK(h == 2 && !strcmp(hk[0], "desktop|new|hw:|48000|128x2"), "a run stuck in the kernel counts as a freeze (%d)", h);
         CHECK(pr_froze_driver(hk, h, "desktop", 1) && !pr_froze_driver(hk, h, "desktop", 0) && !pr_froze_driver(hk, h, "other", 1),
               "the newer driver froze with desktop; the built-in only at a risky size");
+        char hv[1][160] = {"desktop@direct|new|hw: linked|48000|128x2"};
+        CHECK(pr_froze_driver(hv, 1, "desktop", 1) && !pr_froze_driver(hv, 1, "desktop", 0) && !pr_froze_driver(hv, 1, "desk", 1),
+              "a key with how it's connected: the same card");
     }
     CHECK(pr_journal_unfinished("", keys, 8) == 0 && pr_journal_unfinished(NULL, keys, 8) == 0, "no journal: nothing");
 
@@ -312,6 +348,12 @@ int main(void)
         CHECK(!pr_bbm_sum(&b, &s), "one snapshot: nothing to say");
         pr_bbm_add(&b, z);
         CHECK(pr_bbm_sum(&b, &s) && fabs(s.secs - 2) < 1e-9, "two snapshots, 2 s apart (%f)", s.secs);
+        {
+            PrRun lr;
+            memset(&lr, 0, sizeof lr);
+            lr.state = PR_DONE, lr.frames = 128, lr.periods = 2, lr.bbm = b;
+            CHECK(!pr_clean(&lr), "the bluebox lost packets: not clean, whatever the Brick saw");
+        }
         CHECK(s.out_drops == 1 && s.silent == 3 && s.cap_drop_frames == 10 && s.trims == 2, "losses (%u %u %u %u)", s.out_drops, s.silent, s.cap_drop_frames, s.trims);
         CHECK(fabs(s.mhz - 480) < 1e-6 && fabs(s.load_pct - 10) < 1e-6 && fabs(s.busy_peak_us - 100) < 1e-6 && fabs(s.gap_peak_us - 1000) < 1e-6,
               "the engine: %f MHz, %f %%, %f us, %f us", s.mhz, s.load_pct, s.busy_peak_us, s.gap_peak_us);
@@ -348,6 +390,10 @@ int main(void)
             int be, af, no;
             int k = pr_bbm_order(rt, lost, 100, st, 5, &be, &af, &no);
             CHECK(k == 3 && be == 1 && af == 1 && no == 1, "dropouts against losses: %d (%d before, %d after, %d none)", k, be, af, no);
+            /* and a packet the Brick didn't send at 3.0 s, far from any dropout: a click on its own */
+            for (int i = 0; i < 100; i++) lost[i] += rt[i] >= 3.0 - 1e-9 ? 1 : 0;
+            uint64_t alone = pr_bbm_alone(rt, lost, 100, st, 5);
+            CHECK(alone == 1, "skips away from dropouts: %llu", (unsigned long long)alone);
         }
         memset(&b, 0, sizeof b);
         b.state = -1, snprintf(b.why, sizeof b.why, "none (stalled)");

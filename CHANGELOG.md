@@ -1,5 +1,37 @@
 # Changes
 
+## 0.7.2
+
+**Taking it into an app:** nothing to change.
+
+From both rounds of Probe reports, in the apps:
+
+- **Known interfaces start where their reports found them:** AUTO on the direct path starts at the buffer that ran clean long, and 3 periods are queued where 2 ran dry. The MCHStreamer ADAT gets 64 frames, with 3 periods up to 256. The MixPre-6 II gets 64 frames, 3 periods up to 64. The bluebox gets 128 x 2. The OP-Z gets 128 x 3. What `audio.txt` keeps for an interface (`auto@`, `buffer@`, `periods3@`) and `<APP>_BUFFER` / `<APP>_PERIODS` still win, and AUTO still grows from there. Any other interface starts at 64 x 2, as before.
+- **Interfaces with sub-millisecond packets stay on the built-in driver for now.** These are high-speed interfaces whose packets come more often than every millisecond, such as the MCHStreamer and the MixPre-6 II's USB 2 mode. The newer driver couldn't open them before this release, and its fix hasn't run on a Brick yet. The log says so; `driver@<vendor:product>=new` moves one anyway. The OP-Z, the bluebox and the MixPre's USB 1 mode use 1 ms packets and stay on the newer driver.
+- **The clock source** (`uaclock.h`, header only): an interface with more than one clock runs on the source chosen for it. That is `clock@<vendor:product>=<source>` in `audio.txt`, or the pop-up's new CLOCK row, shown for such an interface; for the MCHStreamer, `internal` or `adat`. It's set before the streams open and after a hot-plug, and checked once they're open: a source that isn't locked (an ADAT clock with nothing on the ADAT input) is logged as an ISSUE and shown (`UA_NOTE_CLOCK`, and NOT LOCKED on the CLOCK row). `ua_clock` and `ua_cycle_clock` are new. Apps that loop over the notes up to `UA_NOTE_REOPEN` miss this one: loop up to the new `UA_NOTE_LAST` instead.
+
+From the first Probe reports (a bluebox through a hub and directly, a MixPre-6 II, an OP-Z):
+
+- The apps take buffers of whole USB packets: 48, 96, 192 frames (and 1.5 times any larger power of two), set by the Probe, in `audio.txt` or on the pop-up's BUFFER row (which now steps AUTO, 32, 48, 64, 96, 128 ...). A USB interface's position moves a packet (48 frames at 48 kHz) at a time: the MixPre-6 II ran 48 x 2 clean for 30 s twice, where 64 x 2 failed both long runs. AUTO grown from a buffer of whole packets stays one (48 -> 96 -> 192). AUTO still starts where it did.
+- PipeWire is asked again, for up to 3 s, when an interface just plugged in isn't in its device list yet (the MixPre-6 II's first probe ran nothing for that).
+- The Probe:
+  - tries 48 x 2, 48 x 3, 96 x 2 and 96 x 3 (at 48 kHz; a packet's frames at other rates) in place of 32, which never started on a high-speed interface (an I/O error after 10 s on the MixPre-6 II; the OP-Z stopped answering and was killed). 32, and 48 on a full-speed interface, only with risky runs allowed;
+  - says the period the interface gave where it isn't the one asked ("32 frames" was 48), and A writes that one;
+  - runs the other driver's best long, the way the apps would run it there, and makes that the choice when it ran clean with at least half a millisecond less (the OP-Z: 19.3 ms on the newer driver against 39.2 on the built-in), A then setting `driver=` for the interface;
+  - "won't start on the newer driver" only when a way never started there, not when one size failed on both drivers;
+  - a run where the bluebox lost packets (its metrics add-on) isn't clean, whatever the Brick saw;
+  - the firmware test names its BEST (either driver), and A can apply it;
+  - says how each interface is connected (directly, or through a hub, which, on which controller; a full-speed interface on a high-speed hub goes through the hub's translator), and keeps it in each run's key: a firmware test is compared only with one connected the same way, and the journal's keys say it too. The bluebox did much better through a hub (the high-speed controller) than directly (the full-speed one);
+  - the host controller's schedule says when the high-speed controller's isn't there, so the full-speed one's isn't taken for it
+- A debug diagnosis run (2 s) and the cable check are never a choice
+- The newer driver (`kmod/snd-usb-audio-bk`, rebuilt), from the second round of reports (the MCHStreamer ADAT, the MixPre-6 II in More channels mode, the bluebox):
+  - opens high-speed interfaces' streams: every open of one failed with `Invalid argument` (a rule of 5.15's that 4.9's ALSA core refused, with no message), so the MCHStreamer and the MixPre-6 II's USB 2 mode only ever ran on the built-in driver. Full-speed interfaces (the bluebox, the OP-Z, the MixPre's USB 1 mode) weren't affected;
+  - a stop whose USB transfers don't come back within a second (the bluebox through a hub, after its stream had stalled) no longer faults the kernel when the stream starts again: those transfers are cancelled first.
+  An app or Probe that already loaded the older module this boot keeps using it: restart the Brick once after updating. The Probe still skips the newer driver for an interface it got stuck on before (the bluebox): Y on the home screen, or `--forget`, tries it again
+- The Probe doesn't count xruns in a run's first half second, the streams settling (the gaps there already weren't): the high-speed interfaces' first start often has one or two and then runs on clean. They're shown ("1 xrun at the start: not counted"; `xruns_start` in the CSV). The MCHStreamer's 48 x 3 and the MixPre-6 II's 48 x 2 (USB 2 mode) failed their long runs on those alone
+- The Probe's "won't start on the newer driver" says the kernel said nothing when it didn't, rather than pointing to messages the report hasn't
+- The bluebox's playback packets it counts as missed are reported as packets the Brick didn't send (the Brick's driver, not the bluebox), and those away from any dropout are counted: each is about 1 ms of silence, a click no xrun shows (`bb_out_missed_alone` in the firmware test's CSV)
+
 ## 0.7.1
 
 **Taking it into an app:** nothing to change.

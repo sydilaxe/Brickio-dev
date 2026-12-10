@@ -45,6 +45,14 @@ int ua_driver_blocked(void) { return 0; }
 void ua_set_driver(int on) { drv_next = on; }
 int ua_wifi_state(void) { return wifi; }
 void ua_wifi(int on) { if (wifi >= 0) wifi = on; }
+static int clocks, clock_cur, clock_valid = 1;
+int ua_clock(char *name, int n, int *valid)
+{
+    if (name && n) snprintf(name, (size_t)n, "%s", clock_cur ? "ADAT" : "Internal");
+    if (valid) *valid = clock_valid;
+    return clocks;
+}
+void ua_cycle_clock(int d) { clock_cur = (clock_cur + (d < 0 ? 1 : d)) % 2; }
 
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
@@ -145,6 +153,16 @@ int main(void)
     draw_at(640, 240, 8, 16); /* a short area: scrolled, still inside */
     CHECK(!outside, "a short area: %d outside", outside);
     CHECK(uap_button(UAP_B) && !uap_is_open(), "B closes");
+    /* an interface with two clock sources (the MCHStreamer): the CLOCK row, after the pairs */
+    clocks = 2, clock_cur = 0, clock_valid = 0;
+    uap_open(1);
+    uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_RIGHT);
+    CHECK(clock_cur == 1, "the clock source cycled (%d)", clock_cur);
+    for (int s = 0; s < 2; s++) {
+        draw_at(s ? 1024 : 640, s ? 768 : 480, s ? 12 : 8, s ? 24 : 16);
+        CHECK(!outside, "with the CLOCK row: %d outside", outside);
+    }
+    uap_open(0);
 
     printf("test_uapanel: %s\n", fails ? "FAILED" : "all good");
     return fails != 0;

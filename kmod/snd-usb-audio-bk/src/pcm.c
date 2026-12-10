@@ -1081,34 +1081,63 @@ static int setup_hw_info(struct snd_pcm_runtime *runtime, struct snd_usb_substre
 	if (err < 0)
 		return err;
 
+	/*
+	 * bk: 4.9's rules take up to three variables they depend on (deps[4],
+	 * with the -1 that ends them; 5.12 made it five). With the period time
+	 * as a fourth, as a high-speed interface's streams have it (packets
+	 * under a millisecond: the MCHStreamer, the MixPre in its USB 2 mode),
+	 * snd_pcm_hw_rule_add refused it with -EINVAL, silently, and every
+	 * open of the stream failed. The same rule a second time, depending on
+	 * the period time alone, is the same thing to 4.9's core: a rule runs
+	 * again whenever any variable it depends on changes, and each of these
+	 * reads every variable it needs itself.
+	 */
 	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
 				  hw_rule_rate, subs,
 				  SNDRV_PCM_HW_PARAM_RATE,
 				  SNDRV_PCM_HW_PARAM_FORMAT,
 				  SNDRV_PCM_HW_PARAM_CHANNELS,
-				  param_period_time_if_needed,
 				  -1);
 	if (err < 0)
 		return err;
+	if (param_period_time_if_needed >= 0) {
+		err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
+					  hw_rule_rate, subs,
+					  param_period_time_if_needed, -1);
+		if (err < 0)
+			return err;
+	}
 
 	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
 				  hw_rule_channels, subs,
 				  SNDRV_PCM_HW_PARAM_CHANNELS,
 				  SNDRV_PCM_HW_PARAM_FORMAT,
 				  SNDRV_PCM_HW_PARAM_RATE,
-				  param_period_time_if_needed,
 				  -1);
 	if (err < 0)
 		return err;
+	if (param_period_time_if_needed >= 0) {
+		err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
+					  hw_rule_channels, subs,
+					  param_period_time_if_needed, -1);
+		if (err < 0)
+			return err;
+	}
 	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_FORMAT,
 				  hw_rule_format, subs,
 				  SNDRV_PCM_HW_PARAM_FORMAT,
 				  SNDRV_PCM_HW_PARAM_RATE,
 				  SNDRV_PCM_HW_PARAM_CHANNELS,
-				  param_period_time_if_needed,
 				  -1);
 	if (err < 0)
 		return err;
+	if (param_period_time_if_needed >= 0) {
+		err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_FORMAT,
+					  hw_rule_format, subs,
+					  param_period_time_if_needed, -1);
+		if (err < 0)
+			return err;
+	}
 	if (param_period_time_if_needed >= 0) {
 		err = snd_pcm_hw_rule_add(runtime, 0,
 					  SNDRV_PCM_HW_PARAM_PERIOD_TIME,

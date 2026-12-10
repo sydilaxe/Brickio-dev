@@ -111,6 +111,9 @@ typedef struct {
     double fb_lo, fb_hi;     /* the feedback it sends, Hz, as sampled */
     /* the dropouts the Brick saw, against when the bluebox lost packets (pr_bbm_order) */
     int drops, lost_before, lost_after, lost_none;
+    /* playback packets the Brick didn't send at least 0.3 s from any dropout (pr_bbm_alone): each one ~1 ms of
+     * silence, a click in a run that may show no xrun at all */
+    long skips_alone;
     char csv[200];           /* every read and every dropout, in time order (the run's timeline), if written */
 } PrBbm;
 /* a raw reply: checked (magic, layout 1, length) and copied into w. 0, or -1 with why */
@@ -134,10 +137,13 @@ int pr_bbm_sum(const PrBbm *b, PrBbmSum *s); /* 0 if there's nothing (fewer than
 uint64_t pr_bbm_lost(const PrBbm *b);
 /* which came first. Reads: n of them, at rt[] (s from the run's start), with the losses so far at each (lost[]).
  * Dropouts the Brick saw: m of them, each from start[] (s); those within 0.3 s of one another are one. Each is:
- * before (the bluebox's losses grew in the 0.3 s before it began: the bluebox, or the USB between, first),
+ * before (the losses grew in the 0.3 s before it began: packets already going missing on the USB, which is
+ * nearly always the Brick's driver not sending or collecting one in time; the bluebox's engine never stalls),
  * after (they grew only in the 0.3 s after: the Brick first, the bluebox starved), or none. Returns the
  * dropouts counted. Reads come a 0.1 s apart: what's said is to that */
 int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *start, int m, int *before, int *after, int *none);
+/* how much a count (v[], at each read) grew between reads with no dropout (start[], m) within 0.3 s of them */
+uint64_t pr_bbm_alone(const double *rt, const uint64_t *v, int n, const double *start, int m);
 /* the report's lines for it (indented 3), nothing if not asked */
 void pr_bbm_text(PrBuf *out, const PrBbm *b);
 
@@ -147,6 +153,7 @@ void pr_bbm_text(PrBuf *out, const PrBbm *b);
 double pr_stream_freq(const char *text, int full_speed, char *fmt, size_t fn);
 
 /* ---------------------------------------------------------------- a run */
+#define PR_PHASE_CABLE 1 /* PrRun.phase of the cable check */
 enum { PR_WAIT, PR_RUNNING, PR_DONE, PR_FAILED, PR_TIMEOUT, PR_HUNG, PR_SKIPPED, PR_FROZE_BEFORE };
 const char *pr_state_name(int st);
 typedef struct {
@@ -163,6 +170,7 @@ typedef struct {
     int prio;                /* the audio thread's real-time priority (as the apps': 80, 90 under the audio mode) */
     int debug;               /* the newer driver's debug messages on during it (a diagnosis of a failed start) */
     int rejected;            /* ran clean, but not when confirmed (run long): no longer a choice */
+    char via[8];             /* (0.7.2) how it's connected: "direct", "hub" ("" not known): part of the run's key */
     /* what happened (the run's own process, live) */
     volatile int state;
     char err[240];
@@ -189,6 +197,9 @@ typedef struct {
     char fb_fmt[16];         /* the feedback's format, as the driver read it: "10.14" */
     double ppm;              /* the frames the callbacks got against the Brick's clock: the interface's clock, ppm (0: not known) */
     double ppm_secs;         /* over how long */
+    unsigned xruns_start;    /* of xruns, those in the first half second (the streams settling, as for the gaps): the
+                              * high-speed interfaces' first start often has one (the MCHStreamer, the MixPre-6 II's
+                              * USB 2 mode), and the run goes on as if it hadn't: not counted against it */
     int nev;                 /* dropouts and stalls, in time order (up to PR_EVENTS kept) */
     unsigned nev_all;
     float ev_t[32], ev_ms[32]; /* when (s from the start), and how long the gap was (ms; 0 for an xrun seen by count) */
@@ -200,10 +211,14 @@ typedef struct {
     PrBbm bbm;               /* a bluebox's own counters, read every 100 ms (with its metrics add-on) */
 } PrRun;
 #define PR_EVENTS 32
-/* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2" */
+/* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:
+ * "desktop@hub|new|..." (a hub and a direct connection are different paths: never compared as one) */
 void pr_run_key(const PrRun *r, char *out, size_t n);
-/* ran clean: started, no xrun, every period in (to 0.2 %), and with a loop, most clicks found */
+/* ran clean: started, no xrun past the first half second, every period in (to 0.2 %), with a loop most clicks found, and (a bluebox with its
+ * metrics add-on) nothing lost on the bluebox's side either */
 int pr_clean(const PrRun *r);
+/* the period it ran at: the one ALSA gave (got_frames) where it differs from the one asked */
+int pr_frames(const PrRun *r);
 /* the latency it's judged by, ms: the measured round trip with a loop, else the estimate */
 double pr_score(const PrRun *r);
 /* of runs[0..n) with the given driver (-1 any), way (0 any) and rate (0 any): the best clean one (the least latency; on a
@@ -217,6 +232,14 @@ int pr_events_period(const PrRun *r, double *period, double *mean_gap);
 /* the fixed delay: the measured round trip less what the host's buffers held, over the clean measured runs of
  * runs[0..n) on driver (-1 any): the median and range, ms. The number of runs it's from (0: none) */
 int pr_fixed_delay(const PrRun *runs, int n, int driver, double *med, double *mn, double *mx);
+
+/* ---------------------------------------------------------------- how it's connected (0.7.2) */
+/* from the USB device's sysfs name ("1-1.2": bus 1, a hub's port 2 on the root port 1), its speed and its root
+ * hub's ("12", "480"), and the hub it's on (its "vvvv:pppp" and product, its speed; NULL when on a root port):
+ * via "direct" or "hub", and a line saying so ("through the hub 1da0:2188 'USB2.0 Hub' (high speed): its full-speed
+ * packets go through the hub's translator, on the high-speed controller") */
+void pr_usb_path(const char *devname, const char *speed, const char *root_speed, const char *hub_id, const char *hub_name,
+                 const char *hub_speed, char *via, size_t vn, char *line, size_t ln);
 
 /* ---------------------------------------------------------------- the journal */
 /* the lines: "start <key>" before a run, "end <key> <state>" after. Given the journal's text, the keys started

@@ -368,7 +368,8 @@ struct PrEngine {
     float loop_thr;
     double loop_ms;
     int app_way[2], base_rate, hung, confirms;
-    int long_hw; /* the newer driver's hw: (low-latency) best: its long run asked */
+    int long_hw; /* the other driver's best, the way the apps would run it there: its long run asked */
+    int drv_switch; /* 1: the choice is on the other driver (it ran clean long, with less latency): A writes driver= */
     char label[96]; /* the firmware's name (firmware.txt), for the firmware test */
     int add_debug; /* the next add(): a run with the driver's debug messages on (a key of its own) */
     int first; /* this card's first run: the runs before it are another card's */
@@ -385,6 +386,7 @@ static void card_line(PrBuf *b, const PrCard *c)
               !c->usb ? "not USB" : c->full_speed ? "full speed (USB 1.1: a packet every millisecond)" : !strcmp(c->speed, "480") ? "high speed (USB 2)" : c->speed,
               c->driver >= 0 ? ", " : "", c->driver == 1 ? "on the newer driver" : c->driver == 0 ? "on the built-in driver" : "", c->has_play ? ", output" : "",
               c->has_cap ? ", input" : "", c->ch_out, c->ch_in);
+    if (*c->path) pr_printf(b, "  %s\n", c->path);
 }
 
 static const char *phase_name(const PrEngine *e, int ph)
@@ -688,6 +690,28 @@ static void usb_more(PrEngine *e)
     if (moved) usb_wait_cards(cards);
 }
 
+/* how the card is connected: directly, or through a hub (and which), on which controller (pr_usb_path) */
+static void usb_path(PrCard *c)
+{
+    const char *dev = strrchr(c->usbdir, '/');
+    dev = dev ? dev + 1 : c->usbdir;
+    char p[PATH_MAX + 64], rs[16] = "", hid[24] = "", hname[96] = "", hs[16] = "", v[8] = "", pp[8] = "";
+    int bus = atoi(dev);
+    snprintf(p, sizeof p, "/sys/bus/usb/devices/usb%d/speed", bus);
+    read_line(p, rs, sizeof rs);
+    const char *dot = strrchr(dev, '.');
+    if (dot) {
+        char hub[64];
+        snprintf(hub, sizeof hub, "%.*s", (int)(dot - dev), dev);
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idVendor", hub), read_line(p, v, sizeof v);
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idProduct", hub), read_line(p, pp, sizeof pp);
+        if (*v) snprintf(hid, sizeof hid, "%s:%s", v, pp);
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/product", hub), read_line(p, hname, sizeof hname);
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/speed", hub), read_line(p, hs, sizeof hs);
+    }
+    pr_usb_path(dev, c->speed, rs, dot ? hid : NULL, dot ? hname : NULL, dot ? hs : NULL, c->via, sizeof c->via, c->path, sizeof c->path);
+}
+
 int pr_inventory(PrEngine *e)
 {
     usb_more(e);
@@ -734,6 +758,7 @@ int pr_inventory(PrEngine *e)
         c->full_speed = !strcmp(c->speed, "12") || !strcmp(c->speed, "1.5");
         snprintf(p, sizeof p, "%s/product", c->usbdir);
         read_line(p, c->product, sizeof c->product);
+        usb_path(c);
         c->driver = card_driver(c->num);
         uad_key(c->num, c->key, sizeof c->key);
         {
@@ -864,6 +889,7 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     memset(r, 0, sizeof *r);
     snprintf(r->card, sizeof r->card, "%s", c->id);
     r->cardnum = c->num, r->driver = e->drv_now < 0 ? 0 : e->drv_now;
+    snprintf(r->via, sizeof r->via, "%s", c->via);
     r->way = way, r->rate = rate, r->frames = frames, r->periods = periods, r->secs = s, r->phase = phase;
     r->ch_in = c->ch_in, r->ch_out = c->ch_out, r->pcm_in = c->pcm_in, r->pcm_out = c->pcm_out;
     if (c->num >= 0) { /* this rate's own (ADAT: 8 at 48 kHz, 4 at 96), and the PCM device that has them */
@@ -1161,14 +1187,56 @@ static void fw_prep(void)
     }
 }
 
+/* the period sizes to try, from top down: the powers of two, and a USB packet's frames and two packets' (48 and 96
+ * at 48 kHz: a USB interface's position moves a packet at a time, and a period of whole packets ends on one. The
+ * MixPre-6 II ran 48 x 2 clean where 64 x 2 didn't). 32 only with risky runs allowed (below a packet: it never
+ * started on a high-speed interface, and can freeze the Brick on a full-speed one) */
+static int sizes(const PrEngine *e, int R, int top, int *F)
+{
+    /* (a packet's frames: 48 at 48 kHz. dx_packet_frames is the power of two above, the least a full-speed
+     * interface is run at: there, 48 is a risky run, only when allowed) */
+    int pk = (R + 999) / 1000, n = 0;
+    const PrCard *c = e->ci < e->ncards ? e->cards + e->ci : NULL;
+    int fs = c && c->full_speed;
+    static const int P2[] = {512, 256, 128, 64};
+    for (int i = 0; i < 4; i++) {
+        if (P2[i] > top) continue;
+        F[n++] = P2[i];
+        if (i < 3 && pk * 2 < P2[i] && pk * 2 > P2[i + 1] && pk * 2 <= top) F[n++] = pk * 2;
+    }
+    if (pk < 64 && (!fs || e->o.risky)) F[n++] = pk;
+    if (e->o.risky && pk > 32) F[n++] = 32;
+    return n;
+}
+
 /* hw: unlinked, where it starts and the apps' way is another: the low-latency playback candidate on the newer
  * driver (writei, no plug layer), its sizes too */
 static void hw_sizes(PrEngine *e, int w, int R, int s, int phase)
 {
     if (w == DX_WAY_HW || !ways_started(e, e->drv_now, DX_WAY_HW)) return;
-    static const int F[] = {128, 64, 32};
-    for (int i = 0; i < 3; i++)
+    int F[8], nf = sizes(e, R, 128, F);
+    for (int i = 0; i < nf; i++)
         for (int p = 2; p <= 3; p++) add(e, DX_WAY_HW, R, F[i], p, s, phase);
+}
+
+/* the other driver's long run, clean and with less latency (half a ms or more) than the apps' driver's choice, or
+ * clean where nothing on the apps' driver was: the choice instead */
+static void other_choice(PrEngine *e)
+{
+    PrCard *c = card(e);
+    if (!c || e->o.firmware) return;
+    int best = -1;
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        if (r->phase != S_CONFIRM || r->driver == e->drv_app || strcmp(r->card, c->id) || !pr_clean(r)) continue;
+        if (best < 0 || pr_score(r) < pr_score(e->runs + best)) best = i;
+    }
+    if (best < 0) return;
+    if (e->choice >= 0 && pr_score(e->runs + best) + 0.5 >= pr_score(e->runs + e->choice)) return;
+    const PrRun *b = e->runs + best;
+    int sf;
+    pick(e, b->driver, b->way, b->rate, &sf);
+    e->choice = best, e->safer = sf, e->drv_switch = 1;
 }
 
 /* ---------------------------------------------------------------- planning: each stage's runs */
@@ -1188,7 +1256,7 @@ static void plan(PrEngine *e)
             e->base_rate = c->rate_ok[1] || c->num < 0 ? 48000 : c->rate_ok[0] ? 44100 : 48000;
             e->drv_app = e->drv_now = c->driver < 0 ? 0 : c->driver;
             e->loop = 0, e->loop_thr = 0.02f, e->loop_ms = 0, e->confirms = 0, e->choice = e->safer = -1;
-            e->first = e->nruns, e->long_hw = 0;
+            e->first = e->nruns, e->long_hw = 0, e->drv_switch = 0;
             pr_free(&e->notes);
             if (e->o.firmware) fw_prep();
             if (!c->has_play || !c->has_cap) { /* (a MIDI-only interface, or one way only): no duplex to run */
@@ -1258,8 +1326,7 @@ static void plan(PrEngine *e)
         case S_SIZES: {
             int w = e->app_way[e->drv_now] = app_way(e, e->drv_now);
             if (!w) continue; /* no way starts: the apps use two streams; nothing more to try */
-            static const int FQ[] = {256, 128, 64, 32}, FF[] = {512, 256, 128, 64, 32};
-            const int *F = e->o.quick ? FQ : FF, nf = e->o.quick ? 4 : 5;
+            int F[8], nf = sizes(e, R, e->o.quick ? 256 : 512, F);
             int n0 = e->nruns;
             for (int i = 0; i < nf; i++)
                 for (int p = 2; p <= 3; p++) add(e, w, R, F[i], p, s, S_SIZES);
@@ -1311,18 +1378,17 @@ static void plan(PrEngine *e)
             if (diag(e, S_DRV_RUNS, S_DRV_RUNS)) { e->stage = S_DRV_RUNS; return; }
             int w = e->app_way[e->drv_now] = app_way(e, e->drv_now);
             if (w) {
-                static const int FQ[] = {128, 64, 32}, FF[] = {256, 128, 64, 32};
-                const int *F = e->o.quick ? FQ : FF, nf = e->o.quick ? 3 : 4;
+                int F[8], nf = sizes(e, R, e->o.quick ? 128 : 256, F);
                 for (int i = 0; i < nf; i++)
                     for (int p = 2; p <= 3; p++) add(e, w, R, F[i], p, s, S_DRV_RUNS);
             }
             hw_sizes(e, w, R, s, S_DRV_RUNS);
             if (e->nruns > n0) { e->stage = S_DRV_RUNS; return; }
-            /* the newer driver's low-latency way (hw: unlinked, writei): its best clean size, as long as the
-             * confirmation (on this driver: the apps' choice is confirmed on theirs after) */
-            if (e->drv_now == 1 && !e->long_hw) {
+            /* the other driver's best, the way the apps would run it there (driver= in their audio.txt), as long as
+             * the confirmation: a choice too, if it beats the apps' driver (S_REPORT) */
+            if (!e->long_hw) {
                 e->long_hw = 1;
-                int b = pick(e, 1, DX_WAY_HW, R, NULL);
+                int b = pick(e, e->drv_now, e->app_way[e->drv_now], R, NULL);
                 if (b >= 0) {
                     PrRun want = e->runs[b];
                     if (add(e, want.way, want.rate, want.frames, want.periods, e->o.secs > 0 ? e->o.secs * 3 : e->o.quick ? 30 : 90, S_CONFIRM)) {
@@ -1337,7 +1403,13 @@ static void plan(PrEngine *e)
             if (!set_driver(e, e->drv_app)) pr_printf(&e->notes, "Couldn't move %s back to its driver: restart the Brick before using it.\n", c->id);
             continue;
         case S_CONFIRM: {
-            if (e->hung || e->o.firmware) continue;
+            if (e->hung) continue;
+            if (e->o.firmware) { /* its runs are long already: the best clean one of them, either driver */
+                int sf;
+                e->choice = pick(e, -1, 0, R, &sf), e->safer = sf;
+                if (e->choice >= 0) e->drv_switch = e->runs[e->choice].driver != e->drv_app;
+                continue;
+            }
             if (e->drv_now != e->drv_app) set_driver(e, e->drv_app);
             int w = e->app_way[e->drv_app];
             int sf, b;
@@ -1364,6 +1436,7 @@ static void plan(PrEngine *e)
             continue;
         }
         case S_REPORT:
+            other_choice(e);
             /* (stuck: a driver change would wait on the stuck device for ever: left as it is till a restart) */
             if (e->drv_now != e->drv_app && !e->hung) set_driver(e, e->drv_app);
             if (e->hung)
@@ -1409,8 +1482,10 @@ static void run_line(PrBuf *b, const PrRun *r)
     if (r->loop && r->found) pr_printf(b, "round trip %5.1f ms (%.1f-%.1f, %d/%d)", r->lat_med, r->lat_min, r->lat_max, r->found, r->sent);
     else if (r->loop) pr_printf(b, "round trip: no click back (%d sent)", r->sent);
     else pr_printf(b, "held ~%5.1f ms", r->est_ms);
-    pr_printf(b, "  %s%s%s%s\n", r->got_frames && r->got_frames != r->frames ? "(ran at other frames) " : "", r->lowlat == 1 ? "low-latency ON " : "",
+    pr_printf(b, "  %s%s%s%s", r->got_frames && r->got_frames != r->frames ? "(ran at other frames) " : "", r->lowlat == 1 ? "low-latency ON " : "",
               r->rejected ? "(failed when run long) " : "", pr_clean(r) ? "clean" : "NOT clean");
+    if (r->xruns_start) pr_printf(b, " (%u xrun%s at the start: not counted)", r->xruns_start, r->xruns_start == 1 ? "" : "s");
+    pr_printf(b, "\n");
 }
 
 /* the interface's own side of a run, for the report: its feedback, its clock, its stalls, its packets */
@@ -1453,23 +1528,38 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
 {
     char path[700];
     snprintf(path, sizeof path, "%s/%s-fwsum-%s.csv", rd, card, day);
-    /* the last firmware test before this one: the newest <card>-fwsum-*.csv */
-    char prev[512] = "", pre[64];
+    /* the last firmware test before this one connected the same way: the newest <card>-fwsum-*.csv with runs of
+     * <card>@<via> (a hub and a direct connection are different paths; a test before 0.7.2 has no @: not compared) */
+    char prev[512] = "", pre[64], want_card[64];
+    const PrCard *pc = NULL;
+    for (int i = 0; i < e->ncards; i++)
+        if (!strcmp(e->cards[i].id, card)) pc = e->cards + i;
     snprintf(pre, sizeof pre, "%s-fwsum-", card);
+    snprintf(want_card, sizeof want_card, "\n%s%s%s|", card, pc && *pc->via ? "@" : "", pc ? pc->via : "");
+    static char old[32768];
+    old[0] = 0;
+    char cand[16][256];
+    int nc = 0;
     DIR *d = opendir(rd);
     struct dirent *de;
     while (d && (de = readdir(d))) {
         size_t l = strlen(de->d_name);
-        if (strncmp(de->d_name, pre, strlen(pre)) || l < 4 || strcmp(de->d_name + l - 4, ".csv")) continue;
-        if (strcmp(de->d_name, strrchr(path, '/') + 1) < 0 && strcmp(de->d_name, prev) > 0) snprintf(prev, sizeof prev, "%s", de->d_name);
+        if (strncmp(de->d_name, pre, strlen(pre)) || l < 4 || l >= 256 || strcmp(de->d_name + l - 4, ".csv")) continue;
+        if (strcmp(de->d_name, strrchr(path, '/') + 1) >= 0) continue;
+        /* (kept: the 16 newest, newest first) */
+        int at = nc;
+        while (at > 0 && strcmp(de->d_name, cand[at - 1]) > 0) at--;
+        if (at >= 16) continue;
+        if (nc < 16) nc++;
+        memmove(cand[at + 1], cand[at], (size_t)(nc - 1 - at) * sizeof cand[0]);
+        snprintf(cand[at], sizeof cand[at], "%s", de->d_name);
     }
     if (d) closedir(d);
-    static char old[32768];
-    old[0] = 0;
-    if (*prev) {
+    for (int i = 0; i < nc && !*prev; i++) {
         char pp[1000];
-        snprintf(pp, sizeof pp, "%s/%s", rd, prev);
-        if (read_text(pp, old, sizeof old) < 0) old[0] = 0;
+        snprintf(pp, sizeof pp, "%.400s/%.255s", rd, cand[i]);
+        if (read_text(pp, old, sizeof old) > 0 && strstr(old, want_card)) snprintf(prev, sizeof prev, "%.255s", cand[i]);
+        else old[0] = 0;
     }
     char oldlabel[96] = "";
     if (*old) {
@@ -1477,7 +1567,7 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         if (l && sscanf(l + 1, "%*[^,],%95[^,]", oldlabel) != 1) oldlabel[0] = 0;
     }
     FILE *f = fopen(path, "w");
-    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors,bb_out_drops,bb_out_missed,bb_silent,bb_cap_drop_frames,bb_cap_missed,bb_fb_missed,bb_play_min,bb_load_pct,bb_busy_peak_us\n");
+    if (f) fprintf(f, "key,firmware,state,xruns,gap_max_ms,lat_med,lat_min,lat_max,fb_mean,fb_sd,ppm,stalls,stall_every_s,usb_errors,bb_out_drops,bb_out_missed,bb_silent,bb_cap_drop_frames,bb_cap_missed,bb_fb_missed,bb_play_min,bb_load_pct,bb_busy_peak_us,bb_out_missed_alone\n");
     pr_printf(s, "\nThe firmware test%s%s%s:\n", *e->label ? " of \"" : "", e->label, *e->label ? "\"" : "");
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
@@ -1492,8 +1582,8 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
         if (f) {
             fprintf(f, "%s%s,%s,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.4f,%.1f,%u,%.2f,%u", key, r->debug ? " debug" : "", *e->label ? e->label : "-", pr_state_name(r->state),
                     r->xruns, r->gap_max_ms, r->lat_med, r->lat_min, r->lat_max, r->fb_mean, r->fb_sd, r->ppm, r->nev_all, per, ue);
-            if (bb) fprintf(f, ",%u,%u,%u,%u,%u,%u,%d,%.2f,%.0f\n", bs.out_drops, bs.out_missed, bs.silent, bs.cap_drop_frames, bs.cap_missed, bs.fb_missed, bs.play_min, bs.load_pct, bs.busy_peak_us);
-            else fprintf(f, ",,,,,,,,,\n");
+            if (bb) fprintf(f, ",%u,%u,%u,%u,%u,%u,%d,%.2f,%.0f,%ld\n", bs.out_drops, bs.out_missed, bs.silent, bs.cap_drop_frames, bs.cap_missed, bs.fb_missed, bs.play_min, bs.load_pct, bs.busy_peak_us, r->bbm.skips_alone);
+            else fprintf(f, ",,,,,,,,,,\n");
         }
         pr_printf(s, "  %-8s %-12s %3dx%d: ", r->driver ? "newer" : "built-in", dx_way_name(r->way), r->frames, r->periods);
         if (r->state != PR_DONE) pr_printf(s, "%s", pr_state_name(r->state));
@@ -1506,9 +1596,15 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
             if (ue) pr_printf(s, ", %u USB errors", ue);
             if (bb) {
                 unsigned lost = bs.out_drops + bs.out_missed + bs.silent + bs.cap_drop_frames + bs.cap_missed + bs.fb_missed;
-                pr_printf(s, ", bluebox %s, load %.0f %%", lost ? "LOST" : "nothing lost", bs.load_pct);
-                if (lost) pr_printf(s, " (out %u dropped %u missed %u silent, in %u frames dropped %u missed, feedback %u missed)", bs.out_drops, bs.out_missed, bs.silent,
-                                    bs.cap_drop_frames, bs.cap_missed, bs.fb_missed);
+                if (!lost) pr_printf(s, ", bluebox nothing lost");
+                else {
+                    pr_printf(s, ", bluebox: %u packets the Brick didn't send, %u blocks silent", bs.out_missed, bs.silent);
+                    if (r->bbm.skips_alone > 0) pr_printf(s, " (%ld clicks away from any dropout)", r->bbm.skips_alone);
+                    if (bs.out_drops + bs.cap_drop_frames + bs.cap_missed + bs.fb_missed)
+                        pr_printf(s, "; out %u dropped (ring full), in %u frames dropped %u not collected, feedback %u not collected", bs.out_drops,
+                                  bs.cap_drop_frames, bs.cap_missed, bs.fb_missed);
+                }
+                pr_printf(s, ", load %.0f %%", bs.load_pct);
             }
         }
         /* against the last test */
@@ -1538,7 +1634,7 @@ static void fw_table(PrEngine *e, PrBuf *s, const char *rd, const char *card, co
     if (f) fclose(f);
     if (*prev) pr_printf(s, "Compared with %s%s%s%s.\n", prev, *oldlabel && strcmp(oldlabel, "-") ? " (firmware \"" : "", strcmp(oldlabel, "-") ? oldlabel : "",
                          *oldlabel && strcmp(oldlabel, "-") ? "\")" : "");
-    else pr_printf(s, "No firmware test before this one to compare with: this one is the baseline.\n");
+    else pr_printf(s, "No firmware test before this one, connected this way (%s), to compare with: this one is the baseline.\n", pc && *pc->via ? pc->via : "?");
     if (!*e->label) pr_printf(s, "(Name the firmware in firmware.txt beside the app, so the next test can say which it was.)\n");
 }
 
@@ -1564,6 +1660,7 @@ static void write_report(PrEngine *e)
     pr_free(&e->summary);
     PrBuf *s = &e->summary;
     pr_printf(s, "%s (%s)\n", c->name, c->id);
+    if (*c->path) pr_printf(s, "%s\n", c->path);
     if (c->full_speed) pr_printf(s, "Full-speed USB (1.1): the smallest safe buffer is %d frames at %d Hz.\n", dx_packet_frames((unsigned)e->base_rate), e->base_rate);
     if (c->sum.out_implicit) pr_printf(s, "Its output is clocked by its input (implicit feedback).\n");
     if (e->notes.s) pr_printf(s, "%s", e->notes.s);
@@ -1571,34 +1668,50 @@ static void write_report(PrEngine *e)
     if (e->o.firmware) w = -1; /* (no search for the apps' way in the firmware test) */
     if (!w && c->has_play) pr_printf(s, "No way of running it as one duplex stream started: the apps use two streams (a cushion more).\n");
     else if (w > 0) pr_printf(s, "The apps run it as %s on the %s driver.\n", dx_way_name(w), e->drv_app ? "newer" : "built-in");
-    int hwfail = 0, lowlat = 0;
-    char hwerr[240] = "";
-    for (int i = 0; i < e->nruns; i++) {
-        const PrRun *r = e->runs + i;
-        if (!strcmp(r->card, c->id) && (r->phase == S_WAYS || r->phase == S_DRV_RUNS) && (r->way == DX_WAY_HW || r->way == DX_WAY_HW_LINKED) &&
-            r->state == PR_FAILED && r->driver == 1)
-            hwfail = 1, snprintf(hwerr, sizeof hwerr, "%s", r->err);
-        if (!strcmp(r->card, c->id) && r->driver == 1 && r->lowlat && r->state == PR_DONE) lowlat = 1;
+    /* hw: (linked or not) that never started on the newer driver: a failure at one size (32 x 3 below what the
+     * interface takes, on either driver) isn't "won't start" */
+    for (int wi = 0; wi < 2; wi++) {
+        int way = wi ? DX_WAY_HW : DX_WAY_HW_LINKED, failed = 0, started = 0, other = 0;
+        char err[240] = "";
+        int said = 0; /* lines from the kernel in any of those runs */
+        for (int i = e->first; i < e->nruns; i++) {
+            const PrRun *r = e->runs + i;
+            if (strcmp(r->card, c->id) || r->driver != 1) continue;
+            if (r->way == way && r->state == PR_DONE) started = 1;
+            if (r->way == way && r->state == PR_FAILED) said += r->kmsg_lines;
+            if (r->way == way && r->state == PR_FAILED && !*err) failed = 1, snprintf(err, sizeof err, "%s", r->err);
+            if (r->way == (wi ? DX_WAY_HW_LINKED : DX_WAY_HW) && r->state == PR_DONE) other = 1;
+        }
+        if (failed && !started)
+            pr_printf(s, "%s won't start on the newer driver (%s)%s. %s\n", dx_way_name(way), err,
+                      other ? (wi ? "; hw: linked runs" : "; hw: unlinked runs") : "",
+                      said ? "The kernel's messages are in the report." : "The kernel said nothing (a refusal of the driver's own, not the interface's).");
     }
-    if (hwfail)
-        pr_printf(s, "hw:%s won't start on the newer driver (%s)%s. The kernel's messages are in the report.\n", lowlat ? " linked" : "", hwerr,
-                  lowlat ? "; hw: unlinked runs with low-latency playback" : ": no low-latency playback");
     if (e->loop) pr_printf(s, "A cable loop was found: latencies are measured.\n");
     else if (!e->o.quiet && c->has_cap) pr_printf(s, "No cable loop found: latencies are estimates. A cable from output 1 to input 1 measures them.\n");
     if (e->choice >= 0) {
         const PrRun *r = e->runs + e->choice, *sf = e->safer >= 0 ? e->runs + e->safer : r;
-        pr_printf(s, "BEST: %d frames, %d periods (%s), %s: %.1f ms round trip%s, clean over %d s.\n", r->frames, r->periods, dx_way_name(r->way),
+        pr_printf(s, "BEST: %d frames, %d periods (%s), %s: %.1f ms round trip%s, clean over %d s.", pr_frames(r), r->periods, dx_way_name(r->way),
                   r->driver ? "newer driver" : "built-in driver", pr_score(r), r->loop && r->found ? "" : " (estimated)", r->secs);
-        if (sf != r) pr_printf(s, "SAFER: %d frames, %d periods: %.1f ms.\n", sf->frames, sf->periods, pr_score(sf));
+        if (pr_frames(r) != r->frames) pr_printf(s, " (%d asked: the interface gave %d)", r->frames, pr_frames(r));
+        pr_printf(s, "\n");
+        if (sf != r) pr_printf(s, "SAFER: %d frames, %d periods: %.1f ms.\n", pr_frames(sf), sf->periods, pr_score(sf));
+        if (e->drv_switch && !e->o.firmware) {
+            int sf2, a = pick(e, e->drv_app, e->app_way[e->drv_app], e->base_rate, &sf2);
+            pr_printf(s, "That's on the %s driver, not the one it's on: it ran clean as long", r->driver ? "newer" : "built-in");
+            if (a >= 0) pr_printf(s, ", with %.1f ms less than the %s driver's best (%.1f ms)", pr_score(e->runs + a) - pr_score(r), e->drv_app ? "newer" : "built-in",
+                                  pr_score(e->runs + a));
+            pr_printf(s, ". A sets driver=%s for it in the apps.\n", r->driver ? "new" : "built-in");
+        }
     } else if (w > 0) pr_printf(s, "No setting ran clean long enough to recommend.\n");
     /* the other driver */
-    for (int d = 0; d < 2; d++) {
-        if (d == e->drv_app) continue;
+    for (int d = 0; d < 2 && !e->o.firmware; d++) {
+        if (e->choice >= 0 ? d == e->runs[e->choice].driver : d == e->drv_app) continue;
         int sf2, bo = pick(e, d, 0, e->base_rate, &sf2);
         if (bo >= 0 && e->choice >= 0) {
             double a = pr_score(e->runs + e->choice), o2 = pr_score(e->runs + bo);
-            pr_printf(s, "The %s driver: best %d x %d (%s), %.1f ms%s.\n", d ? "newer" : "built-in", e->runs[bo].frames, e->runs[bo].periods,
-                      dx_way_name(e->runs[bo].way), o2, o2 + 0.5 < a ? ": LOWER, worth a longer test (set driver= in the apps)" : "");
+            pr_printf(s, "The %s driver: best %d x %d (%s), %.1f ms%s.\n", d ? "newer" : "built-in", pr_frames(e->runs + bo), e->runs[bo].periods,
+                      dx_way_name(e->runs[bo].way), o2, o2 + 0.5 < a ? ": LOWER, but it didn't run clean long (or wasn't run long): not the choice" : "");
         }
     }
     /* the delay that isn't the host's buffers: the drivers' USB queues, the interface's own buffering and converters */
@@ -1630,10 +1743,11 @@ static void write_report(PrEngine *e)
                   r->frames, r->periods, chs, r->secs, r->debug ? ", the driver's debug messages on" : "");
         pr_printf(&b, "   %s%s%s\n", pr_state_name(r->state), *r->err ? ": " : "", r->err);
         if (r->state == PR_DONE)
-            pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns, %u late, longest gap %.2f ms\n"
+            pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns%s, %u late, longest gap %.2f ms\n"
                           "   holds %d out + %d in (%.1f ms with a period); input noise %.4f, click back at %.3f; %s\n",
                       r->got_frames, r->native ? ", the interface's own format" : ", float through ALSA's plug", r->linked ? ", linked" : "",
-                      r->resampling ? ", rate converted by ALSA" : "", r->open_ms, r->stop_ms, r->periods_done, r->periods_expected, r->xruns, r->late,
+                      r->resampling ? ", rate converted by ALSA" : "", r->open_ms, r->stop_ms, r->periods_done, r->periods_expected, r->xruns,
+                      r->xruns_start ? (r->xruns_start == r->xruns ? " (at the start)" : " (some at the start)") : "", r->late,
                       r->gap_max_ms, r->held_out, r->held_in, r->est_ms, r->noise, r->peak, r->lowlat_why);
         if (r->state == PR_DONE) run_firmware(&b, r);
         if (r->sd_ok)
@@ -1655,14 +1769,14 @@ static void write_report(PrEngine *e)
     snprintf(csv, sizeof csv, "%s/%s-%s%s.csv", rd, c->id, e->o.firmware ? "fw-" : "", day);
     if ((f = fopen(csv, "w"))) {
         fprintf(f, "phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean,"
-                   "fb_mean,fb_sd,fb_min,fb_max,ppm,stalls\n");
+                   "fb_mean,fb_sd,fb_min,fb_max,ppm,stalls,xruns_start\n");
         for (int i = 0; i < e->nruns; i++) {
             const PrRun *r = e->runs + i;
             if (strcmp(r->card, c->id)) continue;
-            fprintf(f, "%s,%s,%s,%d,%d,%d,%d,%s,%.0f,%u,%u,%.2f,%d,%d,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%.3f,%.4f,%.3f,%.3f,%.1f,%u\n",
+            fprintf(f, "%s,%s,%s,%d,%d,%d,%d,%s,%.0f,%u,%u,%.2f,%d,%d,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%.3f,%.4f,%.3f,%.3f,%.1f,%u,%u\n",
                     phase_name(e, r->phase), r->driver ? "newer" : "built-in", dx_way_name(r->way), r->rate, r->frames, r->periods, r->secs,
                     pr_state_name(r->state), r->open_ms, r->xruns, r->late, r->gap_max_ms, r->held_out, r->held_in, r->est_ms, r->sent, r->found,
-                    r->lat_min, r->lat_med, r->lat_max, r->lowlat, pr_clean(r), r->fb_mean, r->fb_sd, r->fb_min, r->fb_max, r->ppm, r->nev_all);
+                    r->lat_min, r->lat_med, r->lat_max, r->lowlat, pr_clean(r), r->fb_mean, r->fb_sd, r->fb_min, r->fb_max, r->ppm, r->nev_all, r->xruns_start);
         }
         fclose(f);
     }
@@ -1731,7 +1845,7 @@ int pr_choice(const PrEngine *e, char *cardid, int n, int *frames, int *periods,
     if (e->choice < 0) return -1;
     const PrRun *r = e->runs + e->choice;
     snprintf(cardid, (size_t)n, "%s", r->card);
-    *frames = r->frames, *periods = r->periods, *driver = r->driver;
+    *frames = pr_frames(r), *periods = r->periods, *driver = r->driver;
     return 0;
 }
 
@@ -1896,10 +2010,12 @@ static void sched_snapshot(void)
 {
     static const char *const W[] = {"/sys/kernel/debug/usb/ehci", "/sys/kernel/debug/usb/ohci"};
     static const char *const F[] = {"bandwidth", "periodic"};
+    static const char *const NAME[] = {"high-speed (EHCI)", "full-speed (OHCI)"};
     size_t w = 0;
     for (int i = 0; i < 2; i++) {
         DIR *d = opendir(W[i]);
         struct dirent *de;
+        size_t w0 = w;
         while (d && (de = readdir(d))) {
             if (de->d_name[0] == '.') continue;
             for (int f = 0; f < 2; f++) {
@@ -1912,8 +2028,11 @@ static void sched_snapshot(void)
             }
         }
         if (d) closedir(d);
+        if (w == w0 && w < sizeof me->sched) { /* (the Brick's EHCI has none: say so, so the other's isn't taken for it) */
+            int k = snprintf(me->sched + w, sizeof me->sched - w, "(the %s controller's schedule isn't in debugfs)\n", NAME[i]);
+            if (k > 0) w += (size_t)k < sizeof me->sched - w ? (size_t)k : sizeof me->sched - w - 1;
+        }
     }
-    if (!w) snprintf(me->sched, sizeof me->sched, "(no host controller schedule in debugfs)\n");
 }
 
 /* a bluebox with the metrics add-on: its counters, through usbfs (a device request: no interface claimed, the
@@ -1993,6 +2112,9 @@ static void bbm_finish(void)
         /* a gap is seen at its end: it began its length before. An xrun is seen at the next 0.1 s look */
         for (int i = 0; i < m; i++) st[i] = all_ev_k[i] == 'g' ? all_ev_t[i] - all_ev_ms[i] / 1000.0 : all_ev_t[i] - 0.1;
         me->bbm.drops = pr_bbm_order(rt, lost, n, st, m, &me->bbm.lost_before, &me->bbm.lost_after, &me->bbm.lost_none);
+        /* the playback packets it didn't send, away from any dropout: the clicks no xrun shows */
+        for (int i = 0; i < n; i++) lost[i] = bb_rows[i].out_missed;
+        me->bbm.skips_alone = (long)pr_bbm_alone(rt, lost, n, st, m);
     }
     FILE *f = n && *me->bbm.csv ? fopen(me->bbm.csv, "w") : NULL;
     if (!f) me->bbm.csv[0] = 0;
@@ -2062,7 +2184,10 @@ int pr_child_main(const char *path)
         double el = (double)(now_ns() - t_start) / 1e9;
         me->elapsed = el;
         me->xruns = dx_xruns(), me->periods_done = dx_periods_done();
-        if (me->xruns > xr_seen) event('x', el, 0), xr_seen = me->xruns;
+        if (me->xruns > xr_seen) {
+            if (el <= 0.55) me->xruns_start += me->xruns - xr_seen; /* (read every 100 ms: up to the one at 0.5 s) */
+            event('x', el, 0), xr_seen = me->xruns;
+        }
         /* the rate the driver follows (the interface's feedback), every 100 ms */
         if (me->cardnum >= 0 && el > 0.5) {
             static char st[4096];

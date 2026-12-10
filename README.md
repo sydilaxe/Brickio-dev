@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS: one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.7.1** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.7.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -28,6 +28,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `sync.c/h` | **HI5S**, the Wi-Fi sync: tempo, bar phase and transport over UDP, one unit leading | RadioScan's (the others' copies, decoupled) |
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
+| `uaclock.h` | **An interface's clock source**, header only: the clock selector a USB Audio 2.0 interface with more than one clock has (the MCHStreamer: its own, or its ADAT input's), read and set through ALSA's controls, and whether the source in use is locked. `usbaudio.c` sets the one chosen for the interface before opening it, and the pop-up's CLOCK row chooses | new in 0.7.2 |
 | `uadev.h` | **What an interface offers**, header only: every setting of every stream (format, channels and rates together, each PCM device), its USB identity (`0926:0206`, what `audio.txt` keys its settings by), its USB configurations and the channels each offers. So `usbaudio.c` opens the most channels the rate allows on an interface it has never seen, can run the interface's own rate, and can move one to a configuration with more channels | new in 0.7 |
 | `pwfree.h` | **PipeWire letting go of an interface**, header only: MustardOS's PipeWire can keep a USB interface open as the system's sound (a MixPre-6 II), and the direct path then can't open it. `usbaudio.c` asks it to let go (`wpctl`: the device's profile off) before opening, and gives it back when the app ends, after a crash too (a giver process) and after a freeze (`pipewire-off.txt`, at the next start). `<APP>_PIPEWIRE=keep` leaves it to PipeWire | new in 0.7 |
 | `blocktime.h` | The time each audio block stands for, header only: with `ua_block_time` and `midi_poll_block`, every MIDI note on its own frame, a fixed time after it was played | new in 0.6 |
@@ -95,7 +96,7 @@ int main(void)
 
 | | |
 |---|---|
-| `<APP>_BUFFER` | 32-2048 frames, for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed). 32 on the direct path only: 64 elsewhere |
+| `<APP>_BUFFER` | 32-2048 frames (a power of two, or whole USB packets: 48, 96, 192 ...), for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed). 32 and 48 on the direct path only: 64 elsewhere |
 | `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
@@ -112,7 +113,8 @@ int main(void)
 | `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |
 | `<APP>_RATE` | with `UaConfig.rate = UA_RATE_DEVICE` (an app that runs at any rate): a rate to run instead of the interface's own |
 | `<APP>_USBCONFIG=more` | an interface with a USB configuration offering more channels (the MixPre-6 II's USB Audio 2.0 one: 8 in / 4 out) is moved to it as the app starts, and when plugged in; `keep`: never moved. For one interface: `usbconfig@<vendor:product>=<n>` in `audio.txt` (the Probe writes it) |
-| `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly (a crash, a freeze; a quit by SIGTERM counts as clean when the app has no SIGTERM handler of its own) writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless |
+| `<APP>_DRIVER=builtin` | the kernel's own USB audio driver, not Linux 5.15's (`kmod/snd-usb-audio-bk`, shipped with the app, on by default from 0.4); `<APP>_DRIVER_KO` names its file (else `snd-usb-audio-bk.ko` in the working folder). A run with it that doesn't end cleanly (a crash, a freeze; a quit by SIGTERM counts as clean when the app has no SIGTERM handler of its own) writes `driver-off.txt` and the built-in driver is used until that file is deleted; `<APP>_DRIVER=bk` uses the newer one regardless. From 0.7.2 an interface whose packets come more often than every millisecond (a high-speed one's: the MCHStreamer, the MixPre-6 II's USB 2 mode) stays on the built-in driver until the newer one has run with such an interface on a Brick: `driver@<vendor:product>=new` in `audio.txt` moves it anyway |
+| `clock@<vendor:product>=<source>` (in `audio.txt`) | the clock source of an interface that has more than one (the MCHStreamer: `internal` or `adat`, a word of the source's name), set before its streams open and after a hot-plug, and checked once open (the log, and `UA_NOTE_CLOCK`, say when it isn't locked). The pop-up's CLOCK row chooses it. New in 0.7.2 |
 
 ## A newer USB audio driver, for the Brick's kernel
 

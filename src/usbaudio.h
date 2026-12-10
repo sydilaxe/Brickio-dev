@@ -97,7 +97,9 @@ void ua_event(const SDL_Event *e);
 /* main thread, each frame: the watchdog, the buffer, the logs (through UaConfig.log: LATENCY each time
  * it changes, ISSUE for each 10 s with dropouts, clips or reopens in it, SUMMARY at ua_stop). Returns
  * UA_NOTE_* bits for the app to show (ua_note_text gives a line for each) */
-enum { UA_NOTE_GUARD = 1, UA_NOTE_UNGUARD = 2, UA_NOTE_BUFFER = 4, UA_NOTE_REOPEN = 8 };
+enum { UA_NOTE_GUARD = 1, UA_NOTE_UNGUARD = 2, UA_NOTE_BUFFER = 4, UA_NOTE_REOPEN = 8,
+       UA_NOTE_CLOCK = 16, /* 0.7.2: the interface's clock source isn't locked (ua_clock) */
+       UA_NOTE_LAST = UA_NOTE_CLOCK /* loop `for (b = 1; b <= UA_NOTE_LAST; b <<= 1)` to get every note, new ones too */ };
 int ua_tick(void);
 const char *ua_note_text(int note, char *buf, int n);
 /* the devices closed, everything put back, the run's SUMMARY logged; the newer driver's safety net
@@ -108,7 +110,7 @@ void ua_stop(void);
 void ua_cycle_device(int capture, int dir); /* AUTO (USB first), then each device */
 void ua_cycle_pair(int capture, int dir);   /* channels 1-2, 3-4... of a multichannel interface */
 void ua_keep_buffer(void);                  /* the buffer running now kept as this interface's (saved) */
-void ua_cycle_buffer(int dir);              /* AUTO, 32 (DUPLEX only: 64 elsewhere), 64, 128, ... 2048 */
+void ua_cycle_buffer(int dir);              /* AUTO, 32, 48 (DUPLEX only: 64 elsewhere), 64, 96, 128, ... 2048 */
 
 /* the round trip, measured: needs a cable from the output to the input (the effects go quiet for
  * about 2 s). ua_latency_result: 1 running, 2 done (ms set), -1 nothing came back, 0 not run */
@@ -178,3 +180,10 @@ void ua_set_driver(int on);  /* from the next start; on also deletes driver-off.
 int ua_wifi_state(void);   /* -1 not the audio mode's to change (the app keeps it, or no audio mode); 0 off; 1 on.
                             * ua_wifi changes it */
 int ua_no_input(void);     /* UaConfig.no_input: a synth, no input opened */
+/* new in 0.7.2: the output interface's clock source (uaclock.h), for one that has more than one (the MCHStreamer:
+ * its own, or its ADAT input's). The number of sources (0 or 1: nothing to choose); name: the one in use, short
+ * ("ADAT"); valid: locked 1, not 0, not said -1 */
+int ua_clock(char *name, int n, int *valid);
+/* the next source (dir 1) or the one before (-1): kept for the interface (clock@<key> in audio.txt), and the audio
+ * opened again on it */
+void ua_cycle_clock(int dir);
