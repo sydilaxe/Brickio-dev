@@ -253,7 +253,6 @@ void np_draw(const UapDraw *d, int x, int y, int w, int h)
         }
     }
     put(d, tx, by + bh - pad - lh + 2,
-        editing ? "A type  B/Y delete  X '-'  L1/R1 cursor  START done"
-                : "up/down choose  left/right folder  A edit / save  B cancel",
+        editing ? "A type  B del  X -  L1/R1 cursor  START ok" : "^v choose  <> folder  A edit/save  B cancel",
         cols, d->dim);
 }
