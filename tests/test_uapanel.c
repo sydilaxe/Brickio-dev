@@ -3,6 +3,7 @@
  * the box drawn inside its area at the TrimUI apps' two sizes, on a stand-in usbaudio */
 #include "../src/uapanel.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -62,11 +63,13 @@ static void fill(int x, int y, int w, int h, unsigned rgb, void *ud)
     if (x < ax || y < ay || x + w > ax + aw || y + h > ay + ah) outside++;
 }
 static int cw = 8;
+static char seen[8192]; /* every text drawn, '|' after each */
 static void text(int x, int y, const char *s, unsigned rgb, void *ud)
 {
     (void)rgb, (void)ud;
     int n = (int)strlen(s);
     texts++;
+    if (strlen(seen) + (size_t)n + 2 < sizeof seen) strcat(seen, s), strcat(seen, "|");
     if (n > longest) longest = n;
     if (x < ax || y < ay || x + n * cw > ax + aw || y + 16 > ay + ah) outside++;
 }
@@ -79,10 +82,38 @@ static void hum_p(void *ud) { (void)ud; hum_presses++; }
 static void hum_v(char *b, int n, void *ud) { (void)ud; snprintf(b, (size_t)n, "OFF"); }
 static const UapRow app_rows[] = {{"In Gain", gain_v, gain_a, NULL, NULL}, {"Hum Filter", hum_v, NULL, hum_p, NULL}};
 
+/* a fold row with presets, and its detail rows */
+static int mc_on, mc_dest[3];
+static void mc_set(int on, int d)
+{
+    mc_on = on;
+    for (int i = 0; i < 3; i++) mc_dest[i] = d;
+}
+static void p_off(void *ud) { (void)ud; mc_set(0, 0); }
+static void p_stems(void *ud) { (void)ud; mc_set(1, 1); }
+static void p_mix(void *ud) { (void)ud; mc_set(1, 0); }
+static int p_which(void *ud)
+{
+    (void)ud;
+    if (mc_dest[0] != mc_dest[1] || mc_dest[1] != mc_dest[2]) return -1;
+    return !mc_on ? (mc_dest[0] ? -1 : 0) : mc_dest[0] == 1 ? 1 : mc_dest[0] == 0 ? 2 : -1;
+}
+static const UapPreset p_list[] = {{"OFF", p_off}, {"STEMS", p_stems}, {"MIX ONLY", p_mix}};
+static const UapPresets presets = {p_list, 3, p_which, NULL};
+static void dest_v(char *b, int n, void *ud) { snprintf(b, (size_t)n, "%d", mc_dest[(int)(intptr_t)ud]); }
+static void dest_a(int d, void *ud) { mc_dest[(int)(intptr_t)ud] += d; }
+static const UapRow fold_rows[] = {
+    {"MULTICHANNEL", uap_preset_value, uap_preset_adjust, NULL, (void *)&presets, UAP_ROW_FOLD},
+    {"BREAK 1", dest_v, dest_a, NULL, (void *)(intptr_t)0, UAP_ROW_DETAIL},
+    {"BREAK 2", dest_v, dest_a, NULL, (void *)(intptr_t)1, UAP_ROW_DETAIL},
+    {"BREAK 3", dest_v, dest_a, NULL, (void *)(intptr_t)2, UAP_ROW_DETAIL},
+    {"In Gain", gain_v, gain_a, NULL, NULL, 0},
+};
+
 static void draw_at(int w, int h, int c, int lh)
 {
     UapDraw d = {fill, text, c, lh, 0x101010, 0x202020, 0x808080, 0xffffff, 0xe0e0e0, 0x808080, 0x304030, 0x80ff80, 0xff4040, NULL};
-    ax = 0, ay = 0, aw = w, ah = h, outside = 0, texts = 0, longest = 0, cw = c;
+    ax = 0, ay = 0, aw = w, ah = h, outside = 0, texts = 0, longest = 0, cw = c, seen[0] = 0;
     uap_draw(&d, 0, 0, w, h);
 }
 
@@ -162,6 +193,43 @@ int main(void)
         draw_at(s ? 1024 : 640, s ? 768 : 480, s ? 12 : 8, s ? 24 : 16);
         CHECK(!outside, "with the CLOCK row: %d outside", outside);
     }
+    uap_open(0);
+
+    /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */
+    clocks = 0, no_input = 1, out_ch = 2, wifi = -1; /* rows: out, buffer, mode, driver, then the app's */
+    uap_set_rows("OUTS", fold_rows, 5);
+    uap_open(1);
+    for (int i = 0; i < 4; i++) uap_button(UAP_DOWN);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|OFF  (A: show 3)|") && !strstr(seen, "BREAK"), "the fold row folded: %s", seen);
+    uap_button(UAP_DOWN); /* folded: the plain row after the details */
+    uap_button(UAP_RIGHT);
+    CHECK(gain == 9, "the row after the fold (%d)", gain);
+    uap_button(UAP_UP), uap_button(UAP_RIGHT);
+    CHECK(mc_dest[0] == 1 && mc_dest[1] == 1 && mc_dest[2] == 1, "one press: STEMS");
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|STEMS  (A: show 3)|") != NULL, "STEMS shown: %s", seen);
+    uap_button(UAP_A);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|STEMS  (A: hide)|") && strstr(seen, "|BREAK 3|"), "opened: %s", seen);
+    uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_RIGHT); /* the second detail row */
+    CHECK(mc_dest[1] == 2, "a detail row (%d)", mc_dest[1]);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|CUSTOM  (A: hide)|") != NULL, "CUSTOM: %s", seen);
+    for (int s = 0; s < 2; s++) {
+        draw_at(s ? 1024 : 640, s ? 768 : 480, s ? 12 : 8, s ? 24 : 16);
+        CHECK(!outside, "opened: %d outside", outside);
+    }
+    uap_button(UAP_UP), uap_button(UAP_UP), uap_button(UAP_LEFT); /* CUSTOM, left: the last preset */
+    CHECK(mc_dest[0] == 0 && mc_dest[1] == 0 && mc_dest[2] == 0 && mc_on, "left from CUSTOM: MIX ONLY");
+    uap_button(UAP_LEFT), uap_button(UAP_LEFT);
+    CHECK(!mc_on, "left twice more: OFF");
+    uap_set_rows("OUTS", fold_rows, 5); /* the same rows again: still open */
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|OFF  (A: hide)|") != NULL, "the same rows keep it open: %s", seen);
+    uap_button(UAP_A);
+    uap_button(UAP_DOWN), uap_button(UAP_RIGHT);
+    CHECK(gain == 12, "folded again: the next row is the plain one (%d)", gain);
     uap_open(0);
 
     printf("test_uapanel: %s\n", fails ? "FAILED" : "all good");
