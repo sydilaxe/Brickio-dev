@@ -289,6 +289,62 @@ Every choice is kept in `audio.txt` as it is made: the devices, the pairs, the b
 BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUNE`, `<APP>_DRIVER` and
 `<APP>_BUFFER` in launch.sh still win, and the pop-up says so.
 
+## 4e. The routing page: what each lane hears and where it goes (0.7.4)
+
+`uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way
+and none keeps its own routing table. The app names its **lanes** (TrimFX's modules, Hi5's voices, Conduit's
+tracks, Columbia Street's breaks, Jaffedrone's strings) and says what each can do; brickio keeps the routing,
+its presets and its file, draws the page, and turns it into channels for the audio thread.
+
+For each lane: **IN** (OFF, FROM the lane before, MAIN IN, a pair, one channel), **MONO IN** (for a one-channel
+input: stereo out, MISO, or mono out), **OUT** (ON TO the next, MAIN OUT, a pair, one channel) and, on an
+output of its own, **IN MAIN MIX** (stay in the main mix too, or leave it). An input the interface hasn't is
+silence; an output it hasn't goes into the main mix; half a pair is its one channel. The audio pop-up's IN CH
+and OUT CH stay the main pairs.
+
+```c
+/* the lanes: an effect takes inputs and chains; a voice that only plays takes neither */
+static UarLaneInfo lanes[5] = {{"SUB", UAR_LANE_INPUT | UAR_LANE_IN_OFF}, {"KICK", UAR_LANE_INPUT | UAR_LANE_IN_OFF}, ...};
+static void mix_only(UarRouting *r, int n) { uar_fill_mix(r, n); }
+static const UarPreset presets[] = {{"MIX ONLY", mix_only}, {"STEMS", uar_fill_stems}};
+static UarRouting routing;        /* the main thread's */
+static UarBox box;                /* handed to the audio thread */
+static void changed(void *ud) { uar_box_publish(&box, &routing); uar_save(&page, path); }
+static UarPage page = {"ROUTING", "HI5", lanes, 5, &routing, presets, 2, NULL, channels, changed, NULL, NULL, NULL};
+
+/* at the start: defaults, the file, the hand-over, the pop-up's row */
+uar_fill_mix(&routing, 5);
+uar_load(&page, path);
+uar_box_publish(&box, &routing);
+static const UapRow rows[] = {{"ROUTING", uar_row_value, uar_row_adjust, uar_row_press, &page}};
+uap_set_rows("HI5", rows, 1);
+
+/* the page: its buttons while open (MENU stays the app's, for the pop-up over it), drawn over the page */
+if (uar_page_is_open(&page) && uar_page_button(&page, UAP_A /* ... */)) return;
+if (uar_page_is_open(&page)) uar_page_draw(&page, &my_draw, 0, 0, screen_w, screen_h);
+
+/* the audio thread (process_mc) */
+static UarFollow fol;
+float g0, g1;
+uar_follow(&fol, &box, frames, rate, &g0, &g1);   /* g0 .. g1: the 10 ms dip around a change */
+UarPlan pl;
+uar_resolve(&pl, &fol.cur, 5, NULL, in_ch, out_ch, in_pair, out_pair);
+for (int v = 0; v < 5; v++) {
+    if (!uar_take_lane(&pl, v, in, in_ch, vin[v], frames)) /* silence */;
+    /* ... render voice v into st[v] ... */
+    if (pl.l[v].to_mix) /* add st[v] into the mix */;
+    uar_put_lane(&pl, v, out, out_ch, st[v], frames);  /* its own output, if any */
+}
+uar_put_main(&pl, out, out_ch, mix, frames);
+```
+
+`channels` fills `UarChannels` from `ua_status` (the interface's counts and the pop-up's pairs). `order` (NULL
+above) lists the lanes in signal order where the app can reorder them (TrimFX's ORDER), and `note` adds to a
+lane's name ("(OFF)"). The plan is a few comparisons a lane: resolve it every callback, since the counts change
+when an interface is swapped. `routing.txt` is one line a lane by name (`KICK=in:5 out:4 keep`). The page uses
+the same `UapDraw` and `UAP_*` buttons as the pop-up. The fold rows of 4d still suit settings that aren't
+routing (RadioScan's IN GAIN).
+
 ## 5. Checking it on a Brick
 
 With `<APP>_LOG=2` (a status line a second), play for a few minutes at 128 frames, then 64:
