@@ -1,5 +1,14 @@
 # Changes
 
+## 0.7.3 (not released yet)
+
+**Taking it into an app:** nothing to change.
+
+- **The Probe writes only buffers the apps take.** At 44.1 kHz (an interface without 48 kHz) it tried 45 and 90 frames, a packet and two, and A wrote the period the interface gave, whatever it was. The apps take powers of two and whole 48 kHz packets (48, 96, 192 ...), so they left those `auto@` and `periods3@` lines out without a word, and the next save deleted them. The Probe now rounds a packet's frames up to the next buffer the apps take (48 and 96 at 44.1 kHz), and A writes the period the interface gave only where the apps take it, else the one asked. The rule is one function now, `uad_valid_buffer` in `uadev.h`, for both.
+- The apps log an `auto@` or `periods3@` line they leave out of `audio.txt`.
+- `driver=built-in` and `driver@<vendor:product>=built-in` are read as `builtin`. Before, the general `driver=built-in` chose the newer driver. The Probe's report now names the line A writes: `driver@<vendor:product>=builtin` or `=new`.
+- The log no longer says "the built-in one (chosen on the audio pop-up)" right after saying interfaces moved to the newer driver.
+
 ## 0.7.2
 
 **Taking it into an app:** nothing to change.

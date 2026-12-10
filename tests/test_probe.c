@@ -180,6 +180,13 @@ int main(void)
         PrRun g = r[4];
         g.frames = 32, g.got_frames = 48;
         CHECK(pr_frames(&g) == 48 && pr_frames(r + 4) == 128, "the period it ran at (%d)", pr_frames(&g));
+        /* what A writes: only what the apps take (0.7.3) */
+        CHECK(pr_app_frames(&g) == 48, "A writes the period it ran at, when the apps take it");
+        g.got_frames = 44;
+        CHECK(pr_app_frames(&g) == 32, "the interface gave 44: A writes the 32 asked (%d)", pr_app_frames(&g));
+        g.frames = 45, g.got_frames = 0;
+        CHECK(pr_app_frames(&g) == 48, "45 asked (a 44.1 kHz packet): A writes 48 (%d)", pr_app_frames(&g));
+        g.frames = 32, g.got_frames = 48;
         /* a bluebox's own losses: not clean */
         g.bbm.n = 0;
         CHECK(pr_clean(&g), "clean without the bluebox's counters");

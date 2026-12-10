@@ -219,6 +219,9 @@ void pr_run_key(const PrRun *r, char *out, size_t n);
 int pr_clean(const PrRun *r);
 /* the period it ran at: the one ALSA gave (got_frames) where it differs from the one asked */
 int pr_frames(const PrRun *r);
+/* the period A writes in the apps' audio.txt (0.7.3): pr_frames where the apps take it (uadev.h: uad_valid_buffer),
+ * else the one asked (the Probe asks only for sizes they take), else the least they take above it */
+int pr_app_frames(const PrRun *r);
 /* the latency it's judged by, ms: the measured round trip with a loop, else the estimate */
 double pr_score(const PrRun *r);
 /* of runs[0..n) with the given driver (-1 any), way (0 any) and rate (0 any): the best clean one (the least latency; on a
