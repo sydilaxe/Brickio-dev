@@ -4,6 +4,7 @@
 
 **Taking it into an app:** nothing to change. `padnav.c` is new: compile it to take the shared controls.
 
+- **The routing page: a lane that is always in the mix** (`UAR_LANE_MIXED`). Where the app makes the mix itself and copies a lane out of it (RadioScan's voices and morph, Hi5's and Jaffedrone's stems), the lane can't leave the mix: on an output of its own it stays in it, and the page doesn't show IN MAIN MIX.
 - **One control scheme for every app** (`padnav.c/h`, new). RadioScan, TrimFX and Jaffedrone each grew the same front-panel controls by hand: the D-pad moves, X / B change the selected thing (held, they repeat, speed up after 1.5 s and take bigger steps after 12 repeats), hold L2 for fine steps (a lone L2 tap stays the app's), A presses, Y rolls the dice. `padnav` is that scheme once: the app passes its buttons with the time and gets back MOVE, CHANGE (with its speed: FINE, NORMAL, COARSE), PRESS, DICE, TAP (L2 or START let go with nothing pressed under it) or BUTTON, each with the modifiers held, so the app's own combos (START + up, R2 + X) stay its own. `pn_step_int` / `pn_step_float` turn a CHANGE into a value the same way everywhere (an int's coarse step is a 32nd of a range over 30; a float's fine step a fifth, coarse five times). `pn_list_move` walks a list past its headers. `PnPlace` keeps the page and the row and column on each page for the next start, in the app's own settings file (`place.` lines) or one of its own. `PN_HINT` is the footer line.
 
 ## 0.7.4
