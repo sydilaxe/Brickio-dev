@@ -336,15 +336,17 @@ static int app(PrOptions *o)
         return -1;
     }
     step("opening the controllers");
+    /* On NextUI the stock firmware's SDL maps the Brick's pad by position (the right-hand button, A on the
+     * Brick, as SDL's B), so A would quit: there the raw buttons are read instead, as NextUI itself reads them */
+    Plat plat = plat_get();
     int have_gc = 0;
     for (int i = 0; i < S.NumJoysticks(); i++) {
-        if (S.IsGameController(i)) have_gc |= S.GameControllerOpen(i) != NULL;
+        if (plat != PLAT_NEXTUI && S.IsGameController(i)) have_gc |= S.GameControllerOpen(i) != NULL;
         else S.JoystickOpen(i);
     }
-    /* no controller mapping (NextUI has none for the Brick's pad): its raw buttons, numbered as the firmware
-     * numbers them. NextUI (its tg5040 platform.h): B 0, A 1, Y 2, MENU 8. MustardOS's "muOS-Keys": B 4, A 5,
-     * Y 7, MENU 14 (a Brick Pro's one higher) */
-    Plat plat = plat_get();
+    /* the raw buttons, numbered as the firmware numbers them. NextUI (its tg5040 platform.h): B 0, A 1, Y 2,
+     * MENU 8. MustardOS's "muOS-Keys", with no controller mapping: B 4, A 5, Y 7, MENU 14 (a Brick Pro's one
+     * higher) */
     char board[64];
     plat_board(plat, board, sizeof board);
     int pro = plat_is_pro(board) == 1;
