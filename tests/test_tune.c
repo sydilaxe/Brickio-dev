@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* tune.c on a stand-in for the Brick's /sys and /proc (a folder): what it changes, that tune_stop
  * puts it all back, and that an app that ends without tune_stop (a crash) has it put back too, by
- * the keeper. Wi-Fi through a stand-in for MustardOS's network script that notes what it's asked. */
+ * the keeper. Wi-Fi through a stand-in for MustardOS's network script (and NextUI's wifi_init.sh) that notes what
+ * it's asked. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -201,7 +202,30 @@ int main(void)
     nanosleep(&t, NULL);
     CHECK(!strcmp(get("/net.log"), ""), "Wi-Fi untouched (%s)", get("/net.log"));
 
+    /* NextUI (plat.h): no /opt/muos, IS_NEXT=yes from its MinUI.pak; Wi-Fi through the stock firmware's
+     * /etc/wifi/wifi_init.sh, as NextUI does itself */
     char cmd[200];
+    brick();
+    snprintf(cmd, sizeof cmd, "rm -rf %s/opt", R);
+    if (system(cmd)) {}
+    char ws[512];
+    snprintf(ws, sizeof ws, "#!/bin/sh\nprintf '%%s ' \"$1\" >> %s/net.log\n", R);
+    put("/etc/wifi/wifi_init.sh", ws);
+    setenv("IS_NEXT", "yes", 1);
+    c.keep_wifi = 0, c.wifi_later = 0;
+    CHECK(tune_start(&c) == 0 && strstr(tune_note(), "Wi-Fi off until the app ends"), "NextUI: %s", tune_note());
+    CHECK(becomes("/net.log", "stop "), "NextUI: Wi-Fi stopped through wifi_init.sh (%s)", get("/net.log"));
+    tune_stop();
+    CHECK(becomes("/net.log", "stop start "), "NextUI: and started again (%s)", get("/net.log"));
+    CHECK(!strcmp(get("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"), "ondemand"), "NextUI: the rest back");
+    /* ... and with no Wi-Fi script at all: Wi-Fi left on, said so */
+    brick();
+    snprintf(cmd, sizeof cmd, "rm -rf %s/opt %s/etc", R, R);
+    if (system(cmd)) {}
+    CHECK(tune_start(&c) == 0 && strstr(tune_note(), "no /etc/wifi/wifi_init.sh"), "NextUI, no script: %s", tune_note());
+    tune_stop();
+    unsetenv("IS_NEXT");
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
     printf("\n%d checks, %d failed\n", checks, fails);
