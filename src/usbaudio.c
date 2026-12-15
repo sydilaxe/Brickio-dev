@@ -302,16 +302,27 @@ static void driver_for(const char *app)
     snprintf(envn, sizeof envn, "%s_DRIVER", app);
     const char *e = getenv(envn);
     driver_env = e && *e;
-    if (e && (!strcmp(e, "builtin") || !strcmp(e, "built-in") || !strcmp(e, "0"))) return; /* (the environment wins over every choice) */
+    /* the newer driver keeps the interfaces it took until they're unplugged or the Brick restarts: an app (or
+     * the Probe) that ran with it before leaves them there. The built-in one chosen now: given back first */
+    if (e && (!strcmp(e, "builtin") || !strcmp(e, "built-in") || !strcmp(e, "0"))) { /* (the environment wins over every choice) */
+        kd_filter(NULL), kd_give_back();
+        return;
+    }
     driver_general = driver_env || set_driver != 0;
     int any = driver_general;
     for (int i = 0; i < NDEVSET && !any; i++) any = devset[i].key[0] && devset[i].driver == 1;
-    if (!any) return; /* the built-in one, chosen in the pop-up, and no interface wants the newer one */
+    if (!any) { /* the built-in one, chosen in the pop-up, and no interface wants the newer one */
+        kd_filter(NULL), kd_give_back();
+        return;
+    }
     kd_filter(driver_env ? NULL : want_new_driver); /* (each interface as chosen for it; the environment: all) */
-    if (!kd_guard(e && !strcmp(e, "bk"))) return;
+    if (!kd_guard(e && !strcmp(e, "bk"))) { /* (turned off by the safety net: the built-in driver, for all) */
+        kd_filter(NULL), kd_give_back();
+        return;
+    }
     snprintf(envn, sizeof envn, "%s_DRIVER_KO", app);
     const char *ko = getenv(envn);
-    if (kd_load(ko && *ko ? ko : NULL) == 0) kdrv_on = 1, kd_take();
+    if (kd_load(ko && *ko ? ko : NULL) == 0) kdrv_on = 1, kd_give_back(), kd_take(); /* (an interface set to the built-in one, back first) */
     else kd_guard_clear(); /* nothing loaded: nothing to guard */
 }
 
