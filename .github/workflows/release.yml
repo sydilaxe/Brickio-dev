@@ -15,6 +15,7 @@ name: release
 #   bk-usb-audio.sh            the script that moves interfaces to it by hand
 #   blink-test, probe-iso      the Brick tools (aarch64)
 #   BrickIO-Probe.muxapp       the probe, as a MustardOS app (and brickio-probe, its program)
+#   BrickIO-Probe-nextui.zip   the probe, as a NextUI pak (Tools/tg5040/BrickIO Probe.pak)
 #   SHA256SUMS
 # It is made a draft first and published once every file is in place, so nobody sees it half done.
 
@@ -99,6 +100,7 @@ jobs:
           [ -f "$ko" ] && cp "$ko" kmod/snd-usb-audio-bk/bk-usb-audio.sh dist/
           for t in blink-test probe-iso brickio-probe; do [ -f "build/aarch64/$t" ] && cp "build/aarch64/$t" dist/; done
           make app && cp build/BrickIO-Probe.muxapp dist/
+          make app-nextui && cp build/BrickIO-Probe-nextui.zip dist/
           (cd dist && sha256sum * > SHA256SUMS)
           # the notes: CHANGELOG.md's section for this version
           awk -v h="## $v" '$0 == h {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md

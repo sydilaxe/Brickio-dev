@@ -36,6 +36,7 @@
 #include "font5x7.h"
 #include "pr_engine.h"
 #include "../src/duplex.h"
+#include "../src/plat.h"
 
 #ifndef PR_VERSION
 #define PR_VERSION "dev"
@@ -335,10 +336,24 @@ static int app(PrOptions *o)
         return -1;
     }
     step("opening the controllers");
+    /* On NextUI the stock firmware's SDL maps the Brick's pad by position (the right-hand button, A on the
+     * Brick, as SDL's B), so A would quit: there the raw buttons are read instead, as NextUI itself reads them */
+    Plat plat = plat_get();
+    int have_gc = 0;
     for (int i = 0; i < S.NumJoysticks(); i++) {
-        if (S.IsGameController(i)) S.GameControllerOpen(i);
+        if (plat != PLAT_NEXTUI && S.IsGameController(i)) have_gc |= S.GameControllerOpen(i) != NULL;
         else S.JoystickOpen(i);
     }
+    /* the raw buttons, numbered as the firmware numbers them. NextUI (its tg5040 platform.h): B 0, A 1, Y 2,
+     * MENU 8. MustardOS's "muOS-Keys", with no controller mapping: B 4, A 5, Y 7, MENU 14 (a Brick Pro's one
+     * higher) */
+    char board[64];
+    plat_board(plat, board, sizeof board);
+    int pro = plat_is_pro(board) == 1;
+    int raw_a = 1, raw_b = 0, raw_y = 2, raw_menu = 8;
+    if (plat == PLAT_MUSTARDOS) raw_a = 5 + pro, raw_b = 4 + pro, raw_y = 7 + pro, raw_menu = 14 + pro;
+    fprintf(stderr, "probe: %s%s%s, %s\n", plat_name(plat), *board ? ", board " : "", board,
+            have_gc ? "a game controller" : "raw joystick buttons");
     /* the first frame before the inventory: something on the screen at once */
     fill(0, 0, W, H, C_BG);
     text(1, 1, C_FG, "BrickIO Probe %s: looking at the USB audio interfaces...", PR_VERSION);
@@ -365,6 +380,12 @@ static int app(PrOptions *o)
                 case SDL_CONTROLLER_BUTTON_GUIDE: case SDL_CONTROLLER_BUTTON_BACK: b = 7; break;
                 default: break;
                 }
+            } else if (!have_gc && ev.type == SDL_JOYBUTTONDOWN) {
+                int k = ev.jbutton.button;
+                b = k == raw_a ? 4 : k == raw_b ? 5 : k == raw_y ? 6 : k == raw_menu ? 7 : -1;
+            } else if (!have_gc && ev.type == SDL_JOYHATMOTION) {
+                int v = ev.jhat.value;
+                b = v & SDL_HAT_UP ? 0 : v & SDL_HAT_DOWN ? 1 : v & SDL_HAT_LEFT ? 2 : v & SDL_HAT_RIGHT ? 3 : -1;
             } else if (ev.type == SDL_KEYDOWN) {
                 switch (ev.key.keysym.sym) {
                 case SDLK_UP: b = 0; break;
