@@ -409,6 +409,38 @@ int main(void)
         pr_free(&t);
     }
 
+    { /* the tuning test's windows (0.7.5) */
+        PrTuneWin w[40];
+        PrTune t;
+        /* a start at 96 frames, held at 144: up 24 a window, past it to 160, back to 144; jitter ±20 around the middle */
+        static const int MID[] = {96, 120, 160, 150, 146, 144, 143, 145, 144, 144, 144, 142, 144, 146, 144, 144, 144, 144, 144, 144};
+        for (int i = 0; i < 20; i++) {
+            w[i].t = 1.6f * (float)(i + 1), w[i].lo = (short)(MID[i] - 20), w[i].hi = (short)(MID[i] + 20);
+            w[i].integ = i < 3 ? 10 * i : 20, w[i].fb = 48000.48f;
+        }
+        pr_tune_analyze(w, 20, &t);
+        CHECK(t.nwin == 20 && t.hold == 144, "held at 144 (%d)", t.hold);
+        CHECK(t.first_lo == 76 && t.first_hi == 116, "the first window");
+        CHECK(t.settle_win == 3 && t.start_dev == -48, "settled after 3 windows (%d), furthest off -48 (%d)", t.settle_win, t.start_dev);
+        CHECK(t.overshoot == 16, "overshoot 16 (%d)", t.overshoot);
+        CHECK(t.steady_lo == 122 && t.steady_hi == 170 && t.spread == 40 && t.crossings == 0, "steady %d-%d, spread %d", t.steady_lo, t.steady_hi, t.spread);
+        CHECK(t.integ_lo == 0 && t.integ_hi == 20 && !t.integ_pinned, "integrator 0-20, not at a limit");
+        CHECK(fabs(t.ppm - 10) < 0.5, "10 ppm (%f)", t.ppm);
+        /* hunting: never within the tolerance, swinging ±30; the integrator at its limit (40) */
+        for (int i = 0; i < 20; i++) w[i].lo = w[i].hi = (short)(144 + (i % 4 < 2 ? 30 : -30)), w[i].integ = 40;
+        pr_tune_analyze(w, 20, &t);
+        CHECK(t.settle_win == -1 && t.crossings >= 4, "hunting: never settled, crossings %d", t.crossings);
+        CHECK(t.integ_pinned == 20, "the integrator at its limit (%d)", t.integ_pinned);
+        PrBuf tb = {0};
+        pr_tune_text(&tb, &t);
+        CHECK(tb.s && strstr(tb.s, "NEVER settled") && strstr(tb.s, "AT ITS LIMIT"), "said so");
+        pr_free(&tb);
+        pr_tune_analyze(w, 3, &t);
+        CHECK(t.nwin == 3 && t.hold == -1, "three windows: too few");
+        pr_tune_analyze(w, 0, &t);
+        CHECK(t.nwin == 0, "none");
+    }
+
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

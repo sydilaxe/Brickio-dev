@@ -67,6 +67,9 @@ typedef struct {
                               * firmware.txt (beside the reports) and compared with the last firmware test */
     int more_channels;       /* 1 (0.7): an interface with a USB configuration offering more channels is moved to it
                               * for the test (the MixPre-6 II: USB Audio 2.0, 8 in / 4 out), and put back after */
+    int bbtune;              /* 1 (0.7.5): the bluebox tuning test (a bluebox with the metrics add-on): stream starts, a
+                              * long hold and three host buffer sizes, on the driver it's on, read through its 1.6 s
+                              * windows; the report says what each firmware setting it measures could be (not the matrix) */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;
