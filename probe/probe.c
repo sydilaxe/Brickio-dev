@@ -13,6 +13,8 @@
  *       --bluebox-tune the bluebox tuning test (a bluebox with the metrics add-on): 6 stream starts, a long hold
  *                      (3 min, 10 with --full, or --secs) and 3 host buffer sizes, read through its 1.6 s windows;
  *                      the report says what each firmware setting it measures could be
+ *       --midi-clock read|send|both   MIDI clock on the interface's MIDI port during each run: read what it
+ *                      sends, send clock at 120 BPM, or both
  *       --card <id>    only this card (its ALSA id: "desktop")
  *       --secs <n>     each run's length
  *       --dir <path>   where the reports and the journal go (default: here)
@@ -245,8 +247,8 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     }
     row++;
     text(1, row++, C_HI, "Settings");
-    const char *lab[7] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels", "Bluebox tuning"};
-    char val[7][120];
+    const char *lab[8] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels", "Bluebox tuning", "MIDI clock"};
+    char val[8][120];
     snprintf(val[0], 120, o->quick ? "quick (about 5 minutes)" : "full (about 15 minutes)");
     snprintf(val[1], 120, o->drivers ? "on: the built-in and the newer driver" : "off");
     snprintf(val[2], 120, o->risky ? "ON: 32 frames on full-speed USB too, last (may freeze)" : "off: nothing that may freeze the Brick");
@@ -256,7 +258,10 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     snprintf(val[5], 120, o->more_channels ? "ON: an interface with a USB configuration with more channels is tested in it" : "off: as the interface starts");
     snprintf(val[6], 120, o->bbtune ? "ON: 6 starts, a %s hold, 3 buffer sizes; its ring, loop, clock, engine" : "off (a bluebox with the metrics add-on)",
              o->quick ? "3 min" : "10 min");
-    for (int i = 0; i < 7; i++) {
+    static const char *MC[] = {"off: nothing on the MIDI port", "READ: the clock the interface sends, counted", "SEND: clock to the interface, 120 BPM",
+                               "BOTH: read its clock and send one (synced both ways)"};
+    snprintf(val[7], 120, "%s", MC[o->midi & 3]);
+    for (int i = 0; i < 8; i++) {
         if (i == u->sel) fill(0, row * CH, W, CH, C_SEL);
         text(3, row, i == u->sel ? C_HI : C_FG, "%-16s %s", lab[i], val[i]);
         row++;
@@ -408,7 +413,7 @@ static int app(PrOptions *o)
             if (b < 0) continue;
             if (u.screen == HOME) {
                 if (b == 0 && u.sel > 0) u.sel--;
-                else if (b == 1 && u.sel < 6) u.sel++;
+                else if (b == 1 && u.sel < 7) u.sel++;
                 else if (b == 2 || b == 3) {
                     if (u.sel == 0) o->quick = !o->quick;
                     else if (u.sel == 1) o->drivers = !o->drivers;
@@ -416,6 +421,7 @@ static int app(PrOptions *o)
                     else if (u.sel == 3) o->quiet = !o->quiet;
                     else if (u.sel == 4) o->firmware = !o->firmware, o->bbtune = 0;
                     else if (u.sel == 6) o->bbtune = !o->bbtune, o->firmware = 0;
+                    else if (u.sel == 7) o->midi = (o->midi + (b == 3 ? 1 : 3)) & 3;
                     else o->more_channels = !o->more_channels;
                     /* the engine takes the options as it starts: a fresh one with them */
                     pr_free_engine(e), e = pr_new(o), pr_inventory(e);
@@ -477,6 +483,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--quiet")) o.quiet = 1;
         else if (!strcmp(a, "--firmware")) o.firmware = 1;
         else if (!strcmp(a, "--bluebox-tune")) o.bbtune = 1;
+        else if (!strcmp(a, "--midi-clock") && i + 1 < argc) {
+            const char *m = argv[++i];
+            o.midi = !strcmp(m, "read") ? 1 : !strcmp(m, "send") ? 2 : !strcmp(m, "both") ? 3 : 0;
+        }
         else if (!strcmp(a, "--forget")) forget = 1;
         else if (!strcmp(a, "--apply")) apply = 1;
         else if (!strcmp(a, "--inventory")) inv = 1, use_cli = 1;
@@ -487,7 +497,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--midi-clock read|send|both] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }

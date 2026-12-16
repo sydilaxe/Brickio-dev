@@ -46,6 +46,9 @@ Settings
                    start gets there, how low it runs, its integrator and clock, the capture ring and
                    the engine's load. The finding says what the prefill, the loop gain, the ring
                    target and the integrator limit could be. Name the firmware in firmware.txt first.
+  MIDI clock       off, READ (count the clock the interface sends), SEND (send clock at 120 BPM)
+                   or BOTH, on its MIDI port during every run: to see whether MIDI clock on the same
+                   USB device makes the audio drop. Run the same test with it off and on, and compare.
 
 What it writes (in this folder)
   reports/<card>-<date>.txt   everything: the finding, every run, the kernel's messages, the

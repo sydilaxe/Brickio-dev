@@ -905,6 +905,7 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     r->loop = phase == S_CABLE ? 1 : e->loop;
     r->min_thr = phase == S_CABLE ? 0.02f : e->loop_thr;
     r->prio = e->tune ? 90 : 80;
+    r->midi = c->midi_ports ? e->o.midi : 0;
     r->state = PR_WAIT;
     r->debug = e->add_debug; /* (before known(): a debug re-run is not the run it repeats) */
     if (phase != S_CONFIRM && !e->again && known(e, r)) return NULL; /* run already */
@@ -1554,6 +1555,15 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         } else pr_printf(b, "   USB packets: %s\n", *m->why ? m->why : "not read");
         if (*r->sched) pr_printf(b, "   the host controller's schedule, mid-run:\n%s", r->sched);
     }
+    if (r->midi) {
+        pr_printf(b, "   MIDI clock beside it:");
+        if (*r->midi_err) pr_printf(b, " %s", r->midi_err);
+        if (r->midi & 1)
+            pr_printf(b, " in %u clocks (%u bytes)%s", r->midi_in_clocks, r->midi_in_bytes, r->midi_in_clocks ? "" : ": none came (is it sending clock?)");
+        if ((r->midi & 1) && r->midi_in_bpm > 0) pr_printf(b, ", %.2f BPM, longest gap %.1f ms", r->midi_in_bpm, r->midi_in_gap_max);
+        if (r->midi & 2) pr_printf(b, "%s out %u clocks at 120 BPM, %u sent late", r->midi & 1 ? ";" : "", r->midi_out_clocks, r->midi_out_late);
+        pr_printf(b, "\n");
+    }
     pr_bbm_text(b, &r->bbm);
 }
 
@@ -1710,19 +1720,19 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
     FILE *f = fopen(p, "w");
     if (!f) return;
     fprintf(f, "part,driver,way,frames,periods,secs,state,clean,xruns,windows,hold,first_lo,first_hi,settle_s,start_dev,overshoot,steady_lo,steady_hi,spread,"
-               "crossings,integ_lo,integ_hi,integ_pinned,fb_hz,ppm,silent,out_drops,out_missed,cap_min,cap_max,trims,load_pct,busy_peak_us,gap_peak_us,firmware\n");
+               "crossings,integ_lo,integ_hi,integ_pinned,fb_hz,ppm,silent,out_drops,out_missed,cap_min,cap_max,trims,load_pct,busy_peak_us,gap_peak_us,midi,midi_in_clocks,midi_in_bpm,midi_out_clocks,firmware\n");
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
         const PrTune *t = &r->bbm.tune;
         if (!r->tune_part || strcmp(r->card, card)) continue;
         PrBbmSum b;
         pr_bbm_sum(&r->bbm, &b);
-        fprintf(f, "%s,%s,%s,%d,%d,%d,%s,%d,%u,%d,%d,%d,%d,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.1f,%u,%u,%u,%d,%d,%u,%.1f,%.0f,%.0f,%s\n",
+        fprintf(f, "%s,%s,%s,%d,%d,%d,%s,%d,%u,%d,%d,%d,%d,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.1f,%u,%u,%u,%d,%d,%u,%.1f,%.0f,%.0f,%d,%u,%.2f,%u,%s\n",
                 r->tune_part == 1 ? "start" : r->tune_part == 2 ? "hold" : "size", r->driver ? "newer" : "built-in", dx_way_name(r->way), r->frames, r->periods,
                 r->secs, pr_state_name(r->state), pr_clean(r), r->xruns, t->nwin, t->hold, t->first_lo, t->first_hi,
                 t->settle_win >= 0 ? t->settle_win * PR_TUNE_WIN_S : -1.0, t->start_dev, t->overshoot, t->steady_lo, t->steady_hi, t->spread, t->crossings,
                 t->integ_lo, t->integ_hi, t->integ_pinned, t->fb_hz, t->ppm, b.silent, b.out_drops, b.out_missed, b.cap_min, b.cap_max, b.trims, b.load_pct,
-                b.busy_peak_us, b.gap_peak_us, *e->label ? e->label : "-");
+                b.busy_peak_us, b.gap_peak_us, r->midi, r->midi_in_clocks, r->midi_in_bpm, r->midi_out_clocks, *e->label ? e->label : "-");
     }
     fclose(f);
     pr_printf(s, "Its runs, one a line: %s\n", p);
@@ -1855,6 +1865,8 @@ static void write_report(PrEngine *e)
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
     pr_printf(&b, "brickio probe %s, %s\n%s%s mode%s%s\n", PR_VERSION, stamp, e->o.firmware ? "firmware test, " : e->o.bbtune ? "bluebox tuning test, " : "", e->o.quick ? "quick" : "full",
               e->o.risky ? ", risky runs allowed" : "", e->o.quiet ? ", silent (no clicks)" : "");
+    if (e->o.midi)
+        pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
     if (*e->label) pr_printf(&b, "firmware: %s\n", e->label);
     pr_printf(&b, "\n");
     char rd[400], day[32];
@@ -2272,6 +2284,7 @@ typedef struct {
     double fb;
     uint32_t p_wr, p_rd, p_alt, p_run, win_silent, win_drops; /* (0.7.5) the raw words: the playback ring's pointers, its state, this window's counts */
     int32_t integ;
+    unsigned midi_in, midi_out; /* (0.7.5) MIDI clocks so far, each way */
 } BbRow;
 static BbRow *bb_rows;
 static int bb_nrows, bb_cap;
@@ -2323,6 +2336,7 @@ static int bbm_read(int fd, int reset)
         r->fb = w[PB_FB] * 1000.0 / 16384.0;
         r->p_wr = w[PB_P_WRITE], r->p_rd = w[PB_P_READ], r->p_alt = w[PB_P_ALT], r->p_run = w[PB_P_RUN];
         r->win_silent = w[PB_SILENT], r->win_drops = w[PB_WIN_OUT_DROPS], r->integ = (int32_t)w[PB_INTEG];
+        r->midi_in = me->midi_in_clocks, r->midi_out = me->midi_out_clocks;
     }
     return 0;
 }
@@ -2347,16 +2361,16 @@ static void bbm_finish(void)
     else {
         char key[160];
         pr_run_key(me, key, sizeof key);
-        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,p_wr,p_rd,p_alt,p_run,win_silent,win_out_drops,integ,run=%s\n", key);
+        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,p_wr,p_rd,p_alt,p_run,win_silent,win_out_drops,integ,midi_in_clocks,midi_out_clocks,run=%s\n", key);
         int i = 0, j = 0;
         while (i < n || j < m) {
             double ej = j < m ? (st ? st[j] : all_ev_t[j]) : 1e30;
             if (i < n && bb_rows[i].t <= ej) {
                 const BbRow *r = bb_rows + i++;
-                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,0x%x,0x%x,%u,%u,%u,%u,%d\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
+                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,0x%x,0x%x,%u,%u,%u,%u,%d,%u,%u\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
                         (unsigned long long)r->out_missed, (unsigned long long)r->cap_missed, (unsigned long long)r->fb_missed,
                         (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims, r->p_wr, r->p_rd, r->p_alt,
-                        r->p_run, r->win_silent, r->win_drops, r->integ);
+                        r->p_run, r->win_silent, r->win_drops, r->integ, r->midi_in, r->midi_out);
             } else {
                 fprintf(f, "%.3f,%s,%.1f\n", ej, all_ev_k[j] == 'g' ? "gap" : "xrun", all_ev_ms[j]);
                 j++;
@@ -2377,6 +2391,60 @@ static void bbm_finish(void)
             fprintf(f, "%d,%.2f,%d,%d,%d,%.3f\n", i, bb_wins[i].t, bb_wins[i].lo, bb_wins[i].hi, bb_wins[i].integ, bb_wins[i].fb);
         fclose(f);
     }
+}
+
+/* MIDI clock beside the audio (PrRun.midi): the interface's first MIDI port, through its raw device (no ALSA library
+ * needed). Reads what it sends, counting its clocks and their spacing; sends clock at 120 BPM (24 a beat, every
+ * 20.833 ms), START first and STOP last, as a sequencer app would */
+static volatile int midi_stop;
+static void *midi_thread(void *arg)
+{
+    (void)arg;
+    char p[64];
+    snprintf(p, sizeof p, "/dev/snd/midiC%dD0", me->cardnum);
+    int fd = open(p, (me->midi & 2 ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) { snprintf(me->midi_err, sizeof me->midi_err, "%.40s: %.50s", p, strerror(errno)); return NULL; }
+    const uint64_t step = 20833333; /* ns: 120 BPM, 24 a beat */
+    uint64_t next = now_ns() + step, last_in = 0, first_in = 0;
+    if (me->midi & 2) {
+        uint8_t b = 0xFA;
+        if (write(fd, &b, 1) != 1) snprintf(me->midi_err, sizeof me->midi_err, "couldn't send (%s)", strerror(errno));
+    }
+    while (!midi_stop) {
+        uint64_t t = now_ns();
+        int wait = (me->midi & 2) ? (int)(next > t ? (next - t) / 1000000 : 0) : 20;
+        struct pollfd pf = {.fd = fd, .events = POLLIN};
+        if (poll(&pf, 1, wait) > 0 && (pf.revents & POLLIN)) {
+            uint8_t buf[256];
+            ssize_t k = read(fd, buf, sizeof buf);
+            uint64_t ti = now_ns();
+            for (ssize_t i = 0; i < k; i++) {
+                me->midi_in_bytes++;
+                if (buf[i] != 0xF8) continue;
+                if (last_in) {
+                    double gap = (double)(ti - last_in) / 1e6;
+                    if (gap > me->midi_in_gap_max) me->midi_in_gap_max = gap;
+                }
+                if (!first_in) first_in = ti;
+                last_in = ti;
+                if (++me->midi_in_clocks > 24 && ti > first_in) me->midi_in_bpm = (me->midi_in_clocks - 1) * 60e9 / 24.0 / (double)(ti - first_in);
+            }
+        }
+        t = now_ns();
+        if ((me->midi & 2) && t >= next) {
+            uint8_t b = 0xF8;
+            if (write(fd, &b, 1) == 1) me->midi_out_clocks++;
+            if (t - next > 2000000) me->midi_out_late++;
+            next += step;
+            if (t > next + step * 10) next = t + step; /* (stalled a long time: start again) */
+        }
+    }
+    if (me->midi & 2) {
+        uint8_t b = 0xFC;
+        if (write(fd, &b, 1) != 1) { /* (nothing to do) */ }
+    }
+    close(fd);
+    return NULL;
 }
 
 int pr_child_main(const char *path)
@@ -2413,6 +2481,8 @@ int pr_child_main(const char *path)
     char sp[64];
     snprintf(sp, sizeof sp, "/proc/asound/card%d/stream0", me->cardnum);
     int bbfd = me->cardnum >= 0 ? bbm_open() : -1;
+    pthread_t midi_th;
+    int midi_on = me->midi && me->cardnum >= 0 && pthread_create(&midi_th, NULL, midi_thread, NULL) == 0;
     if (bbfd >= 0) {
         bb_cap = me->secs * 12 + 200;
         bb_rows = calloc((size_t)bb_cap, sizeof *bb_rows);
@@ -2457,6 +2527,7 @@ int pr_child_main(const char *path)
         if (el >= me->secs) break;
     }
     if (mon_on) pthread_join(mon_th, NULL);
+    if (midi_on) midi_stop = 1, pthread_join(midi_th, NULL);
     if (bbfd >= 0) close(bbfd), bbm_finish();
     else if (!me->bbm.n) me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));

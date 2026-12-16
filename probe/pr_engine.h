@@ -70,6 +70,8 @@ typedef struct {
     int bbtune;              /* 1 (0.7.5): the bluebox tuning test (a bluebox with the metrics add-on): stream starts, a
                               * long hold and three host buffer sizes, on the driver it's on, read through its 1.6 s
                               * windows; the report says what each firmware setting it measures could be (not the matrix) */
+    int midi;                /* (0.7.5) MIDI clock on the interface's MIDI port during each run: 0 none, 1 read what it sends, 2 send
+                              * clock at 120 BPM, 3 both (a bluebox synced to the Brick and the Brick to it) */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;

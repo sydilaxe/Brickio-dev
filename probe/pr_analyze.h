@@ -244,6 +244,12 @@ typedef struct {
     PrUsbmon mon;            /* a second and a half of the interface's packets (usbmon), mid-run */
     PrBbm bbm;               /* a bluebox's own counters, read every 100 ms (with its metrics add-on) */
     int tune_part;           /* (0.7.5) the bluebox tuning test's part: 1 a stream start, 2 the long hold, 3 a host buffer size (0 none) */
+    /* (0.7.5) MIDI clock beside the audio, on the interface's own MIDI port (PrOptions.midi): what it costs the audio */
+    int midi;                /* (asked) bit 0: read what the interface sends (clock counted); bit 1: send clock (120 BPM, START first) */
+    char midi_err[96];       /* why not ("" fine) */
+    unsigned midi_in_clocks, midi_in_bytes, midi_out_clocks, midi_out_late; /* out late: a clock sent over 2 ms after its time */
+    double midi_in_bpm;      /* the tempo of the clock it sent, from the clocks' spacing (0: none) */
+    double midi_in_gap_max;  /* the longest gap between two clocks it sent, ms */
 } PrRun;
 #define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:
