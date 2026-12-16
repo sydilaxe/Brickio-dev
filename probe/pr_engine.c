@@ -1587,7 +1587,7 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
         const PrTune *t = &r->bbm.tune;
-        if (r->tune_part != 1 || r->state != PR_DONE || strcmp(r->card, card) || t->hold < 0) continue;
+        if (r->tune_part != 1 || r->state != PR_DONE || strcmp(r->card, card) || t->hold < 0 || !pr_clean(r)) continue;
         ns++;
         if (nh < 16) hs[nh++] = t->hold;
         if (nf < 16) fmid[nf++] = (t->first_lo + t->first_hi) / 2;
@@ -1637,13 +1637,17 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
     }
     /* 2. the hold, and 3. the host's buffer sizes: how close to empty (and full) the ring ran */
     int lo = -1, lo_f = 0, lo_p = 0, spread = 0, hi = -1, pinned = 0, ilo = 0, ihi = 0, iset = 0;
-    unsigned silent = 0, drops = 0, missed = 0;
+    unsigned silent = 0, drops = 0, missed = 0, unclean = 0;
     for (int i = e->first; i < e->nruns; i++) {
         const PrRun *r = e->runs + i;
         const PrTune *t = &r->bbm.tune;
         if (!r->tune_part || r->state != PR_DONE || strcmp(r->card, card) || !t->nwin) continue;
         PrBbmSum b;
-        if (pr_bbm_sum(&r->bbm, &b)) silent += b.silent, drops += b.out_drops, missed += b.out_missed;
+        if (pr_bbm_sum(&r->bbm, &b)) missed += b.out_missed;
+        /* (a run the Brick couldn't keep up with, 64 x 2 say, empties the ring by itself: what it did to the ring is the
+         * host's, not the firmware's setting. Left out of the headroom and the integrator, said below) */
+        if (!pr_clean(r)) { unclean++; continue; }
+        if (pr_bbm_sum(&r->bbm, &b)) silent += b.silent, drops += b.out_drops;
         pinned += t->integ_pinned;
         if (!iset || t->integ_lo < ilo) ilo = t->integ_lo;
         if (!iset || t->integ_hi > ihi) ihi = t->integ_hi;
@@ -1668,6 +1672,7 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
         else pr_printf(s, "  TARGET: about right: a packet above empty at its lowest.\n");
         if (hi > 384 - 48) pr_printf(s, "  The ring came within a packet of full (384 frames): %u packets dropped.\n", drops);
     }
+    if (unclean) pr_printf(s, "(%u run%s not clean on the Brick's side: left out of the headroom and the integrator; see the sizes below.)\n", unclean, unclean == 1 ? "" : "s");
     if (missed) pr_printf(s, "LOST: %u playback packets never arrived (the Brick or the USB, not the ring's level).\n", missed);
     if (iset)
         pr_printf(s, "INTEGRATOR: %d to %d%s.\n", ilo, ihi,
