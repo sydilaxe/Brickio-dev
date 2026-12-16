@@ -1600,8 +1600,21 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
         qsort(hs, (size_t)nh, sizeof *hs, cmp_int_e);
         H = hs[nh / 2];
     }
+    /* a ring that reads within a packet of its size (384 frames) all through, the feedback at its floor: not a full
+     * ring but the read pointer ahead of the write pointer (the engine taking more than USB brings: the ring read
+     * twice a block, say). Nothing below means anything then (routing 0.4.2 with USB In on: 383 throughout) */
+    double fbmin = 0;
+    for (int i = e->first; i < e->nruns; i++)
+        if (e->runs[i].tune_part && e->runs[i].bbm.state == 1 && (fbmin <= 0 || e->runs[i].bbm.fb_lo < fbmin)) fbmin = e->runs[i].bbm.fb_lo;
+    if (H >= 384 - 48) {
+        pr_printf(s, "FAULT: the playback ring reads %d of 384 frames where it's held%s. That isn't a full ring: its read pointer is ahead of its "
+                     "write pointer (the engine taking more than USB brings, e.g. the ring read twice a block), so it plays old data, and its loop "
+                     "pins the feedback low. A firmware fault: no tuning advice until it's fixed.\n",
+                  H, fbmin > 0 && fbmin < 47950 ? " and its feedback sits at its floor" : "");
+        H = -1;
+    }
     if (H >= 0) pr_printf(s, "HELD: its loop holds the playback ring at %d frames (%.1f ms).\n", H, H / 48.0);
-    if (ns) {
+    if (ns && H >= 0) {
         qsort(fmid, (size_t)nf, sizeof *fmid, cmp_int_e);
         int fm = fmid[nf / 2];
         pr_printf(s, "STARTS (%d): the first window's middle at %d frames (median)", ns, fm);
@@ -1640,7 +1653,7 @@ static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card
         if (t->steady_hi > hi) hi = t->steady_hi;
         if (t->spread > spread) spread = t->spread;
     }
-    if (lo >= 0) {
+    if (lo >= 0 && H >= 0) {
         pr_printf(s, "HEADROOM: once settled the ring ran as low as %d frames (at %d x %d) and as high as %d; the widest 1.6 s window %d frames.\n", lo, lo_f,
                   lo_p, hi, spread);
         int room = lo - 48; /* (a packet's frames kept above empty) */
