@@ -2402,7 +2402,8 @@ static void *midi_thread(void *arg)
     (void)arg;
     char p[64];
     snprintf(p, sizeof p, "/dev/snd/midiC%dD0", me->cardnum);
-    int fd = open(p, (me->midi & 2 ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
+    /* (send only: write-only, so the kernel keeps no MIDI input transfer waiting on the USB: a test of the output alone) */
+    int fd = open(p, (me->midi == 3 ? O_RDWR : me->midi == 2 ? O_WRONLY : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) { snprintf(me->midi_err, sizeof me->midi_err, "%.40s: %.50s", p, strerror(errno)); return NULL; }
     const uint64_t step = 20833333; /* ns: 120 BPM, 24 a beat */
     uint64_t next = now_ns() + step, last_in = 0, first_in = 0;
@@ -2413,7 +2414,7 @@ static void *midi_thread(void *arg)
     while (!midi_stop) {
         uint64_t t = now_ns();
         int wait = (me->midi & 2) ? (int)(next > t ? (next - t) / 1000000 : 0) : 20;
-        struct pollfd pf = {.fd = fd, .events = POLLIN};
+        struct pollfd pf = {.fd = fd, .events = (me->midi & 1) ? POLLIN : 0};
         if (poll(&pf, 1, wait) > 0 && (pf.revents & POLLIN)) {
             uint8_t buf[256];
             ssize_t k = read(fd, buf, sizeof buf);
