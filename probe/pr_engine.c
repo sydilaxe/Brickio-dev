@@ -2270,6 +2270,8 @@ typedef struct {
     uint64_t lost, out_missed, cap_missed, fb_missed, cap_drop_frames, silent, trims;
     int play, cap;
     double fb;
+    uint32_t p_wr, p_rd, p_alt, p_run, win_silent, win_drops; /* (0.7.5) the raw words: the playback ring's pointers, its state, this window's counts */
+    int32_t integ;
 } BbRow;
 static BbRow *bb_rows;
 static int bb_nrows, bb_cap;
@@ -2319,6 +2321,8 @@ static int bbm_read(int fd, int reset)
         r->play = (int)(((w[PB_P_WRITE] - w[PB_P_READ] + 0x900u) % 0x900u) / 6u);
         r->cap = (int)(((w[PB_C_WRITE] - w[PB_C_READ] + 0x900u) % 0x900u) / 6u);
         r->fb = w[PB_FB] * 1000.0 / 16384.0;
+        r->p_wr = w[PB_P_WRITE], r->p_rd = w[PB_P_READ], r->p_alt = w[PB_P_ALT], r->p_run = w[PB_P_RUN];
+        r->win_silent = w[PB_SILENT], r->win_drops = w[PB_WIN_OUT_DROPS], r->integ = (int32_t)w[PB_INTEG];
     }
     return 0;
 }
@@ -2343,15 +2347,16 @@ static void bbm_finish(void)
     else {
         char key[160];
         pr_run_key(me, key, sizeof key);
-        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,run=%s\n", key);
+        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,p_wr,p_rd,p_alt,p_run,win_silent,win_out_drops,integ,run=%s\n", key);
         int i = 0, j = 0;
         while (i < n || j < m) {
             double ej = j < m ? (st ? st[j] : all_ev_t[j]) : 1e30;
             if (i < n && bb_rows[i].t <= ej) {
                 const BbRow *r = bb_rows + i++;
-                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
+                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,0x%x,0x%x,%u,%u,%u,%u,%d\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
                         (unsigned long long)r->out_missed, (unsigned long long)r->cap_missed, (unsigned long long)r->fb_missed,
-                        (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims);
+                        (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims, r->p_wr, r->p_rd, r->p_alt,
+                        r->p_run, r->win_silent, r->win_drops, r->integ);
             } else {
                 fprintf(f, "%.3f,%s,%.1f\n", ej, all_ev_k[j] == 'g' ? "gap" : "xrun", all_ev_ms[j]);
                 j++;
@@ -2440,8 +2445,8 @@ int pr_child_main(const char *path)
                 }
             }
         }
-        /* a bluebox's own counters, from the same half second on (the first read clears its peaks) */
-        if (bbfd >= 0 && el > 0.5 && bbm_read(bbfd, !me->bbm.n) < 0 && me->bbm.n == 0) close(bbfd), bbfd = -1;
+        /* a bluebox's own counters, from the first 0.1 s (the first read clears its peaks; 0.7.5: the stream's start too) */
+        if (bbfd >= 0 && el > 0.05 && bbm_read(bbfd, !me->bbm.n) < 0 && me->bbm.n == 0) close(bbfd), bbfd = -1;
         if (me->deep && !deep_done && el >= 1.0 && me->cardnum >= 0) {
             deep_done = 1;
             sched_snapshot();
