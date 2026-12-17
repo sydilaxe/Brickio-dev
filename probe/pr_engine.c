@@ -459,6 +459,7 @@ void pr_free_engine(PrEngine *e)
     if (!e) return;
     pr_stop(e);
     while (e->pid > 0) { pr_step(e); usleep(20000); }
+    if (e->o.lowlat_off && e->started) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
     if (e->shm) munmap(e->shm, sizeof(PrRun)), unlink(e->shm_path);
     rts_irq_restore(&e->irq);
     rts_noidle_close(&e->noidle_fd);
@@ -1135,6 +1136,8 @@ static void set_midi_urbs(const PrEngine *e)
     char v[16];
     snprintf(v, sizeof v, "%d", e->o.midi_urbs > 0 ? e->o.midi_urbs : 7);
     rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+    /* (and its low-latency playback, as asked: back on when the probe ends) */
+    rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", e->o.lowlat_off ? "N" : "Y");
 }
 
 static int set_driver(PrEngine *e, int want)
@@ -1912,6 +1915,7 @@ static void write_report(PrEngine *e)
         if (read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v) != 0 || !*v) snprintf(v, sizeof v, "not loaded yet");
         pr_printf(&b, "the newer driver's MIDI input transfers: %s asked (%d), %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "as it is" : "fewer", e->o.midi_urbs, v);
     }
+    if (e->o.lowlat_off) pr_printf(&b, "the newer driver without low-latency playback (its lowlatency off for this probe)\n");
     if (e->o.midi)
         pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
     if (*e->label) pr_printf(&b, "firmware: %s\n", e->label);
@@ -2080,6 +2084,7 @@ int pr_step(PrEngine *e)
     plan(e);
     if (e->stage == S_ALL_DONE) {
         if (e->tune) tune_stop(), e->tune = 0;
+        if (e->o.lowlat_off) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
         rts_irq_restore(&e->irq);
         rts_noidle_close(&e->noidle_fd);
         return 0;
@@ -2691,7 +2696,7 @@ static void *urb_thread(void *arg)
                 ur[ur_w % UR_N] = *v, ur_w++, me->urb_n++;
                 int e = urb_ep_index(v->ep);
                 if (e < 0) continue;
-                if (v->kind == 'F') { me->urb_ep[e].fails++; continue; }
+                if (v->kind == 'F' || v->kind == 'O') { me->urb_ep[e].fails++; continue; } /* (O: never came back, left to the controller) */
                 if (v->kind != 'C') continue;
                 me->urb_ep[e].back++;
                 if (v->status || v->errs) me->urb_ep[e].bad++;

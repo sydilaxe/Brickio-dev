@@ -74,6 +74,8 @@ typedef struct {
                               * clock at 120 BPM, 3 both (a bluebox synced to the Brick and the Brick to it) */
     int midi_urbs;           /* (0.7.5) the newer driver's MIDI input transfers kept queued (its midi_in_urbs, 1-7; 0: as
                               * it is, 7): fewer, to see whether the stalls with MIDI open go */
+    int lowlat_off;          /* (0.7.5) the newer driver without low-latency playback (its lowlatency parameter off for
+                              * the probe, back on after): its usual path, a fuller queue of transfers */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;

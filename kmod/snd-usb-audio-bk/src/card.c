@@ -95,8 +95,14 @@ MODULE_PARM_DESC(ignore_ctl_error,
 		 "Ignore errors from USB controller for mixer interfaces.");
 module_param(autoclock, bool, 0444);
 MODULE_PARM_DESC(autoclock, "Enable auto-clock selection for UAC2 devices (default: yes).");
-module_param(lowlatency, bool, 0444);
-MODULE_PARM_DESC(lowlatency, "Enable low latency playback (default: yes).");
+module_param(lowlatency, bool, 0644);
+MODULE_PARM_DESC(lowlatency, "Enable low latency playback (default: yes; bk: writable, taken when a stream is next set up).");
+
+/* bk: the parameter as it is now (writable): the Probe turns low-latency playback off for a test without reloading */
+bool snd_usb_bk_lowlatency(void)
+{
+	return READ_ONCE(lowlatency);
+}
 module_param_array(quirk_alias, charp, NULL, 0444);
 MODULE_PARM_DESC(quirk_alias, "Quirk aliases, e.g. 0123abcd:5678beef.");
 module_param_array(delayed_register, charp, NULL, 0444);

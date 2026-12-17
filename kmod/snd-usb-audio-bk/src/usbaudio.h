@@ -203,4 +203,6 @@ extern bool snd_usb_skip_validation;
 #define QUIRK_FLAG_FORCE_IFACE_RESET	(1U << 20)
 #define QUIRK_FLAG_FIXED_RATE		(1U << 21)
 
+bool snd_usb_bk_lowlatency(void);
+
 #endif /* __USBAUDIO_H */

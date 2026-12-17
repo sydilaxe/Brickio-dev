@@ -216,7 +216,7 @@ int main(void)
     put("/proc/asound/card1/pcm0p/sub0/hw_params", hb);
     CHECK(kd_lowlat(1, why, sizeof why) == 1 && strstr(why, "ON (written with writei"), "writei: on (%s)", why);
     put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "N\n");
-    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "lowlatency=0"), "lowlatency=0: off (%s)", why);
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "lowlatency parameter is off"), "lowlatency=0: off (%s)", why);
     put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y\n");
     /* implicit feedback: the playback synced to the capture's own data endpoint */
     const char *implicit = "x : USB Audio\n\nPlayback:\n  Interface 1\n    Endpoint: 0x01 (1 OUT) (ASYNC)\n    Sync Endpoint: 0x82 (2 IN)\n"
