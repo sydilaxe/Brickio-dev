@@ -72,6 +72,8 @@ typedef struct {
                               * windows; the report says what each firmware setting it measures could be (not the matrix) */
     int midi;                /* (0.7.5) MIDI clock on the interface's MIDI port during each run: 0 none, 1 read what it sends, 2 send
                               * clock at 120 BPM, 3 both (a bluebox synced to the Brick and the Brick to it) */
+    int midi_urbs;           /* (0.7.5) the newer driver's MIDI input transfers kept queued (its midi_in_urbs, 1-7; 0: as
+                              * it is, 7): fewer, to see whether the stalls with MIDI open go */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;

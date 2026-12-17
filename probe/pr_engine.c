@@ -1038,6 +1038,7 @@ static void begin(PrEngine *e, int i)
         mkdir(rd, 0755);
         snprintf(r->bbm.csv, sizeof r->bbm.csv, "%.120s/%.24s-timeline-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
         snprintf(r->bbm.wcsv, sizeof r->bbm.wcsv, "%.120s/%.24s-windows-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
+        if (r->midi) snprintf(r->stall_trace, sizeof r->stall_trace, "%.120s/%.24s-stalls-%.15s-%d.txt", rd, r->card, day, (i + 1) % 10000);
     }
     memcpy(e->shm, r, sizeof *r);
     journal(e, "start", r);
@@ -1130,6 +1131,11 @@ static int set_driver(PrEngine *e, int want)
 {
     PrCard *c = card(e);
     if (!c || c->num < 0) return 0;
+    if (e->o.midi_urbs > 0) { /* (the newer driver may have just been loaded) */
+        char v[16];
+        snprintf(v, sizeof v, "%d", e->o.midi_urbs);
+        rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+    }
     if (card_driver(c->num) == want) { e->drv_now = want; return 1; }
     int moved = want ? kd_take() : kd_give_back();
     if (moved <= 0) return 0;
@@ -1564,6 +1570,17 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         if (r->midi & 2) pr_printf(b, "%s out %u clocks at 120 BPM, %u sent late", r->midi & 1 ? ";" : "", r->midi_out_clocks, r->midi_out_late);
         pr_printf(b, "\n");
     }
+    if (r->hb_on) {
+        static const char *C[] = {"the audio's core (3)", "the USB interrupt's core (2)"};
+        for (int k = 0; k < 2; k++) {
+            pr_printf(b, "   a 1 ms wake on %s: at most %.1f ms late, %d over 10 ms", C[k], r->hb_max[k], r->hb_n[k]);
+            for (int i = 0; i < r->hb_n[k] && i < 16; i++) pr_printf(b, "%s%.2fs %.0fms", i ? ", " : ": ", r->hb_t[k][i], r->hb_ms[k][i]);
+            pr_printf(b, "\n");
+        }
+        if (r->nev_all)
+            pr_printf(b, "   (the wakes on time through the audio's gaps: the cores were free, the USB transfers came back late; late with them: a core was held)\n");
+        if (*r->stall_trace) pr_printf(b, "   the USB transfers around each gap (usbmon, %d gaps): %s\n", r->stall_dumps, r->stall_trace);
+    }
     pr_bbm_text(b, &r->bbm);
 }
 
@@ -1865,6 +1882,11 @@ static void write_report(PrEngine *e)
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
     pr_printf(&b, "brickio probe %s, %s\n%s%s mode%s%s\n", PR_VERSION, stamp, e->o.firmware ? "firmware test, " : e->o.bbtune ? "bluebox tuning test, " : "", e->o.quick ? "quick" : "full",
               e->o.risky ? ", risky runs allowed" : "", e->o.quiet ? ", silent (no clicks)" : "");
+    if (e->o.midi_urbs > 0) {
+        char v[16] = "?";
+        read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v);
+        pr_printf(&b, "the newer driver's MIDI input transfers: %s asked, %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "7" : "fewer", v);
+    }
     if (e->o.midi)
         pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
     if (*e->label) pr_printf(&b, "firmware: %s\n", e->label);
@@ -2007,6 +2029,11 @@ static void write_report(PrEngine *e)
 void pr_start(PrEngine *e)
 {
     if (e->started || !e->ncards) return;
+    if (e->o.midi_urbs > 0) { /* (the newer driver's, once loaded; again at each driver change: set_driver) */
+        char v[16];
+        snprintf(v, sizeof v, "%d", e->o.midi_urbs);
+        rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+    }
     e->started = 1, e->ci = 0, e->stage = S_INIT;
     if (geteuid() == 0) {
         TuneConfig tc = {.keep_off = (1u << 2) | (1u << 3), .keep_wifi = e->o.keep_wifi};
@@ -2393,6 +2420,93 @@ static void bbm_finish(void)
     }
 }
 
+/* ---- what a stall is (PrRun.hb_*, stall_trace): with MIDI clock on */
+static volatile int hb_stop;
+static void *hb_thread(void *arg)
+{
+    int k = (int)(intptr_t)arg, core = k ? 2 : 3;
+    struct sched_param sp = {.sched_priority = (me->prio > 0 ? me->prio : 80) + 1};
+    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (sysconf(_SC_NPROCESSORS_ONLN) >= 4) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(core, &set);
+        pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    while (!hb_stop) {
+        ts.tv_nsec += 1000000;
+        if (ts.tv_nsec >= 1000000000) ts.tv_nsec -= 1000000000, ts.tv_sec++;
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+        uint64_t want = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec, t = now_ns();
+        if (t <= want || t - t_start < 500000000ull) continue;
+        float late = (float)((t - want) / 1e6);
+        if (late > me->hb_max[k]) me->hb_max[k] = late;
+        if (late > 10) {
+            if (me->hb_n[k] < 16) me->hb_t[k][me->hb_n[k]] = (float)((t - t_start) / 1e9), me->hb_ms[k][me->hb_n[k]] = late;
+            me->hb_n[k]++;
+        }
+        if (late > 50) clock_gettime(CLOCK_MONOTONIC, &ts); /* (start the timetable again) */
+    }
+    return NULL;
+}
+
+/* the USB transfers of the interface, kept for the last ~0.5 s, written out around each audio gap */
+#define TR_N 8192
+static struct { uint64_t t; char l[150]; } *tr;
+static int tr_w, tr_dumped;
+static void *trace_thread(void *arg)
+{
+    (void)arg;
+    int bus = 0, devn = 0;
+    char p[96], t[64], dev[24];
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) return NULL;
+    snprintf(dev, sizeof dev, ":%d:%03d:", bus, devn);
+    snprintf(p, sizeof p, "/sys/kernel/debug/usb/usbmon/%du", bus);
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) { me->stall_trace[0] = 0; return NULL; }
+    FILE *out = NULL;
+    static char buf[65536], line[4096];
+    size_t ll = 0;
+    while (!hb_stop) {
+        struct pollfd pf = {.fd = fd, .events = POLLIN};
+        if (poll(&pf, 1, 20) > 0) {
+            ssize_t k = read(fd, buf, sizeof buf);
+            uint64_t now = now_ns();
+            for (ssize_t i = 0; i < k; i++) {
+                if (buf[i] != '\n') { if (ll < sizeof line - 1) line[ll++] = buf[i]; continue; }
+                line[ll] = 0, ll = 0;
+                if (!strstr(line, dev)) continue;
+                tr[tr_w % TR_N].t = now;
+                snprintf(tr[tr_w % TR_N].l, sizeof tr[0].l, "%.149s", line);
+                tr_w++;
+            }
+        }
+        /* a gap that ended over 0.2 s ago, not yet written: the transfers from 0.3 s before it began to its end */
+        int n = all_ev_n;
+        while (tr_dumped < n && me->stall_dumps < 20) {
+            int j = tr_dumped;
+            if (all_ev_k[j] != 'g') { tr_dumped++; continue; }
+            uint64_t end = t_start + (uint64_t)(all_ev_t[j] * 1e9), beg = end - (uint64_t)(all_ev_ms[j] * 1e6) - 300000000ull;
+            if (now_ns() < end + 200000000ull) break;
+            tr_dumped++;
+            if (!out && !(out = fopen(me->stall_trace, "w"))) break;
+            fprintf(out, "== audio gap %.1f ms ending at %.3f s (usbmon 'u' lines, each with the probe's time in s)\n", all_ev_ms[j], all_ev_t[j]);
+            int from = tr_w > TR_N ? tr_w - TR_N : 0;
+            for (int i = from; i < tr_w; i++)
+                if (tr[i % TR_N].t >= beg && tr[i % TR_N].t <= end + 100000000ull)
+                    fprintf(out, "%.4f %s\n", (double)(tr[i % TR_N].t - t_start) / 1e9, tr[i % TR_N].l);
+            me->stall_dumps++;
+        }
+    }
+    if (out) fclose(out);
+    else me->stall_trace[0] = 0;
+    close(fd);
+    return NULL;
+}
+
 /* MIDI clock beside the audio (PrRun.midi): the interface's first MIDI port, through its raw device (no ALSA library
  * needed). Reads what it sends, counting its clocks and their spacing; sends clock at 120 BPM (24 a beat, every
  * 20.833 ms), START first and STOP last, as a sequencer app would */
@@ -2484,6 +2598,16 @@ int pr_child_main(const char *path)
     int bbfd = me->cardnum >= 0 ? bbm_open() : -1;
     pthread_t midi_th;
     int midi_on = me->midi && me->cardnum >= 0 && pthread_create(&midi_th, NULL, midi_thread, NULL) == 0;
+    pthread_t hb_th[2], tr_th;
+    int hb_ok[2] = {0, 0}, tr_ok = 0;
+    if (me->midi && me->cardnum >= 0) {
+        me->hb_on = 1;
+        for (int k = 0; k < 2; k++) hb_ok[k] = pthread_create(&hb_th[k], NULL, hb_thread, (void *)(intptr_t)k) == 0;
+        fw_prep();
+        tr = calloc(TR_N, sizeof *tr);
+        tr_ok = tr && *me->stall_trace && pthread_create(&tr_th, NULL, trace_thread, NULL) == 0;
+        if (!tr_ok) me->stall_trace[0] = 0;
+    } else me->stall_trace[0] = 0;
     if (bbfd >= 0) {
         bb_cap = me->secs * 12 + 200;
         bb_rows = calloc((size_t)bb_cap, sizeof *bb_rows);
@@ -2529,6 +2653,9 @@ int pr_child_main(const char *path)
     }
     if (mon_on) pthread_join(mon_th, NULL);
     if (midi_on) midi_stop = 1, pthread_join(midi_th, NULL);
+    hb_stop = 1;
+    for (int k = 0; k < 2; k++) if (hb_ok[k]) pthread_join(hb_th[k], NULL);
+    if (tr_ok) pthread_join(tr_th, NULL);
     if (bbfd >= 0) close(bbfd), bbm_finish();
     else if (!me->bbm.n) me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));

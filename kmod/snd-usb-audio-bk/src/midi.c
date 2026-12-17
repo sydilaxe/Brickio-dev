@@ -73,6 +73,16 @@
 #define OUTPUT_URBS 7
 #define INPUT_URBS 7
 
+/*
+ * bk: how many input URBs are kept queued on a MIDI IN endpoint while its port is open (1 to 7; 5.15 queues 7).
+ * The bluebox (368e:0018) on the Brick stalls the audio 60-80 ms whenever its MIDI port is open, even with no
+ * MIDI coming in: fewer transfers waiting on its bulk IN endpoint is the first thing to try. Writable at run time
+ * (/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs); taken when a port next opens.
+ */
+static int midi_in_urbs = INPUT_URBS;
+module_param(midi_in_urbs, int, 0644);
+MODULE_PARM_DESC(midi_in_urbs, "MIDI input URBs kept queued while a port is open (1-7, default 7)");
+
 
 MODULE_AUTHOR("Clemens Ladisch <clemens@ladisch.de>");
 MODULE_DESCRIPTION("USB Audio/MIDI helper module");
@@ -352,6 +362,8 @@ static void snd_usbmidi_error_timer(struct timer_list *t)
 		if (in && in->error_resubmit) {
 			in->error_resubmit = 0;
 			for (j = 0; j < INPUT_URBS; ++j) {
+				if ((int)j >= clamp_t(int, midi_in_urbs, 1, INPUT_URBS)) /* bk */
+					break;
 				if (atomic_read(&in->urbs[j]->use_count))
 					continue;
 				in->urbs[j]->dev = umidi->dev;
@@ -2476,6 +2488,8 @@ static void snd_usbmidi_input_start_ep(struct snd_usb_midi *umidi,
 		return;
 	for (i = 0; i < INPUT_URBS; ++i) {
 		struct urb *urb = ep->urbs[i];
+		if ((int)i >= clamp_t(int, midi_in_urbs, 1, INPUT_URBS)) /* bk: midi_in_urbs */
+			break;
 		spin_lock_irqsave(&umidi->disc_lock, flags);
 		if (!atomic_read(&urb->use_count)) {
 			urb->dev = ep->umidi->dev;
