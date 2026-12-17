@@ -17,6 +17,7 @@
 #include "helper.h"
 #include "card.h"
 #include "endpoint.h"
+#include "bktrace.h"
 #include "pcm.h"
 #include "clock.h"
 #include "quirks.h"
@@ -523,6 +524,7 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 			err = usb_submit_urb(ctx->urb, GFP_ATOMIC);
 		else
 			err = -ENODEV;
+		bk_trace_submit(ctx->urb, err);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown)) {
 				usb_audio_err(ep->chip,
@@ -542,6 +544,35 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 }
 
 /*
+ * bk: an URB the host controller hasn't given back: left to it. Its
+ * completion, whenever it comes, only frees it (its buffer stays: a
+ * coherent buffer can't be freed there). The endpoint gets new URBs
+ * when it's next set up, and won't start before.
+ */
+static void bk_orphan_complete(struct urb *urb)
+{
+	bk_trace_complete(urb);
+	usb_free_urb(urb);
+}
+
+static void bk_orphan_urb(struct snd_usb_endpoint *ep, unsigned int i)
+{
+	struct urb *u = ep->urb[i].urb;
+
+	usb_audio_err(ep->chip, "EP 0x%x: urb %u never came back: left to the host controller\n",
+		      ep->ep_num, i);
+	bk_trace_urb(u, 'O', 0);
+	u->complete = bk_orphan_complete;
+	u->context = NULL;
+	ep->urb[i].urb = NULL;
+	ep->urb[i].buffer_size = 0;
+	ep->bk_orphaned++;
+	ep->need_setup = true;
+	if (ep->iface_ref)
+		ep->iface_ref->need_setup = true;
+}
+
+/*
  * complete callback for urbs
  */
 static void snd_complete_urb(struct urb *urb)
@@ -550,6 +581,7 @@ static void snd_complete_urb(struct urb *urb)
 	struct snd_usb_endpoint *ep = ctx->ep;
 	int err;
 
+	bk_trace_complete(urb);
 	if (unlikely(urb->status == -ENOENT ||		/* unlinked */
 		     urb->status == -ENODEV ||		/* device removed */
 		     urb->status == -ECONNRESET ||	/* unlinked */
@@ -601,6 +633,7 @@ static void snd_complete_urb(struct urb *urb)
 		err = usb_submit_urb(urb, GFP_ATOMIC);
 	else
 		err = -ENODEV;
+	bk_trace_submit(urb, err);
 	if (err == 0)
 		return;
 
@@ -1026,13 +1059,17 @@ static int wait_clear_urbs(struct snd_usb_endpoint *ep)
 		 * started again: its completion then worked on the restarted
 		 * endpoint's lists, the count went below zero, and the next
 		 * start faulted on freed memory (prepare_outbound_urb). Each
-		 * one still out is killed here (usb_kill_urb waits for it to
-		 * come back, and its completion only clears it: the endpoint
-		 * is stopping), so none is left when the stream starts again.
+		 * one still out was killed here, but usb_kill_urb waits for it
+		 * to come back, and on the Brick one on the feedback endpoint
+		 * (0x81 of a bluebox) never did: the process froze in the
+		 * kernel. Now each one still out is left to the host
+		 * controller (bk_orphan_urb): its completion, if it ever comes,
+		 * only frees it; the endpoint refuses to start until it's set
+		 * up again (new URBs), and the stream's start gets an error.
 		 */
 		for (i = 0; i < ep->nurbs; i++)
-			if (ep->urb[i].urb)
-				usb_kill_urb(ep->urb[i].urb);
+			if (ep->urb[i].urb && test_bit(i, &ep->active_mask))
+				bk_orphan_urb(ep, i);
 		atomic_set(&ep->submitted_urbs, 0);
 		ep->active_mask = 0;
 	}
@@ -1111,11 +1148,15 @@ static int release_urbs(struct snd_usb_endpoint *ep, bool force)
 	for (i = 0; i < ep->nurbs; i++)
 		release_urb_ctx(&ep->urb[i]);
 
-	usb_free_coherent(ep->chip->dev, SYNC_URBS * 4,
-			  ep->syncbuf, ep->sync_dma);
+	/* bk: an URB left to the host controller may still write its
+	 * feedback into the sync buffer: that one stays */
+	if (!ep->bk_orphaned)
+		usb_free_coherent(ep->chip->dev, SYNC_URBS * 4,
+				  ep->syncbuf, ep->sync_dma);
 
 	ep->syncbuf = NULL;
 	ep->nurbs = 0;
+	ep->bk_orphaned = 0;
 	return 0;
 }
 
@@ -1614,6 +1655,14 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 	if (atomic_read(&ep->chip->shutdown))
 		return -EBADFD;
 
+	/* bk: URBs left to the host controller: not until set up again */
+	if (ep->bk_orphaned ||
+	    (ep->sync_source && ep->sync_source->bk_orphaned)) {
+		usb_audio_err(ep->chip, "EP 0x%x: not started: set it up again (an URB never came back)\n",
+			      ep->ep_num);
+		return -EIO;
+	}
+
 	if (ep->sync_source)
 		WRITE_ONCE(ep->sync_source->sync_sink, ep);
 
@@ -1676,6 +1725,7 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 			err = usb_submit_urb(urb, GFP_ATOMIC);
 		else
 			err = -ENODEV;
+		bk_trace_submit(urb, err);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown))
 				usb_audio_err(ep->chip,

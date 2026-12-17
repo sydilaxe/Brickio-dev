@@ -459,6 +459,7 @@ void pr_free_engine(PrEngine *e)
     if (!e) return;
     pr_stop(e);
     while (e->pid > 0) { pr_step(e); usleep(20000); }
+    if (e->o.lowlat_off && e->started) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
     if (e->shm) munmap(e->shm, sizeof(PrRun)), unlink(e->shm_path);
     rts_irq_restore(&e->irq);
     rts_noidle_close(&e->noidle_fd);
@@ -1039,6 +1040,7 @@ static void begin(PrEngine *e, int i)
         snprintf(r->bbm.csv, sizeof r->bbm.csv, "%.120s/%.24s-timeline-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
         snprintf(r->bbm.wcsv, sizeof r->bbm.wcsv, "%.120s/%.24s-windows-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
         if (r->midi) snprintf(r->stall_trace, sizeof r->stall_trace, "%.120s/%.24s-stalls-%.15s-%d.txt", rd, r->card, day, (i + 1) % 10000);
+        if (r->driver == 1) snprintf(r->urb_file, sizeof r->urb_file, "%.120s/%.24s-urbs-%.15s-%d.txt", rd, r->card, day, (i + 1) % 10000);
     }
     memcpy(e->shm, r, sizeof *r);
     journal(e, "start", r);
@@ -1134,6 +1136,8 @@ static void set_midi_urbs(const PrEngine *e)
     char v[16];
     snprintf(v, sizeof v, "%d", e->o.midi_urbs > 0 ? e->o.midi_urbs : 7);
     rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+    /* (and its low-latency playback, as asked: back on when the probe ends) */
+    rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", e->o.lowlat_off ? "N" : "Y");
 }
 
 static int set_driver(PrEngine *e, int want)
@@ -1593,6 +1597,18 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         if (*r->stall_trace) pr_printf(b, "   the USB transfers around each gap (usbmon, %d gaps): %s\n", r->stall_dumps, r->stall_trace);
         else if (*r->stall_why) pr_printf(b, "   the USB transfers around each gap: none written (%s)\n", r->stall_why);
     }
+    if (r->urb_neps) {
+        pr_printf(b, "   the driver's transfers (its own record, %u events%s): the longest wait for one to come back:", r->urb_n,
+                  r->urb_lost ? ", some lost" : "");
+        for (int k = 0; k < r->urb_neps; k++)
+            pr_printf(b, "%s 0x%02x %s %.1f ms at %.2f s (%u back%s)", k ? ";" : "", r->urb_ep[k].ep, r->urb_ep[k].ep & 0x80 ? "in" : "out",
+                      r->urb_ep[k].wait_max_ms, r->urb_ep[k].wait_at, r->urb_ep[k].back,
+                      r->urb_ep[k].fails || r->urb_ep[k].bad ? ", with errors" : "");
+        pr_printf(b, "\n");
+        for (int g = 0; g < r->urb_ngaps; g++) pr_printf(b, "     %s\n", r->urb_gap[g]);
+        if (*r->urb_file) pr_printf(b, "     every transfer around each gap: %s\n", r->urb_file);
+    } else if (*r->urb_why)
+        pr_printf(b, "   the driver's transfers: no record (%s)\n", r->urb_why);
     pr_bbm_text(b, &r->bbm);
 }
 
@@ -1899,6 +1915,7 @@ static void write_report(PrEngine *e)
         if (read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v) != 0 || !*v) snprintf(v, sizeof v, "not loaded yet");
         pr_printf(&b, "the newer driver's MIDI input transfers: %s asked (%d), %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "as it is" : "fewer", e->o.midi_urbs, v);
     }
+    if (e->o.lowlat_off) pr_printf(&b, "the newer driver without low-latency playback (its lowlatency off for this probe)\n");
     if (e->o.midi)
         pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
     if (*e->label) pr_printf(&b, "firmware: %s\n", e->label);
@@ -2067,6 +2084,7 @@ int pr_step(PrEngine *e)
     plan(e);
     if (e->stage == S_ALL_DONE) {
         if (e->tune) tune_stop(), e->tune = 0;
+        if (e->o.lowlat_off) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
         rts_irq_restore(&e->irq);
         rts_noidle_close(&e->noidle_fd);
         return 0;
@@ -2569,6 +2587,155 @@ static void *trace_thread(void *arg)
     return NULL;
 }
 
+/* ---- the newer driver's own record of its transfers (PrRun.urb_*): its trace parameter, read from debugfs */
+struct bk_ev { /* as the driver's struct bk_trace_ev (kmod/snd-usb-audio-bk/src/bktrace.h) */
+    uint64_t t_ns;
+    uint32_t seq;
+    uint8_t ep, kind, dev, errs;
+    int16_t status;
+    uint16_t len, frame, npk;
+};
+_Static_assert(sizeof(struct bk_ev) == 24, "the driver's record: 24 bytes an event");
+#define BK_TRACE_PARAM "/sys/module/snd_usb_audio_bk/parameters/trace"
+#define BK_TRACE_FILE "/sys/kernel/debug/snd_usb_audio_bk_trace"
+#define UR_N 131072 /* the last ~16 s of the interface's transfers */
+static struct bk_ev *ur;
+static unsigned ur_w;
+static int ur_dumped;
+static double ur_last[8]; /* per endpoint (urb_ep's order): when one last came back, s (0 none yet) */
+
+static int urb_ep_index(uint8_t ep)
+{
+    for (int i = 0; i < me->urb_neps; i++)
+        if (me->urb_ep[i].ep == ep) return i;
+    if (me->urb_neps >= 8) return -1;
+    me->urb_ep[me->urb_neps].ep = ep;
+    return me->urb_neps++;
+}
+
+/* a gap's line: each endpoint's longest wait for a transfer to come back, across the gap (from just before it began
+ * to its end), and when that wait began against the gap's start (ms) */
+static void urb_gap_line(char *o, size_t n, double gb, double ge, double ms)
+{
+    double prev[8], best[8], from[8];
+    int errs[8], seen[8];
+    uint8_t eps[8];
+    int ne = 0;
+    size_t w = (size_t)snprintf(o, n, "gap %.0f ms at %.2f s:", ms, gb);
+    unsigned lo = ur_w > UR_N ? ur_w - UR_N : 0;
+    for (unsigned i = lo; i < ur_w; i++) {
+        const struct bk_ev *v = &ur[i % UR_N];
+        double t = (double)(v->t_ns - t_start) / 1e9;
+        if (t < gb - 0.5) continue;
+        if (t > ge + 0.3) break;
+        int k = 0;
+        while (k < ne && eps[k] != v->ep) k++;
+        if (k == ne) {
+            if (ne >= 8) continue;
+            eps[ne] = v->ep, prev[ne] = -1, best[ne] = 0, from[ne] = 0, errs[ne] = 0, seen[ne] = 0, ne++;
+        }
+        if (v->kind == 'F' || (v->kind == 'C' && (v->status || v->errs)))
+            if (t >= gb - 0.05 && t <= ge + 0.05) errs[k]++;
+        if (v->kind != 'C') continue;
+        if (prev[k] >= 0 && t >= gb - 0.02 && prev[k] <= ge && t - prev[k] > best[k]) best[k] = t - prev[k], from[k] = prev[k];
+        prev[k] = t, seen[k] = 1;
+    }
+    for (int k = 0; k < ne && w < n; k++) {
+        if (seen[k] && prev[k] < ge && ge + 0.3 - prev[k] > best[k]) best[k] = ge + 0.3 - prev[k], from[k] = prev[k]; /* (none back after it) */
+        w += (size_t)snprintf(o + w, n - w, "%s 0x%02x %s %.0f ms from %+.0f", k ? ";" : "", eps[k], eps[k] & 0x80 ? "in" : "out",
+                              best[k] * 1e3, (from[k] - gb) * 1e3);
+        if (errs[k] && w < n) w += (size_t)snprintf(o + w, n - w, " (%d errors)", errs[k]);
+    }
+}
+
+static void urb_dump(FILE **out, int all)
+{
+    int n = all_ev_n;
+    while (ur_dumped < n) {
+        int j = ur_dumped;
+        if (all_ev_k[j] != 'g') { ur_dumped++; continue; }
+        double ge = all_ev_t[j], gb = ge - all_ev_ms[j] / 1e3;
+        if (!all && (double)(now_ns() - t_start) / 1e9 < ge + 0.4) break;
+        ur_dumped++;
+        if (me->urb_ngaps < 6) urb_gap_line(me->urb_gap[me->urb_ngaps++], sizeof me->urb_gap[0], gb, ge, all_ev_ms[j]);
+        if (!*me->urb_file || (!*out && !(*out = fopen(me->urb_file, "w")))) continue;
+        fprintf(*out, "== audio gap %.1f ms, %.3f to %.3f s (the driver's transfers: time s, S sent / F refused / C back, endpoint, status, bytes, frame, packets, bad packets)\n",
+                all_ev_ms[j], gb, ge);
+        unsigned lo = ur_w > UR_N ? ur_w - UR_N : 0;
+        for (unsigned i = lo; i < ur_w; i++) {
+            const struct bk_ev *v = &ur[i % UR_N];
+            double t = (double)(v->t_ns - t_start) / 1e9;
+            if (t >= gb - 0.3 && t <= ge + 0.1)
+                fprintf(*out, "%.4f %c 0x%02x %d %u %u %u %u\n", t, v->kind, v->ep, v->status, v->len, v->frame, v->npk, v->errs);
+        }
+    }
+}
+
+static volatile int ur_stop;
+static void *urb_thread(void *arg)
+{
+    int fd = (int)(intptr_t)arg, bus = 0, devn = 0;
+    char p[96], t[64];
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) devn = -1;
+    static struct bk_ev buf[2048];
+    uint64_t seq = 0;
+    int first = 1;
+    FILE *out = NULL;
+    for (int last = 0; !last;) {
+        last = ur_stop;
+        for (;;) {
+            ssize_t k = pread(fd, buf, sizeof buf, (off_t)(seq * sizeof buf[0]));
+            if (k <= 0) break;
+            int m = (int)(k / (ssize_t)sizeof buf[0]);
+            for (int i = 0; i < m; i++) {
+                const struct bk_ev *v = &buf[i];
+                if (!first && v->seq != (uint32_t)seq) me->urb_lost += (uint32_t)(v->seq - (uint32_t)seq);
+                seq = (seq & ~0xffffffffull) + v->seq + 1, first = 0;
+                if (v->t_ns < t_start || (devn >= 0 && v->dev != devn)) continue;
+                ur[ur_w % UR_N] = *v, ur_w++, me->urb_n++;
+                int e = urb_ep_index(v->ep);
+                if (e < 0) continue;
+                if (v->kind == 'F' || v->kind == 'O') { me->urb_ep[e].fails++; continue; } /* (O: never came back, left to the controller) */
+                if (v->kind != 'C') continue;
+                me->urb_ep[e].back++;
+                if (v->status || v->errs) me->urb_ep[e].bad++;
+                double tt = (double)(v->t_ns - t_start) / 1e9;
+                if (ur_last[e] > 0 && tt - ur_last[e] > me->urb_ep[e].wait_max_ms / 1e3)
+                    me->urb_ep[e].wait_max_ms = (float)((tt - ur_last[e]) * 1e3), me->urb_ep[e].wait_at = (float)ur_last[e];
+                ur_last[e] = tt;
+            }
+            if (m < (int)(sizeof buf / sizeof buf[0])) break;
+        }
+        urb_dump(&out, last);
+        if (!last) usleep(20000);
+    }
+    if (out) fclose(out);
+    else me->urb_file[0] = 0;
+    if (!me->urb_n && !*me->urb_why) snprintf(me->urb_why, sizeof me->urb_why, "the driver recorded none of the card's transfers");
+    return NULL;
+}
+
+/* the record on, and its reader started: 1 if it runs (the newer driver only) */
+static int urb_start(pthread_t *th)
+{
+    me->urb_why[0] = 0;
+    if (me->driver != 1 || me->cardnum < 0) { me->urb_file[0] = 0; return 0; }
+    fw_prep();
+    int fd = -1;
+    if (rts_write_file(BK_TRACE_PARAM, "1") != 0)
+        snprintf(me->urb_why, sizeof me->urb_why, "this build of the newer driver keeps no record");
+    else if ((fd = open(BK_TRACE_FILE, O_RDONLY | O_CLOEXEC)) < 0)
+        snprintf(me->urb_why, sizeof me->urb_why, "its record not readable (%s)", strerror(errno));
+    else if (!(ur = calloc(UR_N, sizeof *ur)))
+        snprintf(me->urb_why, sizeof me->urb_why, "no memory for it");
+    else if (pthread_create(th, NULL, urb_thread, (void *)(intptr_t)fd) == 0)
+        return 1;
+    if (fd >= 0) close(fd);
+    me->urb_file[0] = 0;
+    return 0;
+}
+
 /* MIDI clock beside the audio (PrRun.midi): the interface's first MIDI port, through its raw device (no ALSA library
  * needed). Reads what it sends, counting its clocks and their spacing; sends clock at 120 BPM (24 a beat, every
  * 20.833 ms), START first and STOP last, as a sequencer app would */
@@ -2675,6 +2842,8 @@ int pr_child_main(const char *path)
         tr_ok = tr && *me->stall_trace && pthread_create(&tr_th, NULL, trace_thread, NULL) == 0;
         if (!tr_ok) me->stall_trace[0] = 0;
     } else me->stall_trace[0] = 0;
+    pthread_t ur_th;
+    int ur_ok = urb_start(&ur_th);
     if (bbfd >= 0) {
         bb_cap = me->secs * 12 + 200;
         bb_rows = calloc((size_t)bb_cap, sizeof *bb_rows);
@@ -2729,6 +2898,11 @@ int pr_child_main(const char *path)
         for (int i = 0; i < me->irq_ncpu; i++) me->irq_n[i] = irq1[i] - irq0[i];
     }
     if (tr_ok) pthread_join(tr_th, NULL);
+    if (ur_ok) {
+        ur_stop = 1;
+        pthread_join(ur_th, NULL);
+        rts_write_file(BK_TRACE_PARAM, "0");
+    }
     if (bbfd >= 0) close(bbfd), bbm_finish();
     else if (!me->bbm.n) me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));

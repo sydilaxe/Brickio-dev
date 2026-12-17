@@ -247,8 +247,9 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     }
     row++;
     text(1, row++, C_HI, "Settings");
-    const char *lab[9] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels", "Bluebox tuning", "MIDI clock", "MIDI in URBs"};
-    char val[9][120];
+    const char *lab[10] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels", "Bluebox tuning", "MIDI clock", "MIDI in URBs",
+                           "Low latency"};
+    char val[10][120];
     snprintf(val[0], 120, o->quick ? "quick (about 5 minutes)" : "full (about 15 minutes)");
     snprintf(val[1], 120, o->drivers ? "on: the built-in and the newer driver" : "off");
     snprintf(val[2], 120, o->risky ? "ON: 32 frames on full-speed USB too, last (may freeze)" : "off: nothing that may freeze the Brick");
@@ -263,7 +264,8 @@ static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
     snprintf(val[7], 120, "%s", MC[o->midi & 3]);
     if (o->midi_urbs > 0) snprintf(val[8], 120, "%d: the newer driver queues %d MIDI input transfers (restart the Brick after installing)", o->midi_urbs, o->midi_urbs);
     else snprintf(val[8], 120, "as it is (7, Linux 5.15's)");
-    for (int i = 0; i < 9; i++) {
+    snprintf(val[9], 120, o->lowlat_off ? "OFF: the newer driver on its usual path (a fuller queue, a little more latency)" : "on: the newer driver's low-latency playback");
+    for (int i = 0; i < 10; i++) {
         if (i == u->sel) fill(0, row * CH, W, CH, C_SEL);
         text(3, row, i == u->sel ? C_HI : C_FG, "%-16s %s", lab[i], val[i]);
         row++;
@@ -415,7 +417,7 @@ static int app(PrOptions *o)
             if (b < 0) continue;
             if (u.screen == HOME) {
                 if (b == 0 && u.sel > 0) u.sel--;
-                else if (b == 1 && u.sel < 8) u.sel++;
+                else if (b == 1 && u.sel < 9) u.sel++;
                 else if (b == 2 || b == 3) {
                     if (u.sel == 0) o->quick = !o->quick;
                     else if (u.sel == 1) o->drivers = !o->drivers;
@@ -424,6 +426,7 @@ static int app(PrOptions *o)
                     else if (u.sel == 4) o->firmware = !o->firmware, o->bbtune = 0;
                     else if (u.sel == 6) o->bbtune = !o->bbtune, o->firmware = 0;
                     else if (u.sel == 7) o->midi = (o->midi + (b == 3 ? 1 : 3)) & 3;
+                    else if (u.sel == 9) o->lowlat_off = !o->lowlat_off;
                     else if (u.sel == 8) { static const int U[] = {0, 1, 2, 4}; int k = 0; while (k < 3 && U[k] != o->midi_urbs) k++; o->midi_urbs = U[(k + (b == 3 ? 1 : 3)) % 4]; }
                     else o->more_channels = !o->more_channels;
                     /* the engine takes the options as it starts: a fresh one with them */
@@ -487,6 +490,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--firmware")) o.firmware = 1;
         else if (!strcmp(a, "--bluebox-tune")) o.bbtune = 1;
         else if (!strcmp(a, "--midi-urbs") && i + 1 < argc) o.midi_urbs = atoi(argv[++i]);
+        else if (!strcmp(a, "--no-lowlatency")) o.lowlat_off = 1;
         else if (!strcmp(a, "--midi-clock") && i + 1 < argc) {
             const char *m = argv[++i];
             o.midi = !strcmp(m, "read") ? 1 : !strcmp(m, "send") ? 2 : !strcmp(m, "both") ? 3 : 0;
@@ -501,7 +505,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--midi-clock read|send|both] [--midi-urbs 1-7] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--midi-clock read|send|both] [--midi-urbs 1-7] [--no-lowlatency] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
     }

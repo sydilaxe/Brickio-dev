@@ -56,6 +56,7 @@
 #include <sound/asequencer.h>
 #include "usbaudio.h"
 #include "midi.h"
+#include "bktrace.h"
 #include "power.h"
 #include "helper.h"
 
@@ -186,6 +187,7 @@ static const uint8_t snd_usbmidi_cin_length[] = {
 static int snd_usbmidi_submit_urb(struct urb *urb, gfp_t flags)
 {
 	int err = usb_submit_urb(urb, flags);
+	bk_trace_submit(urb, err);
 	if (err < 0 && err != -ENODEV)
 		dev_err(&urb->dev->dev, "usb_submit_urb: %d\n", err);
 	return err;
@@ -250,6 +252,7 @@ static void snd_usbmidi_in_urb_complete(struct urb *urb)
 {
 	struct snd_usb_midi_in_endpoint *ep = urb->context;
 
+	bk_trace_complete(urb);
 	if (urb->status == 0) {
 		dump_urb("received", urb->transfer_buffer, urb->actual_length);
 		ep->umidi->usb_protocol_ops->input(ep, urb->transfer_buffer,
@@ -277,6 +280,7 @@ static void snd_usbmidi_out_urb_complete(struct urb *urb)
 	unsigned int urb_index;
 	unsigned long flags;
 
+	bk_trace_complete(urb);
 	spin_lock_irqsave(&ep->buffer_lock, flags);
 	urb_index = context - ep->urbs;
 	ep->active_urbs &= ~(1 << urb_index);

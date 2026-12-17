@@ -52,6 +52,7 @@ Settings
                    With it on, each report also says whether the Brick's cores stalled with the audio,
                    and writes the USB transfers around each stall (<card>-stalls-<date>-<n>.txt).
   MIDI in URBs     the newer driver's MIDI input transfers kept queued (1, 2 or 4; 7 as it is).
+  Low latency      OFF runs the newer driver on its usual path (a fuller queue, a little more latency).
                    The driver loads once per start of the Brick: restart it after installing.
 
 What it writes (in this folder)

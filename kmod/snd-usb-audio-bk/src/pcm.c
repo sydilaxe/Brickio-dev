@@ -628,8 +628,8 @@ static int lowlatency_playback_available(struct snd_pcm_runtime *runtime,
 
 	if (subs->direction == SNDRV_PCM_STREAM_CAPTURE)
 		return false;
-	/* disabled via module option? */
-	if (!chip->lowlatency)
+	/* disabled via module option? (bk: as the option is now) */
+	if (!chip->lowlatency || !snd_usb_bk_lowlatency())
 		return false;
 	if (in_free_wheeling_mode(runtime))
 		return false;

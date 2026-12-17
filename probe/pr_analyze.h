@@ -263,6 +263,19 @@ typedef struct {
     int hb_core[2];          /* the cores the wakes ran on: the audio's, and the one the USB interrupt was set to at the start */
     int irq_ncpu;            /* the USB controller's interrupts in the run, per core (irq_ncpu 0: not found) */
     unsigned irq_n[8];
+    /* (0.7.5) the newer driver's own record of its transfers (its trace parameter): per endpoint, over the run and
+     * around each gap, when each transfer came back */
+    char urb_why[64];        /* why there is none ("" there is, or not the newer driver) */
+    char urb_file[200];      /* every transfer around each gap, if written */
+    unsigned urb_n, urb_lost; /* events read; lost (the driver's record written over before they were read) */
+    int urb_neps;
+    struct {
+        unsigned char ep;
+        unsigned back, fails, bad;    /* came back; submits refused; came back with an error status or bad packets */
+        float wait_max_ms, wait_at;   /* the longest between two coming back, and when it began (s) */
+    } urb_ep[8];
+    int urb_ngaps;
+    char urb_gap[6][240];    /* the first gaps: each endpoint's silence across it */
 } PrRun;
 #define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:

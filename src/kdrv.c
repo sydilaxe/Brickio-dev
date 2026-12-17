@@ -279,7 +279,7 @@ int kd_lowlat(int card, char *why, int n)
     if (!*acc) return -1; /* closed: not playing yet */
     snprintf(p, sizeof p, "%s/sys/module/snd_usb_audio_bk/parameters/lowlatency", root);
     if (read_line(p, l, sizeof l) == 0 && (l[0] == 'N' || l[0] == '0')) {
-        snprintf(why, (size_t)n, "card %d on %s, low-latency playback OFF: the module was loaded with lowlatency=0", card, NEW);
+        snprintf(why, (size_t)n, "card %d on %s, low-latency playback OFF: its lowlatency parameter is off", card, NEW);
         return 0;
     }
     if (implicit_fb(card)) {

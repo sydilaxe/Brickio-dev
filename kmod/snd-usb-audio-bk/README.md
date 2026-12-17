@@ -107,7 +107,21 @@ Allwinner's Linux 4.9.191 for the A133 from Creality's Sonic Pad SDK, as
 [plastron](https://github.com/ericreinsmidt/plastron) keeps it (pinned by sha256);
 `config/trimui-brick-4.9.191.config` is the config built into TrimUI's kernels (the Brick's and the
 Brick Pro's are the same). `prebuilt/` is this build, debug information stripped:
-`sha256 314b728c464f50b764d865e502dddd449dd184d5a4b0626f0050a4beacbb7be5`.
+`sha256 784bd14083d5c90afc3f7e773d80cb250988bbf06c912fc9ef31635654434b0f`.
+
+## brickio's additions
+
+- `midi_in_urbs` (1 to 7, default 7, writable at run time): the MIDI input transfers kept queued while a
+  port is open. brickio loads the module with 1 (see the changelog: 7 stalled a bluebox's audio).
+- `trace` (0/1, default 0, writable at run time): a record of every audio and MIDI transfer the driver sends
+  and gets back (`src/bktrace.c`), read from debugfs `snd_usb_audio_bk_trace`. The Brick's kernel has no
+  usbmon (`CONFIG_USB_MON` off), so the Probe reads this around each audio gap instead.
+- `lowlatency` is writable at run time (taken when a stream is next set up), so the Probe can test
+  without low-latency playback without reloading the module.
+- A stop whose URB the host controller never gives back (the Brick's EHCI, the feedback endpoint of a
+  full-speed interface behind a hub) no longer waits forever: after a second the URB is left to the
+  controller, the endpoint refuses to start until it's set up again, and the stream's start fails
+  instead of the process freezing in the kernel.
 
 ## Licence
 
