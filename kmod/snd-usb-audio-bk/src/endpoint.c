@@ -17,6 +17,7 @@
 #include "helper.h"
 #include "card.h"
 #include "endpoint.h"
+#include "bktrace.h"
 #include "pcm.h"
 #include "clock.h"
 #include "quirks.h"
@@ -523,6 +524,7 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 			err = usb_submit_urb(ctx->urb, GFP_ATOMIC);
 		else
 			err = -ENODEV;
+		bk_trace_submit(ctx->urb, err);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown)) {
 				usb_audio_err(ep->chip,
@@ -550,6 +552,7 @@ static void snd_complete_urb(struct urb *urb)
 	struct snd_usb_endpoint *ep = ctx->ep;
 	int err;
 
+	bk_trace_complete(urb);
 	if (unlikely(urb->status == -ENOENT ||		/* unlinked */
 		     urb->status == -ENODEV ||		/* device removed */
 		     urb->status == -ECONNRESET ||	/* unlinked */
@@ -601,6 +604,7 @@ static void snd_complete_urb(struct urb *urb)
 		err = usb_submit_urb(urb, GFP_ATOMIC);
 	else
 		err = -ENODEV;
+	bk_trace_submit(urb, err);
 	if (err == 0)
 		return;
 
@@ -1676,6 +1680,7 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 			err = usb_submit_urb(urb, GFP_ATOMIC);
 		else
 			err = -ENODEV;
+		bk_trace_submit(urb, err);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown))
 				usb_audio_err(ep->chip,

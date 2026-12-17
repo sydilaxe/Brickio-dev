@@ -44,6 +44,7 @@
 #include "usbaudio.h"
 #include "card.h"
 #include "midi.h"
+#include "bktrace.h"
 #include "mixer.h"
 #include "proc.h"
 #include "quirks.h"
@@ -1186,4 +1187,22 @@ static struct usb_driver usb_audio_driver = {
 	.supports_autosuspend = 1,
 };
 
-module_usb_driver(usb_audio_driver);
+static int __init usb_audio_bk_init(void)
+{
+	int err;
+
+	bk_trace_init();
+	err = usb_register(&usb_audio_driver);
+	if (err)
+		bk_trace_exit();
+	return err;
+}
+
+static void __exit usb_audio_bk_exit(void)
+{
+	usb_deregister(&usb_audio_driver);
+	bk_trace_exit();
+}
+
+module_init(usb_audio_bk_init);
+module_exit(usb_audio_bk_exit);

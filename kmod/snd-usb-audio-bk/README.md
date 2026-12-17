@@ -107,7 +107,15 @@ Allwinner's Linux 4.9.191 for the A133 from Creality's Sonic Pad SDK, as
 [plastron](https://github.com/ericreinsmidt/plastron) keeps it (pinned by sha256);
 `config/trimui-brick-4.9.191.config` is the config built into TrimUI's kernels (the Brick's and the
 Brick Pro's are the same). `prebuilt/` is this build, debug information stripped:
-`sha256 314b728c464f50b764d865e502dddd449dd184d5a4b0626f0050a4beacbb7be5`.
+`sha256 4697b64ddfa840b200ee6dbb69da3039d17f9e8504a31743672a2538e5ce2eb4`.
+
+## brickio's additions
+
+- `midi_in_urbs` (1 to 7, default 7, writable at run time): the MIDI input transfers kept queued while a
+  port is open. brickio loads the module with 1 (see the changelog: 7 stalled a bluebox's audio).
+- `trace` (0/1, default 0, writable at run time): a record of every audio and MIDI transfer the driver sends
+  and gets back (`src/bktrace.c`), read from debugfs `snd_usb_audio_bk_trace`. The Brick's kernel has no
+  usbmon (`CONFIG_USB_MON` off), so the Probe reads this around each audio gap instead.
 
 ## Licence
 
