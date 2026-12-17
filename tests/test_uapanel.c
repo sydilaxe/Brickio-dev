@@ -54,6 +54,9 @@ int ua_clock(char *name, int n, int *valid)
     return clocks;
 }
 void ua_cycle_clock(int d) { clock_cur = (clock_cur + (d < 0 ? 1 : d)) % 2; }
+static int usb_midi = -1;
+int ua_usb_midi(void) { return usb_midi; }
+void ua_set_usb_midi(int on) { if (usb_midi >= 0) usb_midi = on ? 1 : 0; }
 
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
@@ -193,6 +196,18 @@ int main(void)
         draw_at(s ? 1024 : 640, s ? 768 : 480, s ? 12 : 8, s ? 24 : 16);
         CHECK(!outside, "with the CLOCK row: %d outside", outside);
     }
+    uap_open(0);
+    /* 0.7.5: an interface with its own USB MIDI (the bluebox): the USB MIDI row, last of brickio's */
+    clocks = 0, usb_midi = 1;
+    uap_open(1);
+    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN); /* out, in, outpair, buffer, latency, mode, driver, wifi: USB MIDI the 9th */
+    uap_button(UAP_A);
+    CHECK(usb_midi == 0, "USB MIDI off (%d)", usb_midi);
+    uap_button(UAP_RIGHT);
+    CHECK(usb_midi == 1, "and on again (%d)", usb_midi);
+    draw_at(640, 480, 8, 16);
+    CHECK(!outside, "with the USB MIDI row: %d outside", outside);
+    usb_midi = -1;
     uap_open(0);
 
     /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */
