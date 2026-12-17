@@ -1127,17 +1127,23 @@ static int find_ko(PrEngine *e)
 }
 
 /* the card on driver want (1 newer); 1 when it's back under its name */
+/* the newer driver's MIDI input transfers, if it is loaded: as asked, or its own 7 when "as it is" (it keeps a value
+ * from an earlier probe until it is unloaded) */
+static void set_midi_urbs(const PrEngine *e)
+{
+    char v[16];
+    snprintf(v, sizeof v, "%d", e->o.midi_urbs > 0 ? e->o.midi_urbs : 7);
+    rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+}
+
 static int set_driver(PrEngine *e, int want)
 {
     PrCard *c = card(e);
     if (!c || c->num < 0) return 0;
-    if (e->o.midi_urbs > 0) { /* (the newer driver may have just been loaded) */
-        char v[16];
-        snprintf(v, sizeof v, "%d", e->o.midi_urbs);
-        rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
-    }
+    set_midi_urbs(e);
     if (card_driver(c->num) == want) { e->drv_now = want; return 1; }
     int moved = want ? kd_take() : kd_give_back();
+    set_midi_urbs(e); /* (kd_take may have just loaded it, at its default) */
     if (moved <= 0) return 0;
     for (int k = 0; k < 100; k++) { /* the card goes and comes back: up to 10 s */
         usleep(100000);
@@ -2035,11 +2041,7 @@ static void write_report(PrEngine *e)
 void pr_start(PrEngine *e)
 {
     if (e->started || !e->ncards) return;
-    if (e->o.midi_urbs > 0) { /* (the newer driver's, once loaded; again at each driver change: set_driver) */
-        char v[16];
-        snprintf(v, sizeof v, "%d", e->o.midi_urbs);
-        rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
-    }
+    set_midi_urbs(e); /* (the newer driver's, if loaded; again at each driver change: set_driver) */
     e->started = 1, e->ci = 0, e->stage = S_INIT;
     if (geteuid() == 0) {
         TuneConfig tc = {.keep_off = (1u << 2) | (1u << 3), .keep_wifi = e->o.keep_wifi};
