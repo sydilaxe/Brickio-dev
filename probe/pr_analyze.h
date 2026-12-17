@@ -251,7 +251,7 @@ typedef struct {
     double midi_in_bpm;      /* the tempo of the clock it sent, from the clocks' spacing (0: none) */
     double midi_in_gap_max;  /* the longest gap between two clocks it sent, ms */
     /* (0.7.5) what a stall is, with MIDI clock on: two threads above the audio's priority that wake every ms, one on
-     * the audio's core (3), one on the USB interrupt's (2): if they wake on time through an audio gap, the cores were
+     * the audio's core (3), one on the USB interrupt's (hb_core[1]): if they wake on time through an audio gap, the cores were
      * free and the USB transfers came back late; if they stall too, a core was held (an interrupt, the kernel) */
     int hb_on;
     float hb_max[2];         /* [core 3, core 2]: the longest a wake came late, ms */
@@ -259,6 +259,10 @@ typedef struct {
     float hb_t[2][16], hb_ms[2][16]; /* the first 16: when (s), how late (ms) */
     char stall_trace[200];   /* the USB transfers (usbmon) around each audio gap, if written */
     int stall_dumps;
+    char stall_why[64];      /* why there is no trace ("" none asked, or written) */
+    int hb_core[2];          /* the cores the wakes ran on: the audio's, and the one the USB interrupt was set to at the start */
+    int irq_ncpu;            /* the USB controller's interrupts in the run, per core (irq_ncpu 0: not found) */
+    unsigned irq_n[8];
 } PrRun;
 #define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:

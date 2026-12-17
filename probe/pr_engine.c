@@ -1571,15 +1571,21 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         pr_printf(b, "\n");
     }
     if (r->hb_on) {
-        static const char *C[] = {"the audio's core (3)", "the USB interrupt's core (2)"};
+        static const char *C[] = {"the audio's core", "the USB interrupt's core"};
         for (int k = 0; k < 2; k++) {
-            pr_printf(b, "   a 1 ms wake on %s: at most %.1f ms late, %d over 10 ms", C[k], r->hb_max[k], r->hb_n[k]);
+            pr_printf(b, "   a 1 ms wake on %s (%d): at most %.1f ms late, %d over 10 ms", C[k], r->hb_core[k], r->hb_max[k], r->hb_n[k]);
             for (int i = 0; i < r->hb_n[k] && i < 16; i++) pr_printf(b, "%s%.2fs %.0fms", i ? ", " : ": ", r->hb_t[k][i], r->hb_ms[k][i]);
             pr_printf(b, "\n");
         }
         if (r->nev_all)
             pr_printf(b, "   (the wakes on time through the audio's gaps: the cores were free, the USB transfers came back late; late with them: a core was held)\n");
+        if (r->irq_ncpu) {
+            pr_printf(b, "   the USB controller's interrupts in the run, by core:");
+            for (int i = 0; i < r->irq_ncpu; i++) pr_printf(b, " %d: %u", i, r->irq_n[i]);
+            pr_printf(b, "\n");
+        }
         if (*r->stall_trace) pr_printf(b, "   the USB transfers around each gap (usbmon, %d gaps): %s\n", r->stall_dumps, r->stall_trace);
+        else if (*r->stall_why) pr_printf(b, "   the USB transfers around each gap: none written (%s)\n", r->stall_why);
     }
     pr_bbm_text(b, &r->bbm);
 }
@@ -1883,9 +1889,9 @@ static void write_report(PrEngine *e)
     pr_printf(&b, "brickio probe %s, %s\n%s%s mode%s%s\n", PR_VERSION, stamp, e->o.firmware ? "firmware test, " : e->o.bbtune ? "bluebox tuning test, " : "", e->o.quick ? "quick" : "full",
               e->o.risky ? ", risky runs allowed" : "", e->o.quiet ? ", silent (no clicks)" : "");
     if (e->o.midi_urbs > 0) {
-        char v[16] = "?";
-        read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v);
-        pr_printf(&b, "the newer driver's MIDI input transfers: %s asked, %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "7" : "fewer", v);
+        char v[16] = "";
+        if (read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v) != 0 || !*v) snprintf(v, sizeof v, "not loaded yet");
+        pr_printf(&b, "the newer driver's MIDI input transfers: %s asked (%d), %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "as it is" : "fewer", e->o.midi_urbs, v);
     }
     if (e->o.midi)
         pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
@@ -2421,10 +2427,43 @@ static void bbm_finish(void)
 }
 
 /* ---- what a stall is (PrRun.hb_*, stall_trace): with MIDI clock on */
+/* the interrupts of the controller serving the card, per core (n: cores read; 0 none found); aff: the first core of its
+ * affinity (-1 unknown) */
+static int usb_irq_counts(unsigned *cnt, int max, int *aff)
+{
+    char p[96], t[64];
+    int bus = 0, devn = 0, ncpu = 0, found = 0;
+    if (aff) *aff = -1;
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) return 0;
+    FILE *f = fopen("/proc/interrupts", "r");
+    if (!f) return 0;
+    char line[512], want[16];
+    snprintf(want, sizeof want, ":usb%d", bus);
+    for (int i = 0; i < max; i++) cnt[i] = 0;
+    if (fgets(line, sizeof line, f)) for (char *c = line; (c = strstr(c, "CPU")); c += 3) ncpu++;
+    if (ncpu > max) ncpu = max;
+    while (fgets(line, sizeof line, f)) {
+        int irq;
+        if (sscanf(line, " %d:", &irq) != 1) continue;
+        const char *m = strstr(line, want);
+        if (!m || (m[strlen(want)] >= '0' && m[strlen(want)] <= '9')) continue;
+        char *s = strchr(line, ':') + 1;
+        for (int i = 0; i < ncpu; i++) cnt[i] += (unsigned)strtoul(s, &s, 10);
+        if (!found && aff) {
+            char a[32] = "";
+            snprintf(p, sizeof p, "/proc/irq/%d/smp_affinity_list", irq);
+            if (read_line(p, a, sizeof a) == 0 && a[0] >= '0' && a[0] <= '9') *aff = atoi(a);
+        }
+        found = 1;
+    }
+    fclose(f);
+    return found ? ncpu : 0;
+}
 static volatile int hb_stop;
 static void *hb_thread(void *arg)
 {
-    int k = (int)(intptr_t)arg, core = k ? 2 : 3;
+    int k = (int)(intptr_t)arg, core = me->hb_core[k];
     struct sched_param sp = {.sched_priority = (me->prio > 0 ? me->prio : 80) + 1};
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
     if (sysconf(_SC_NPROCESSORS_ONLN) >= 4) {
@@ -2456,17 +2495,49 @@ static void *hb_thread(void *arg)
 #define TR_N 8192
 static struct { uint64_t t; char l[150]; } *tr;
 static int tr_w, tr_dumped;
+/* the gaps not yet written: the transfers from 0.3 s before each began to its end (all: at the run's end, those just
+ * ended too) */
+static void trace_dump(FILE **out, int all)
+{
+    int n = all_ev_n;
+    while (tr_dumped < n && me->stall_dumps < 20) {
+        int j = tr_dumped;
+        if (all_ev_k[j] != 'g') { tr_dumped++; continue; }
+        uint64_t end = t_start + (uint64_t)(all_ev_t[j] * 1e9), beg = end - (uint64_t)(all_ev_ms[j] * 1e6) - 300000000ull;
+        if (!all && now_ns() < end + 200000000ull) break;
+        tr_dumped++;
+        if (!*out && !(*out = fopen(me->stall_trace, "w"))) {
+            snprintf(me->stall_why, sizeof me->stall_why, "couldn't write it (%s)", strerror(errno));
+            break;
+        }
+        fprintf(*out, "== audio gap %.1f ms ending at %.3f s (usbmon 'u' lines, each with the probe's time in s)\n", all_ev_ms[j], all_ev_t[j]);
+        int from = tr_w > TR_N ? tr_w - TR_N : 0;
+        for (int i = from; i < tr_w; i++)
+            if (tr[i % TR_N].t >= beg && tr[i % TR_N].t <= end + 100000000ull)
+                fprintf(*out, "%.4f %s\n", (double)(tr[i % TR_N].t - t_start) / 1e9, tr[i % TR_N].l);
+        me->stall_dumps++;
+    }
+}
+
 static void *trace_thread(void *arg)
 {
     (void)arg;
     int bus = 0, devn = 0;
     char p[96], t[64], dev[24];
     snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
-    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) return NULL;
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) {
+        snprintf(me->stall_why, sizeof me->stall_why, "the card's USB bus not found");
+        me->stall_trace[0] = 0;
+        return NULL;
+    }
     snprintf(dev, sizeof dev, ":%d:%03d:", bus, devn);
     snprintf(p, sizeof p, "/sys/kernel/debug/usb/usbmon/%du", bus);
     int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) { me->stall_trace[0] = 0; return NULL; }
+    if (fd < 0) {
+        snprintf(me->stall_why, sizeof me->stall_why, "no usbmon in this kernel (%s)", strerror(errno));
+        me->stall_trace[0] = 0;
+        return NULL;
+    }
     FILE *out = NULL;
     static char buf[65536], line[4096];
     size_t ll = 0;
@@ -2484,25 +2555,14 @@ static void *trace_thread(void *arg)
                 tr_w++;
             }
         }
-        /* a gap that ended over 0.2 s ago, not yet written: the transfers from 0.3 s before it began to its end */
-        int n = all_ev_n;
-        while (tr_dumped < n && me->stall_dumps < 20) {
-            int j = tr_dumped;
-            if (all_ev_k[j] != 'g') { tr_dumped++; continue; }
-            uint64_t end = t_start + (uint64_t)(all_ev_t[j] * 1e9), beg = end - (uint64_t)(all_ev_ms[j] * 1e6) - 300000000ull;
-            if (now_ns() < end + 200000000ull) break;
-            tr_dumped++;
-            if (!out && !(out = fopen(me->stall_trace, "w"))) break;
-            fprintf(out, "== audio gap %.1f ms ending at %.3f s (usbmon 'u' lines, each with the probe's time in s)\n", all_ev_ms[j], all_ev_t[j]);
-            int from = tr_w > TR_N ? tr_w - TR_N : 0;
-            for (int i = from; i < tr_w; i++)
-                if (tr[i % TR_N].t >= beg && tr[i % TR_N].t <= end + 100000000ull)
-                    fprintf(out, "%.4f %s\n", (double)(tr[i % TR_N].t - t_start) / 1e9, tr[i % TR_N].l);
-            me->stall_dumps++;
-        }
+        trace_dump(&out, 0);
     }
+    trace_dump(&out, 1);
     if (out) fclose(out);
-    else me->stall_trace[0] = 0;
+    else {
+        if (!*me->stall_why) snprintf(me->stall_why, sizeof me->stall_why, tr_w ? "no gaps to show" : "usbmon showed none of the card's transfers");
+        me->stall_trace[0] = 0;
+    }
     close(fd);
     return NULL;
 }
@@ -2600,7 +2660,12 @@ int pr_child_main(const char *path)
     int midi_on = me->midi && me->cardnum >= 0 && pthread_create(&midi_th, NULL, midi_thread, NULL) == 0;
     pthread_t hb_th[2], tr_th;
     int hb_ok[2] = {0, 0}, tr_ok = 0;
+    unsigned irq0[8];
+    int irq_nc = 0;
     if (me->midi && me->cardnum >= 0) {
+        int aff = -1;
+        irq_nc = usb_irq_counts(irq0, 8, &aff);
+        me->hb_core[0] = 3, me->hb_core[1] = aff >= 0 && aff != 3 ? aff : 2;
         me->hb_on = 1;
         for (int k = 0; k < 2; k++) hb_ok[k] = pthread_create(&hb_th[k], NULL, hb_thread, (void *)(intptr_t)k) == 0;
         fw_prep();
@@ -2655,6 +2720,12 @@ int pr_child_main(const char *path)
     if (midi_on) midi_stop = 1, pthread_join(midi_th, NULL);
     hb_stop = 1;
     for (int k = 0; k < 2; k++) if (hb_ok[k]) pthread_join(hb_th[k], NULL);
+    if (irq_nc) {
+        unsigned irq1[8];
+        int nc = usb_irq_counts(irq1, 8, NULL);
+        me->irq_ncpu = nc == irq_nc ? nc : 0;
+        for (int i = 0; i < me->irq_ncpu; i++) me->irq_n[i] = irq1[i] - irq0[i];
+    }
     if (tr_ok) pthread_join(tr_th, NULL);
     if (bbfd >= 0) close(bbfd), bbm_finish();
     else if (!me->bbm.n) me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
