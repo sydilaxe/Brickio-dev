@@ -107,7 +107,7 @@ Allwinner's Linux 4.9.191 for the A133 from Creality's Sonic Pad SDK, as
 [plastron](https://github.com/ericreinsmidt/plastron) keeps it (pinned by sha256);
 `config/trimui-brick-4.9.191.config` is the config built into TrimUI's kernels (the Brick's and the
 Brick Pro's are the same). `prebuilt/` is this build, debug information stripped:
-`sha256 feaa3a5d39661db82511c0089246a9b258fbbf78fc129e2711b36ed981b7053f`.
+`sha256 314b728c464f50b764d865e502dddd449dd184d5a4b0626f0050a4beacbb7be5`.
 
 ## Licence
 

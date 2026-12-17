@@ -156,6 +156,13 @@ int main(void)
         close(m);
     }
 done:
+    /* 0.7.5: an interface's MIDI left alone, and taken again */
+    midi_ignore("368e:0018", 1);
+    CHECK(midi_ignored("368e:0018") && midi_ignored("368E:0018") && !midi_ignored("2367:000c"), "the bluebox's MIDI left alone");
+    midi_ignore("368e:0018", 1);
+    midi_ignore("368e:0018", 0);
+    CHECK(!midi_ignored("368e:0018"), "and taken again");
+
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

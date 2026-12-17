@@ -131,6 +131,8 @@ probe: build/brickio-probe
 	@echo test > build/probe-smoke/firmware.txt
 	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --firmware --dir build/probe-smoke > build/probe-smoke/fw.txt
 	@ls build/probe-smoke/reports/*-fwsum-*.csv >/dev/null && grep -q 'The firmware test of "test"' build/probe-smoke/fw.txt && echo "probe firmware test: ok"
+	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --bluebox-tune --dir build/probe-smoke > build/probe-smoke/tune.txt
+	@grep -q 'The bluebox tuning test of "test"' build/probe-smoke/tune.txt && ls build/probe-smoke/reports/*-tune-*.txt >/dev/null && echo "probe bluebox tuning test: ok"
 app: build/aarch64/brickio-probe
 	@rm -rf "build/app" && mkdir -p "build/app/BrickIO-Probe"
 	cp build/aarch64/brickio-probe probe/app/mux_launch.sh probe/app/README.txt "build/app/BrickIO-Probe/"

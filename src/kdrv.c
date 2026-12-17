@@ -54,7 +54,10 @@ int kd_load(const char *ko)
         return -1;
     }
 #ifdef SYS_finit_module
-    long r = syscall(SYS_finit_module, fd, "", 0);
+    /* one MIDI input transfer queued, not 7: with 7, an open MIDI port (a bluebox's, clock running) stalled the audio
+     * for ~65 ms at a time at small buffers; 1 ran 64 x 3 and 96 x 3 clean (Probe, 0.7.5). A module without the
+     * parameter ignores it */
+    long r = syscall(SYS_finit_module, fd, "midi_in_urbs=1", 0);
     int e = errno;
 #else
     long r = -1;
