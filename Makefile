@@ -20,7 +20,7 @@ TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
 
-.PHONY: test check cross tools version probe app app-nextui
+.PHONY: test check cross tools version probe app app-nextui ipad-sd
 test: $(addprefix build/,$(TESTS))
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
 
@@ -138,6 +138,7 @@ app: build/aarch64/brickio-probe
 	cp build/aarch64/brickio-probe probe/app/mux_launch.sh probe/app/README.txt "build/app/BrickIO-Probe/"
 	chmod +x "build/app/BrickIO-Probe/mux_launch.sh" "build/app/BrickIO-Probe/brickio-probe"
 	cp kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko "build/app/BrickIO-Probe/" 2>/dev/null || true
+	cp kmod/usb-gadget-bk/prebuilt/*.ko kmod/usb-gadget-bk/brick-usb-device.sh "build/app/BrickIO-Probe/" 2>/dev/null || true
 	cd build/app && rm -f ../BrickIO-Probe.muxapp && python3 -m zipfile -c ../BrickIO-Probe.muxapp BrickIO-Probe
 	@echo "build/BrickIO-Probe.muxapp"
 # NextUI: a pak is a folder with a launch.sh, in Tools/<platform> on the card (tg5040: the Brick, Brick Pro, Smart Pro)
@@ -147,8 +148,18 @@ app-nextui: build/aarch64/brickio-probe
 	cp build/aarch64/brickio-probe probe/app/launch.sh probe/app/README.txt "$(NEXTUI_PAK)/"
 	chmod +x "$(NEXTUI_PAK)/launch.sh" "$(NEXTUI_PAK)/brickio-probe"
 	cp kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko "$(NEXTUI_PAK)/" 2>/dev/null || true
+	cp kmod/usb-gadget-bk/prebuilt/*.ko kmod/usb-gadget-bk/brick-usb-device.sh "$(NEXTUI_PAK)/" 2>/dev/null || true
 	cd build/nextui && rm -f ../BrickIO-Probe-nextui.zip && python3 -m zipfile -c ../BrickIO-Probe-nextui.zip Tools
 	@echo "build/BrickIO-Probe-nextui.zip"
+build/aarch64/ipad-test: tools/ipad-test.c
+	@mkdir -p build/aarch64
+	$(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -o $@ $< -ldl -lpthread -lm -s
+# the iPad USB test launchers (docs/ipad.md): unzip build/BrickIO-iPad-USB.zip at the SD card's root
+ipad-sd: build/aarch64/ipad-test
+	rm -rf build/ipad-sd
+	sh tools/ipad-sd.sh
+	cd build/ipad-sd && rm -f ../BrickIO-iPad-USB.zip && python3 -m zipfile -c ../BrickIO-iPad-USB.zip MUOS Tools
+	@echo "build/BrickIO-iPad-USB.zip"
 build/aarch64/blink-test: tools/blink-test.c src/blink.c src/blinkio.c src/aring.c src/link.c $(HDR)
 	@mkdir -p build/aarch64
 	$(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -o $@ \

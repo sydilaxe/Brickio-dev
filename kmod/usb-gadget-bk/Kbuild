@@ -1,0 +1,15 @@
+# usb-gadget-bk: Linux 5.15's USB audio (UAC2) and MIDI gadget functions, for the
+# Brick's 4.9 kernel, so the Brick's bottom port can be an audio and MIDI device
+# for an iPad (or a computer). See README.md.
+
+obj-m := usb_f_uac2_bk.o usb_f_midi_bk.o
+
+usb_f_uac2_bk-objs := src/f_uac2.o src/u_audio.o
+usb_f_midi_bk-objs := src/f_midi.o
+
+# 5.15's USB audio class headers ahead of the kernel's (4.9's audio-v2.h lacks
+# the feature unit's), shared with snd-usb-audio-bk; the gadget's own headers
+# (u_f.h, ...) are the kernel's
+NOSTDINC_FLAGS += -I$(src)/../snd-usb-audio-bk/include
+ccflags-y += -include $(src)/compat/compat.h
+ccflags-y += -I$(srctree)/drivers/usb/gadget -I$(srctree)/drivers/usb/gadget/function

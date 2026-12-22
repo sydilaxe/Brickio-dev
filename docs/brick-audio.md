@@ -23,7 +23,7 @@ device lists, hot-plugged, reopened if it goes.
 - **One isochronous endpoint binds, in either direction** (64, 196 and 294 bytes a millisecond), but
   **one each way doesn't** (error 524, not supported by the controller).
 
-So a Brick can't be a two-way standard sound card. Full results:
+So a Brick can't be a two-way standard sound card. It can be a one-way one, with MIDI beside it, for an iPad or a computer: [ipad.md](ipad.md). Full results:
 [trimui-brick-resources, docs/hardware.md](https://github.com/sydilaxe/Trimui-Brick-Resources/blob/claude/relaxed-brahmagupta-yhd2my/docs/hardware.md).
 
 ## The way: brickio's own channel on bulk (B)
