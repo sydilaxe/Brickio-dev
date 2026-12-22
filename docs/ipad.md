@@ -33,7 +33,31 @@ On the Brick's side the audio is the ALSA card **`USBHost`** (its playback in `r
 Lightning camera adapter, an iPad gives a device little power: use the USB 3 adapter with its charger
 plugged in if iOS says the accessory needs too much power.
 
-## Testing it (Brick, then Brick Pro)
+## Testing it with only the iPad (no computer, no SSH)
+
+`make ipad-sd` makes `build/BrickIO-iPad-USB.zip` (each release carries it): four launchers, each as a
+MustardOS app and a NextUI tool, **iPad USB Record**, **Sample**, **MIDI** and **Off**. Each sets the
+port up, runs a test for a while with the screen dark (`tools/ipad-test.c`), returns to the menu and
+adds what happened to `ipad-test.log` in its own folder.
+
+1. On the iPad, unzip it in Files, then put the SD card in the iPad's card reader.
+   **Copy only the `iPad USB ...` folders**, into the card's existing `MUOS/application` (MustardOS)
+   or `Tools/tg5040` (NextUI). Never move the zip's `MUOS` or `Tools` folder onto the card's own:
+   Files would replace the card's folder.
+2. Card back in the Brick. Plug the iPad into the Brick's bottom port, then launch **iPad USB MIDI**.
+   On the iPad, a MIDI app (a MIDI monitor, AUM, GarageBand) shows a "Brick" port and gets C, E, G
+   notes every 2 seconds for a minute; play some notes back to "Brick" meanwhile.
+3. **iPad USB Record**: in a recording app (GarageBand, AUM, Voice Memos with the input chosen), record
+   the "Brick" input: a 440 Hz tone with a click each second, for a minute. Listen for crackle.
+4. **iPad USB Sample**: within the first seconds, play music on the iPad with the output set to
+   "Brick" (Control Centre's output picker). The Brick records 30 s into `ipad-sample.wav` in the
+   launcher's folder: listen to it from Files on the iPad.
+5. **iPad USB Off**.
+6. Card in the iPad: send the four `ipad-test.log` files (one per launcher folder) and say what you
+   heard. If a log says the iPad never took the port, try the other USB-C port (Brick Pro) and launch
+   again.
+
+## Testing it over SSH (Brick, then Brick Pro)
 
 No brickio app open (its clock link holds the bottom port). The BrickIO Probe's folder on the card has
 `usb_f_uac2_bk.ko`, `usb_f_midi_bk.ko` and `brick-usb-device.sh`; SSH in as root over Wi-Fi and `cd`
