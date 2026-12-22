@@ -327,6 +327,25 @@ int main(void)
         remove(path);
     }
 
+    /* a lane always in the mix: kept, and no IN MAIN MIX row */
+    {
+        static const UarLaneInfo MX[2] = {{"VOICE A", UAR_LANE_INPUT | UAR_LANE_MIXED}, {"MORPH", UAR_LANE_MIXED}};
+        UarRouting mr;
+        memset(&mr, 0, sizeof mr);
+        mr.l[0] = (UarLane){UAR_IN_MAIN, UAR_OUT_PAIR + 1, 0, 0};
+        mr.l[1] = (UarLane){UAR_IN_OFF, UAR_OUT_PAIR + 3, 0, 0};
+        UarPage mp = {"ROUTING", NULL, MX, 2, &mr, NULL, 0, NULL, chans, on_change, NULL, NULL, NULL, 0, 0};
+        ch_in = ch_out = 8;
+        uar_page_fix(&mp);
+        CHECK(mr.l[0].keep && mr.l[1].keep, "always in the mix: kept");
+        uar_resolve(&p, &mr, 2, NULL, 8, 8, 0, 0);
+        CHECK(p.l[0].to_mix && p.l[0].own_n == 2 && p.l[1].to_mix, "in the mix and on its own");
+        uar_page_open(&mp, 1);
+        draw_at(&mp, 1024, 768, 12, 28);
+        CHECK(!outside && !strstr(seen, "IN MAIN MIX") && strstr(seen, "MORPH|OUT 7-8|"), "no IN MAIN MIX row: %s", seen);
+        uar_page_open(&mp, 0);
+    }
+
     CHECK(!strcmp(uar_in_name(UAR_IN_PAIR + 3), "IN 7-8") && !strcmp(uar_out_name(UAR_OUT_CH + 2), "OUT 3"), "names");
 
     if (fails) printf("test_uaroute: %d FAILED\n", fails);
