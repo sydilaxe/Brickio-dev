@@ -11,15 +11,26 @@ SECS=@SECS@
 echo app >/tmp/act_go 2>/dev/null
 cd "$(dirname "$0")" || exit 1
 chmod +x ./ipad-test ./brick-usb-device.sh 2>/dev/null
+# each step on the card before the next (sync), so a freeze still leaves the log of what froze
 {
 	echo "==== $(date) iPad USB $MODE, from $(pwd)"
+	echo "== dmesg before"
+	dmesg 2>/dev/null | tail -n 5
+	sync
 	if [ "$MODE" = off ]; then
 		./brick-usb-device.sh down
-	elif BRICK_USB_FORCE=1 ./brick-usb-device.sh up "$MODE"; then
-		./ipad-test "$MODE" "$SECS" "$(pwd)"
+	else
+		echo "setting the port up (loading the modules)..."
+		sync
+		if BRICK_USB_FORCE=1 ./brick-usb-device.sh up "$MODE"; then
+			sync
+			./ipad-test "$MODE" "$SECS" "$(pwd)"
+		fi
 	fi
+	sync
 	./brick-usb-device.sh status
 	echo "== dmesg"
 	dmesg 2>/dev/null | tail -n 40
 	echo
 } >>ipad-test.log 2>&1
+sync

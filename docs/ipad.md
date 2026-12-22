@@ -11,6 +11,8 @@ finds it.
   iPad (Lightning) ─ Lightning to USB 3 Camera Adapter ─ cable ─ Brick bottom port      (optional)
 ```
 
+**Status:** works on a Brick Pro (MustardOS) with an iPad over USB-C on the bottom port (2026-12-22): record, sample and MIDI both ways at once, no dropouts. The Brick is still to be run.
+
 What it is: a class-compliant USB Audio Class 2 device plus a USB MIDI port, so iOS needs no
 driver, and any app that takes a USB interface (GarageBand, AUM, Loopy Pro, Koala, ...) sees it.
 `kmod/usb-gadget-bk` has the modules and `brick-usb-device.sh`, which sets the port up.
@@ -46,7 +48,8 @@ adds what happened to `ipad-test.log` in its own folder.
    Files would replace the card's folder.
 2. Card back in the Brick. Plug the iPad into the Brick's bottom port, then launch **iPad USB MIDI**.
    On the iPad, a MIDI app (a MIDI monitor, AUM, GarageBand) shows a "Brick" port and gets C, E, G
-   notes every 2 seconds for a minute; play some notes back to "Brick" meanwhile.
+   notes every 2 seconds for 30 s; play some notes back to "Brick" meanwhile. The screen stays dark
+   until the test ends (up to 45 s waiting for the iPad, then the test): that is expected.
 3. **iPad USB Record**: in a recording app (GarageBand, AUM, Voice Memos with the input chosen), record
    the "Brick" input: a 440 Hz tone with a click each second, for a minute. Listen for crackle.
 4. **iPad USB Sample**: within the first seconds, play music on the iPad with the output set to

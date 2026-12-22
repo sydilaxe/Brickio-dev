@@ -6,7 +6,7 @@ set -eu
 OUT=build/ipad-sd
 K=kmod/usb-gadget-bk
 mkdir -p "$OUT"
-for m in record:Record:60 sample:Sample:30 midi:MIDI:60 off:Off:0; do
+for m in record:Record:60 sample:Sample:30 midi:MIDI:30 off:Off:0; do
 	mode=${m%%:*} rest=${m#*:}
 	title=${rest%%:*} secs=${rest#*:}
 	for d in "$OUT/MUOS/application/iPad USB $title:mux_launch.sh" "$OUT/Tools/tg5040/iPad USB $title.pak:launch.sh"; do
