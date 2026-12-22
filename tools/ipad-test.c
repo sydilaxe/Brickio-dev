@@ -50,6 +50,7 @@ static void say(const char *fmt, ...)
     vprintf(fmt, ap);
     putchar('\n');
     fflush(stdout);
+    fsync(fileno(stdout)); /* on the card at once: a Brick restarted by its power button keeps the log */
     pthread_mutex_unlock(&log_lock);
     va_end(ap);
 }
@@ -287,8 +288,8 @@ int main(int argc, char **argv)
     if (secs > 600) secs = 600;
     int audio = !strcmp(mode, "record") ? 1 : !strcmp(mode, "sample") ? 2 : 0;
     say("ipad-test %s, %d s", mode, secs);
-    say("waiting up to 90 s for the iPad to take the port (plug it into this port now if it isn't)");
-    if (!wait_configured(90)) {
+    say("waiting up to 45 s for the iPad to take the port (plug it into this port now if it isn't)");
+    if (!wait_configured(45)) {
         say("the iPad never configured the port: try the Brick's other USB-C port, another cable, or the camera adapter with power");
         return 1;
     }

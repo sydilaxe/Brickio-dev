@@ -7,10 +7,11 @@ Four launchers, each a MustardOS app (Applications) and a NextUI tool (Tools):
                     second for 60 s; MIDI both ways
   iPad USB Sample   the Brick samples the iPad: it records 30 s of what the iPad plays into
                     ipad-sample.wav in this folder; MIDI both ways
-  iPad USB MIDI     MIDI only, 60 s
+  iPad USB MIDI     MIDI only, 30 s
   iPad USB Off      the port back to normal (an app's clock link can have it again)
 
-While a test runs the screen stays dark; the menu comes back when it ends. During every test the
+While a test runs the screen stays dark, up to 45 s waiting for the iPad plus the test itself
+(Record 60 s, Sample 30 s, MIDI 30 s); the menu comes back when it ends. During every test the
 Brick sends the notes C, E, G to the iPad every 2 seconds on its "Brick" MIDI port, and logs every
 MIDI byte the iPad sends.
 
