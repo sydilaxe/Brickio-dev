@@ -778,13 +778,14 @@ static void f_midi_out_trigger(struct snd_rawmidi_substream *substream, int up)
 		clear_bit(substream->number, &midi->out_triggered);
 }
 
-static const struct snd_rawmidi_ops gmidi_in_ops = {
+/* bk: not const: 4.9's snd_rawmidi_set_ops takes them as they are */
+static struct snd_rawmidi_ops gmidi_in_ops = {
 	.open = f_midi_in_open,
 	.close = f_midi_in_close,
 	.trigger = f_midi_in_trigger,
 };
 
-static const struct snd_rawmidi_ops gmidi_out_ops = {
+static struct snd_rawmidi_ops gmidi_out_ops = { /* bk */
 	.open = f_midi_out_open,
 	.close = f_midi_out_close,
 	.trigger = f_midi_out_trigger
@@ -1202,7 +1203,7 @@ static struct configfs_attribute *midi_attrs[] = {
 	NULL,
 };
 
-static const struct config_item_type midi_func_type = {
+static struct config_item_type midi_func_type = { /* bk: not const, for 4.9's configfs */
 	.ct_item_ops	= &midi_item_ops,
 	.ct_attrs	= midi_attrs,
 	.ct_owner	= THIS_MODULE,

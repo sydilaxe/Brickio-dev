@@ -138,6 +138,7 @@ app: build/aarch64/brickio-probe
 	cp build/aarch64/brickio-probe probe/app/mux_launch.sh probe/app/README.txt "build/app/BrickIO-Probe/"
 	chmod +x "build/app/BrickIO-Probe/mux_launch.sh" "build/app/BrickIO-Probe/brickio-probe"
 	cp kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko "build/app/BrickIO-Probe/" 2>/dev/null || true
+	cp kmod/usb-gadget-bk/prebuilt/*.ko kmod/usb-gadget-bk/brick-usb-device.sh "build/app/BrickIO-Probe/" 2>/dev/null || true
 	cd build/app && rm -f ../BrickIO-Probe.muxapp && python3 -m zipfile -c ../BrickIO-Probe.muxapp BrickIO-Probe
 	@echo "build/BrickIO-Probe.muxapp"
 # NextUI: a pak is a folder with a launch.sh, in Tools/<platform> on the card (tg5040: the Brick, Brick Pro, Smart Pro)
@@ -147,6 +148,7 @@ app-nextui: build/aarch64/brickio-probe
 	cp build/aarch64/brickio-probe probe/app/launch.sh probe/app/README.txt "$(NEXTUI_PAK)/"
 	chmod +x "$(NEXTUI_PAK)/launch.sh" "$(NEXTUI_PAK)/brickio-probe"
 	cp kmod/snd-usb-audio-bk/prebuilt/snd-usb-audio-bk.ko "$(NEXTUI_PAK)/" 2>/dev/null || true
+	cp kmod/usb-gadget-bk/prebuilt/*.ko kmod/usb-gadget-bk/brick-usb-device.sh "$(NEXTUI_PAK)/" 2>/dev/null || true
 	cd build/nextui && rm -f ../BrickIO-Probe-nextui.zip && python3 -m zipfile -c ../BrickIO-Probe-nextui.zip Tools
 	@echo "build/BrickIO-Probe-nextui.zip"
 build/aarch64/blink-test: tools/blink-test.c src/blink.c src/blinkio.c src/aring.c src/link.c $(HDR)

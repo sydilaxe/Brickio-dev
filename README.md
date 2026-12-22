@@ -128,6 +128,13 @@ the one built in, with a script that moves an interface between the two: low-lat
 direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. See
 [its README](kmod/snd-usb-audio-bk/README.md).
 
+## A Brick on an iPad
+
+`kmod/usb-gadget-bk` makes the bottom port a class-compliant USB audio (UAC2) and MIDI device for an iPad,
+an iPhone or a computer: the iPad records the Brick, or the Brick samples the iPad (audio one way at a time,
+the port's limit), with MIDI both ways beside it. Built; not yet run on a Brick. See
+[docs/ipad.md](docs/ipad.md), which has the test.
+
 ## BrickIO Probe: testing an interface
 
 `probe/` is an app for MustardOS (`BrickIO-Probe.muxapp`, in each release) and NextUI

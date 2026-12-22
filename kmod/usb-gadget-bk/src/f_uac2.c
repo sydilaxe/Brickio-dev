@@ -1248,7 +1248,7 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
 	if (FUOUT_EN(uac2_opts) || FUIN_EN(uac2_opts))
     agdev->notify = afunc_notify;
 
-	ret = g_audio_setup(agdev, "UAC2 PCM", "UAC2_Gadget");
+	ret = g_audio_setup(agdev, "USB host", "USBHost"); /* bk: the card on the Brick stands for the host at the other end (the iPad) */
 	if (ret)
 		goto err_free_descs;
 
@@ -1896,7 +1896,7 @@ static struct configfs_attribute *f_uac2_attrs[] = {
 	NULL,
 };
 
-static const struct config_item_type f_uac2_func_type = {
+static struct config_item_type f_uac2_func_type = { /* bk: not const, for 4.9's configfs */
 	.ct_item_ops	= &f_uac2_item_ops,
 	.ct_attrs	= f_uac2_attrs,
 	.ct_owner	= THIS_MODULE,
