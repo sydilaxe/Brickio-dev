@@ -4,7 +4,7 @@ Linux 5.15's USB Audio Class 2 and USB MIDI gadget functions, built as modules f
 kernel, so the Brick's (or Brick Pro's) **bottom port** can be a class-compliant audio and MIDI device
 for an iPad, an iPhone or a computer. No driver on the other side. `brick-usb-device.sh` sets it up.
 
-**Status: built, not yet run on a Brick.** It compiles against the same Allwinner A133 tree and TrimUI
+**Status: works on a Brick Pro (MustardOS, 2026-12-22), with an iPad over USB-C on the bottom port:** record (60 s, no underruns), sample (30 s, no overruns or clicks), MIDI both ways (notes heard in GarageBand; AUM's MIDI-CI SysEx received). The Brick (non-Pro) is still to be run. It compiles against the same Allwinner A133 tree and TrimUI
 config as `snd-usb-audio-bk`, with no errors or warnings, and its version string matches the Brick's
 kernel. Whether the iPad takes it can only be seen on the device: [docs/ipad.md](../../docs/ipad.md).
 

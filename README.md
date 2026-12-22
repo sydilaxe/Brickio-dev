@@ -132,7 +132,7 @@ direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. 
 
 `kmod/usb-gadget-bk` makes the bottom port a class-compliant USB audio (UAC2) and MIDI device for an iPad,
 an iPhone or a computer: the iPad records the Brick, or the Brick samples the iPad (audio one way at a time,
-the port's limit), with MIDI both ways beside it. Built; not yet run on a Brick. See
+the port's limit), with MIDI both ways beside it. Works on a Brick Pro with an iPad (MustardOS); the Brick still to run. See
 [docs/ipad.md](docs/ipad.md), which has the test.
 
 ## BrickIO Probe: testing an interface

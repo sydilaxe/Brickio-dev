@@ -11,6 +11,8 @@ finds it.
   iPad (Lightning) ─ Lightning to USB 3 Camera Adapter ─ cable ─ Brick bottom port      (optional)
 ```
 
+**Status:** works on a Brick Pro (MustardOS) with an iPad over USB-C on the bottom port (2026-12-22): record, sample and MIDI both ways at once, no dropouts. The Brick is still to be run.
+
 What it is: a class-compliant USB Audio Class 2 device plus a USB MIDI port, so iOS needs no
 driver, and any app that takes a USB interface (GarageBand, AUM, Loopy Pro, Koala, ...) sees it.
 `kmod/usb-gadget-bk` has the modules and `brick-usb-device.sh`, which sets the port up.
