@@ -57,6 +57,11 @@ void ua_cycle_clock(int d) { clock_cur = (clock_cur + (d < 0 ? 1 : d)) % 2; }
 static int usb_midi = -1;
 int ua_usb_midi(void) { return usb_midi; }
 void ua_set_usb_midi(int on) { if (usb_midi >= 0) usb_midi = on ? 1 : 0; }
+static int ipad = -1, ipad_port;
+int ua_ipad(void) { return ipad; }
+int ua_ipad_port(void) { return ipad > 0 ? ipad_port : 0; }
+void ua_set_ipad(int m) { if (ipad >= 0) ipad = m; }
+void ua_cycle_ipad(int d) { if (ipad >= 0) ipad = ((ipad + (d > 0 ? 1 : -1)) % 3 + 3) % 3; }
 
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
@@ -208,6 +213,27 @@ int main(void)
     draw_at(640, 480, 8, 16);
     CHECK(!outside, "with the USB MIDI row: %d outside", outside);
     usb_midi = -1;
+    uap_open(0);
+    /* 0.7.5: the iPad's row (the app ships the gadget modules), last of brickio's */
+    ipad = 0;
+    uap_open(1);
+    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN); /* out, in, outpair, buffer, latency, mode, driver, wifi: IPAD USB the 9th */
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|IPAD USB|") && strstr(seen, "|OFF|"), "the IPAD USB row, off: %s", seen);
+    uap_button(UAP_RIGHT);
+    CHECK(ipad == 1, "RECORD (%d)", ipad);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|RECORD  plug in the iPad|") != NULL, "RECORD, waiting: %s", seen);
+    ipad_port = 2;
+    uap_button(UAP_A);
+    CHECK(ipad == 2, "A: SAMPLE (%d)", ipad);
+    draw_at(640, 480, 8, 16);
+    CHECK(!outside, "with the IPAD USB row: %d outside", outside);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|SAMPLE  iPad connected|") != NULL, "SAMPLE, connected: %s", seen);
+    uap_button(UAP_LEFT), uap_button(UAP_LEFT);
+    CHECK(ipad == 0, "back to OFF (%d)", ipad);
+    ipad = -1;
     uap_open(0);
 
     /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */

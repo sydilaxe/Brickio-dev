@@ -23,5 +23,11 @@ if [ -d "$tmp/brickio/kmod/snd-usb-audio-bk/prebuilt" ]; then
 	mkdir -p "$dir/kmod"
 	cp "$tmp"/brickio/kmod/snd-usb-audio-bk/prebuilt/*.ko "$tmp"/brickio/kmod/snd-usb-audio-bk/bk-usb-audio.sh "$dir/kmod/"
 fi
+# the iPad's USB audio and MIDI gadget (0.7.5 on): shipped beside the app, the pop-up's IPAD USB row loads them
+# (usbaudio, uaipad.h); without them the row isn't shown
+if [ -d "$tmp/brickio/kmod/usb-gadget-bk/prebuilt" ]; then
+	mkdir -p "$dir/kmod"
+	cp "$tmp"/brickio/kmod/usb-gadget-bk/prebuilt/*.ko "$dir/kmod/"
+fi
 printf '%s %s\n' "$ref" "$(git -C "$tmp/brickio" rev-parse --short HEAD)" > "$dir/BRICKIO_VERSION"
 echo "brickio $(cat "$dir/BRICKIO_VERSION") in $dir"

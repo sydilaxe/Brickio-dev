@@ -289,6 +289,14 @@ Every choice is kept in `audio.txt` as it is made: the devices, the pairs, the b
 BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUNE`, `<APP>_DRIVER` and
 `<APP>_BUFFER` in launch.sh still win, and the pop-up says so.
 
+**IPAD USB** (0.7.5): shown when the app ships `usb_f_uac2_bk.ko` and `usb_f_midi_bk.ko` in its working folder
+(beside `snd-usb-audio-bk.ko`: `tools/brickio-sync.sh` puts them in the app's `kmod/`; the app's package copies
+them next to its program, as it does the driver). OFF / RECORD / SAMPLE: the bottom port becomes a USB audio and
+MIDI device for an iPad (docs/ipad.md). RECORD copies the app's output to the iPad (the interface keeps playing);
+SAMPLE makes the iPad the app's input. MIDI goes both ways in either, through the "Brick" MIDI port that midi.c
+opens by itself. Nothing for the app to call: the clock link is lent to the iPad and given back, and ua_stop turns
+it off. Not kept between runs.
+
 ## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
 `uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way

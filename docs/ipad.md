@@ -98,10 +98,18 @@ there. Keep each step's output, and `dmesg | tail -30` after any that fails.
 
 Send the outputs, and for steps 5 to 8 whether the audio was clean. Then the same on the Brick Pro.
 
-## Next, once the test passes
+## Inside the apps (brickio 0.7.5): the IPAD USB row
 
-- A brickio call (and a row in the apps' audio pop-up) for the mode, so no SSH is needed: the
-  script's steps in C, beside the clock link (`link.c`), with the modules loaded the way `kdrv.c`
-  loads the newer audio driver.
-- `usbaudio` lists `USBHost` by name ("IPAD / USB HOST"), on the direct path, with the ring
-  following the iPad's clock when the app's own interface runs on another.
+Hold MENU for the audio pop-up: **IPAD USB** is the last of brickio's rows, shown when the app ships the two
+modules. Left / right (or A) steps OFF → RECORD → SAMPLE:
+
+- **RECORD**: the iPad records the app. A copy of the app's output goes to the iPad, while the app keeps
+  playing to its own interface (or the speaker) as before. Record the "Brick" input in AUM or GarageBand.
+- **SAMPLE**: the app samples the iPad. Play to the "Brick" output on the iPad, and that is the app's input
+  in place of its interface's (a sampler records it, effects process it).
+- MIDI both ways in either, on the "Brick" MIDI port, which the app lists among its MIDI ports.
+
+The row says `plug in the iPad` until the iPad takes the port, then `iPad connected`. The app's clock link
+(Brick to Brick) is off while the iPad has the port, and back when the row is OFF; leaving the app turns it
+OFF. The iPad runs on its own clock: between it and the app is the same drift-following ring as the input's,
+so the app's audio never waits on the iPad (an iPad not recording just gets nothing).
