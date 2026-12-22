@@ -1,7 +1,7 @@
 # brickio
 
 USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia Street, HI5,
-Jaffedrone, RadioScan) on MustardOS: one shared library, so each app gets the same low latency, the
+Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
 **Version 0.7.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
@@ -40,6 +40,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `namepop.c/h` | **The name pop-up**: name a sample on an on-screen keyboard (A-Z, 0-9, '-') and choose the folder it goes in, or name a new one; drawn like the audio pop-up, with the app's font and colours. The app does the renaming and moving with the answer (Columbia Street's recordings, Conduit's takes) | new in 0.7.3 |
 | `uaroute.c/h` | **The routing page**: what each of the app's lanes (modules, voices, tracks) hears and where it goes on a multichannel interface, with presets, a row for the audio pop-up and `routing.txt`; the plan and copies for the audio thread. TrimFX's ROUTING page, made general | new in 0.7.4 |
 | `samplefs.c/h` | **Sample files**: one way for every app to name, file and list the samples it records and loads (`NAME_tail.wav`, folders one deep, + NEW as SAMPLES1, SAMPLES2 ..., a taken name as NAME-2, moves that never overwrite), and the name pop-up's folders for a root ([docs/samples.md](docs/samples.md)) | new in 0.7.3 |
+| `plat.h` | **The firmware**, header only: MustardOS, NextUI or TrimUI OS (`plat_get`), its Wi-Fi script (`plat_netscript`: what the audio mode stops and starts) and its board (`plat_board`, `plat_is_pro`) | new in 0.7.5 |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -129,7 +130,8 @@ direct path, newer implicit feedback and quirks. Built; not yet run on a Brick. 
 
 ## BrickIO Probe: testing an interface
 
-`probe/` is an app for MustardOS (`BrickIO-Probe.muxapp`, in each release) that tests the USB audio interface
+`probe/` is an app for MustardOS (`BrickIO-Probe.muxapp`, in each release) and NextUI
+(`BrickIO-Probe-nextui.zip`: unzip it at the card's root for `Tools/tg5040/BrickIO Probe.pak`) that tests the USB audio interface
 plugged in and finds the settings that run it best with brickio's apps. It runs the same audio path the apps
 do (`duplex.c`), each test in its own process, with a journal so that a setting that froze the Brick is known
 and skipped next time.

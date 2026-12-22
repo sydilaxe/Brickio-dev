@@ -128,6 +128,24 @@ int main(void)
     CHECK(n == 1 && strstr(get(D "snd-usb-audio-bk/unbind"), "1-1:1.0") && strstr(get(D "snd-usb-audio/bind"), "1-1:1.0"),
           "given back to the built-in driver (%d: %s)", n, kd_note());
 
+    /* given back per device (0.7.5): an app set to the newer driver for some interfaces leaves the others' going
+     * back; the one the filter wants on the newer driver stays there */
+    snprintf(cmd, sizeof cmd, "rm -rf %s" D "snd-usb-audio/1-1:1.*", R);
+    if (system(cmd)) {}
+    put(D "snd-usb-audio/bind", "");
+    put(D "snd-usb-audio-bk/unbind", "");
+    put("/sys/bus/usb/devices/1-1/idProduct", "0002\n"); /* (one the filter wants on the newer driver) */
+    kd_filter(keep_bluebox);
+    n = kd_give_back();
+    CHECK(n == 0 && !strcmp(get(D "snd-usb-audio-bk/unbind"), "") && strstr(kd_note(), "kept on the newer driver"),
+          "wanted on the newer driver: not given back (%d: %s)", n, kd_note());
+    put("/sys/bus/usb/devices/1-1/idProduct", "0001\n"); /* (one set to the built-in driver) */
+    mk(D "snd-usb-audio/1-1:1.0"); /* (the kernel, on bind) */
+    n = kd_give_back();
+    CHECK(n == 1 && strstr(get(D "snd-usb-audio-bk/unbind"), "1-1:1.0") && strstr(get(D "snd-usb-audio/bind"), "1-1:1.0"),
+          "set to the built-in driver: given back (%d: %s)", n, kd_note());
+    kd_filter(NULL);
+
     /* on the Brick, with no module file: refused, nothing changes */
     kd_root(NULL);
     CHECK(kd_load("/nonexistent/snd-usb-audio-bk.ko") < 0 && strstr(kd_note(), "built-in driver stays"),
@@ -198,7 +216,7 @@ int main(void)
     put("/proc/asound/card1/pcm0p/sub0/hw_params", hb);
     CHECK(kd_lowlat(1, why, sizeof why) == 1 && strstr(why, "ON (written with writei"), "writei: on (%s)", why);
     put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "N\n");
-    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "lowlatency=0"), "lowlatency=0: off (%s)", why);
+    CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "lowlatency parameter is off"), "lowlatency=0: off (%s)", why);
     put("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y\n");
     /* implicit feedback: the playback synced to the capture's own data endpoint */
     const char *implicit = "x : USB Audio\n\nPlayback:\n  Interface 1\n    Endpoint: 0x01 (1 OUT) (ASYNC)\n    Sync Endpoint: 0x82 (2 IN)\n"

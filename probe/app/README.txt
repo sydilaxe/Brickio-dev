@@ -40,12 +40,30 @@ Settings
                    for each dropout whether the bluebox lost packets just before it or only after, and
                    writes the run's timeline (every read, every dropout) beside the report.
 
+  Bluebox tuning   for a bluebox with the metrics add-on: 6 stream starts, a long hold (3 minutes;
+                   10 in full mode) and 3 host buffer sizes, about 8 minutes (20 in full). Each run
+                   keeps the bluebox's 1.6 s windows: where its loop holds the playback ring, how a
+                   start gets there, how low it runs, its integrator and clock, the capture ring and
+                   the engine's load. The finding says what the prefill, the loop gain, the ring
+                   target and the integrator limit could be. Name the firmware in firmware.txt first.
+  MIDI clock       off, READ (count the clock the interface sends), SEND (send clock at 120 BPM)
+                   or BOTH, on its MIDI port during every run: to see whether MIDI clock on the same
+                   USB device makes the audio drop. Run the same test with it off and on, and compare.
+                   With it on, each report also says whether the Brick's cores stalled with the audio,
+                   and writes the USB transfers around each stall (<card>-stalls-<date>-<n>.txt).
+  MIDI in URBs     the newer driver's MIDI input transfers kept queued (1, 2 or 4; 7 as it is).
+  Low latency      OFF runs the newer driver on its usual path (a fuller queue, a little more latency).
+                   The driver loads once per start of the Brick: restart it after installing.
+
 What it writes (in this folder)
   reports/<card>-<date>.txt   everything: the finding, every run, the kernel's messages, the
                               interface's USB descriptors decoded, what ALSA accepts, its controls
   reports/<card>-<date>.csv   the runs, one a line
   reports/<card>-fw-<date>.*  the same for a firmware test
   reports/<card>-fwsum-<date>.csv   a firmware test's summary; the next one is compared with it
+  reports/<card>-tune-<date>.*  the same for the bluebox tuning test; <card>-tunesum-<date>.csv
+                              its runs, one a line, and <card>-windows-<date>-<n>.csv each
+                              run's 1.6 s windows
   reports/<card>-timeline-<date>-<n>.csv   a bluebox's counters every 0.1 s through run n, with
                               the dropouts in time order
   probe-journal.txt           which run is going (so a freeze is known next time)
@@ -55,6 +73,7 @@ Over SSH (no screen needed)
   ./brickio-probe --cli               the quick test
   ./brickio-probe --cli --full        the full one
   ./brickio-probe --cli --firmware    the firmware test
+  ./brickio-probe --cli --bluebox-tune --full   the bluebox tuning test, 10-minute hold
   ./brickio-probe --inventory         only what's plugged in
   ./brickio-probe --cli --more-channels   tested in its configuration with the most channels
   ./brickio-probe --help              every option

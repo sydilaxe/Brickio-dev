@@ -372,6 +372,7 @@ struct PrEngine {
     int drv_switch; /* 1: the choice is on the other driver (it ran clean long, with less latency): A writes driver= */
     char label[96]; /* the firmware's name (firmware.txt), for the firmware test */
     int add_debug; /* the next add(): a run with the driver's debug messages on (a key of its own) */
+    int again; /* the next add()s: run even if one with the same key ran (the tuning test's repeated starts) */
     int first; /* this card's first run: the runs before it are another card's */
     int choice; /* index of the confirmed run (-1 none) */
     int safer;
@@ -391,6 +392,7 @@ static void card_line(PrBuf *b, const PrCard *c)
 
 static const char *phase_name(const PrEngine *e, int ph)
 {
+    if (e->o.bbtune && ph == S_WAYS) return "the bluebox tuning test";
     if (e->o.firmware && ph == S_WAYS) return "the firmware test, on the driver it was on";
     if (e->o.firmware && ph == S_DRV_RUNS) return "the firmware test, on the other driver";
     return PHASE[ph < S_ALL_DONE ? ph : S_ALL_DONE];
@@ -433,6 +435,7 @@ PrEngine *pr_new(const PrOptions *o)
     if (k > 0) e->exe[k] = 0;
     e->noidle_fd = -1, e->kfd = -1, e->pid = -1, e->cur = -1, e->choice = -1, e->safer = -1;
     e->app_way[0] = e->app_way[1] = 0;
+    if (e->o.bbtune) e->o.firmware = 0, e->o.drivers = 0; /* (its own runs, on the driver it's on) */
     if (e->o.firmware) e->o.drivers = 1;
     char lp[400], lt[256];
     snprintf(lp, sizeof lp, "%s/firmware.txt", e->dir);
@@ -456,6 +459,7 @@ void pr_free_engine(PrEngine *e)
     if (!e) return;
     pr_stop(e);
     while (e->pid > 0) { pr_step(e); usleep(20000); }
+    if (e->o.lowlat_off && e->started) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
     if (e->shm) munmap(e->shm, sizeof(PrRun)), unlink(e->shm_path);
     rts_irq_restore(&e->irq);
     rts_noidle_close(&e->noidle_fd);
@@ -902,9 +906,10 @@ static PrRun *add(PrEngine *e, int way, int rate, int frames, int periods, int s
     r->loop = phase == S_CABLE ? 1 : e->loop;
     r->min_thr = phase == S_CABLE ? 0.02f : e->loop_thr;
     r->prio = e->tune ? 90 : 80;
+    r->midi = c->midi_ports ? e->o.midi : 0;
     r->state = PR_WAIT;
     r->debug = e->add_debug; /* (before known(): a debug re-run is not the run it repeats) */
-    if (phase != S_CONFIRM && known(e, r)) return NULL; /* run already */
+    if (phase != S_CONFIRM && !e->again && known(e, r)) return NULL; /* run already */
     char key[160];
     pr_run_key(r, key, sizeof key);
     for (int i = 0; i < e->nunf; i++)
@@ -1033,6 +1038,9 @@ static void begin(PrEngine *e, int i)
         snprintf(rd, sizeof rd, "%s/reports", e->dir);
         mkdir(rd, 0755);
         snprintf(r->bbm.csv, sizeof r->bbm.csv, "%.120s/%.24s-timeline-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
+        snprintf(r->bbm.wcsv, sizeof r->bbm.wcsv, "%.120s/%.24s-windows-%.15s-%d.csv", rd, r->card, day, (i + 1) % 10000);
+        if (r->midi) snprintf(r->stall_trace, sizeof r->stall_trace, "%.120s/%.24s-stalls-%.15s-%d.txt", rd, r->card, day, (i + 1) % 10000);
+        if (r->driver == 1) snprintf(r->urb_file, sizeof r->urb_file, "%.120s/%.24s-urbs-%.15s-%d.txt", rd, r->card, day, (i + 1) % 10000);
     }
     memcpy(e->shm, r, sizeof *r);
     journal(e, "start", r);
@@ -1121,12 +1129,25 @@ static int find_ko(PrEngine *e)
 }
 
 /* the card on driver want (1 newer); 1 when it's back under its name */
+/* the newer driver's MIDI input transfers, if it is loaded: as asked, or its own 7 when "as it is" (it keeps a value
+ * from an earlier probe until it is unloaded) */
+static void set_midi_urbs(const PrEngine *e)
+{
+    char v[16];
+    snprintf(v, sizeof v, "%d", e->o.midi_urbs > 0 ? e->o.midi_urbs : 7);
+    rts_write_file("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v);
+    /* (and its low-latency playback, as asked: back on when the probe ends) */
+    rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", e->o.lowlat_off ? "N" : "Y");
+}
+
 static int set_driver(PrEngine *e, int want)
 {
     PrCard *c = card(e);
     if (!c || c->num < 0) return 0;
+    set_midi_urbs(e);
     if (card_driver(c->num) == want) { e->drv_now = want; return 1; }
     int moved = want ? kd_take() : kd_give_back();
+    set_midi_urbs(e); /* (kd_take may have just loaded it, at its default) */
     if (moved <= 0) return 0;
     for (int k = 0; k < 100; k++) { /* the card goes and comes back: up to 10 s */
         usleep(100000);
@@ -1170,6 +1191,27 @@ static int fw_runs(PrEngine *e, int phase)
     const int(*L)[3] = e->drv_now == 1 ? N : B;
     int s = e->o.secs > 0 ? e->o.secs : e->o.quick ? 30 : 90, n0 = e->nruns;
     for (int i = 0; i < 4; i++) add(e, L[i][0], e->base_rate, L[i][1], L[i][2], s, phase);
+    return e->nruns > n0;
+}
+
+/* the bluebox tuning test's runs, on the driver it's on, the way the apps run it there (hw: linked on the built-in
+ * driver, hw: on the newer one): 1, six stream starts at 64 x 3, each long enough for the loop to settle and hold;
+ * 2, a long hold at 64 x 3; 3, the host's buffer at 64 x 2, 128 x 2 and 256 x 3. 1 if any were added */
+static int tune_runs(PrEngine *e)
+{
+    const int way = e->drv_now == 1 ? DX_WAY_HW : DX_WAY_HW_LINKED, R = e->base_rate, q = e->o.quick;
+    /* (--secs n: the hold n s; the starts and sizes as long, up to their own length: a short smoke run) */
+    const int S = e->o.secs, hold_s = S > 0 ? S : q ? 180 : 600, start_s = S > 0 && S < 25 ? S : q ? 25 : 40, size_s = S > 0 && S < 45 ? S : q ? 45 : 90;
+    static const int SZ[][2] = {{64, 2}, {128, 2}, {256, 3}};
+    int n0 = e->nruns;
+    PrRun *r;
+    e->again = 1;
+    for (int i = 0; i < 6; i++)
+        if ((r = add(e, way, R, 64, 3, start_s, S_WAYS))) r->tune_part = 1;
+    if ((r = add(e, way, R, 64, 3, hold_s, S_WAYS))) r->tune_part = 2;
+    for (int i = 0; i < 3; i++)
+        if ((r = add(e, way, R, SZ[i][0], SZ[i][1], size_s, S_WAYS))) r->tune_part = 3;
+    e->again = 0;
     return e->nruns > n0;
 }
 
@@ -1305,6 +1347,13 @@ static void plan(PrEngine *e)
                     e->loop_thr = thr > 0.02f ? thr : 0.02f;
                 }
             }
+            if (e->o.bbtune) { /* the bluebox tuning test: its own list, on this driver only */
+                e->stage = S_CONFIRM;
+                if (!strcmp(c->key, "368e:0018") || !strcmp(c->id, "pcm:null")) {
+                    if (tune_runs(e)) return;
+                } else pr_printf(&e->notes, "The bluebox tuning test is for a 1010music bluebox (368e:0018): %s is %s. Nothing run.\n", c->id, *c->key ? c->key : "not USB");
+                continue;
+            }
             if (e->o.firmware) { /* the firmware test: its own list, then the other driver's */
                 e->stage = S_DRV_TO;
                 if (fw_runs(e, S_WAYS)) return;
@@ -1406,7 +1455,7 @@ static void plan(PrEngine *e)
             continue;
         case S_CONFIRM: {
             if (e->hung) continue;
-            if (e->o.firmware) { /* its runs are long already: the best clean one of them, either driver */
+            if (e->o.firmware || e->o.bbtune) { /* its runs are long already: the best clean one of them, either driver */
                 int sf;
                 e->choice = pick(e, -1, 0, R, &sf), e->safer = sf;
                 if (e->choice >= 0) e->drv_switch = e->runs[e->choice].driver != e->drv_app;
@@ -1522,7 +1571,216 @@ static void run_firmware(PrBuf *b, const PrRun *r)
         } else pr_printf(b, "   USB packets: %s\n", *m->why ? m->why : "not read");
         if (*r->sched) pr_printf(b, "   the host controller's schedule, mid-run:\n%s", r->sched);
     }
+    if (r->midi) {
+        pr_printf(b, "   MIDI clock beside it:");
+        if (*r->midi_err) pr_printf(b, " %s", r->midi_err);
+        if (r->midi & 1)
+            pr_printf(b, " in %u clocks (%u bytes)%s", r->midi_in_clocks, r->midi_in_bytes, r->midi_in_clocks ? "" : ": none came (is it sending clock?)");
+        if ((r->midi & 1) && r->midi_in_bpm > 0) pr_printf(b, ", %.2f BPM, longest gap %.1f ms", r->midi_in_bpm, r->midi_in_gap_max);
+        if (r->midi & 2) pr_printf(b, "%s out %u clocks at 120 BPM, %u sent late", r->midi & 1 ? ";" : "", r->midi_out_clocks, r->midi_out_late);
+        pr_printf(b, "\n");
+    }
+    if (r->hb_on) {
+        static const char *C[] = {"the audio's core", "the USB interrupt's core"};
+        for (int k = 0; k < 2; k++) {
+            pr_printf(b, "   a 1 ms wake on %s (%d): at most %.1f ms late, %d over 10 ms", C[k], r->hb_core[k], r->hb_max[k], r->hb_n[k]);
+            for (int i = 0; i < r->hb_n[k] && i < 16; i++) pr_printf(b, "%s%.2fs %.0fms", i ? ", " : ": ", r->hb_t[k][i], r->hb_ms[k][i]);
+            pr_printf(b, "\n");
+        }
+        if (r->nev_all)
+            pr_printf(b, "   (the wakes on time through the audio's gaps: the cores were free, the USB transfers came back late; late with them: a core was held)\n");
+        if (r->irq_ncpu) {
+            pr_printf(b, "   the USB controller's interrupts in the run, by core:");
+            for (int i = 0; i < r->irq_ncpu; i++) pr_printf(b, " %d: %u", i, r->irq_n[i]);
+            pr_printf(b, "\n");
+        }
+        if (*r->stall_trace) pr_printf(b, "   the USB transfers around each gap (usbmon, %d gaps): %s\n", r->stall_dumps, r->stall_trace);
+        else if (*r->stall_why) pr_printf(b, "   the USB transfers around each gap: none written (%s)\n", r->stall_why);
+    }
+    if (r->urb_neps) {
+        pr_printf(b, "   the driver's transfers (its own record, %u events%s): the longest wait for one to come back:", r->urb_n,
+                  r->urb_lost ? ", some lost" : "");
+        for (int k = 0; k < r->urb_neps; k++)
+            pr_printf(b, "%s 0x%02x %s %.1f ms at %.2f s (%u back%s)", k ? ";" : "", r->urb_ep[k].ep, r->urb_ep[k].ep & 0x80 ? "in" : "out",
+                      r->urb_ep[k].wait_max_ms, r->urb_ep[k].wait_at, r->urb_ep[k].back,
+                      r->urb_ep[k].fails || r->urb_ep[k].bad ? ", with errors" : "");
+        pr_printf(b, "\n");
+        for (int g = 0; g < r->urb_ngaps; g++) pr_printf(b, "     %s\n", r->urb_gap[g]);
+        if (*r->urb_file) pr_printf(b, "     every transfer around each gap: %s\n", r->urb_file);
+    } else if (*r->urb_why)
+        pr_printf(b, "   the driver's transfers: no record (%s)\n", r->urb_why);
     pr_bbm_text(b, &r->bbm);
+}
+
+static int cmp_int_e(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+/* the bluebox tuning test's finding: what each part measured, and what each firmware setting it bears on could be.
+ * Its runs, one a line, in <card>-tunesum-<date>.csv */
+static void tune_summary(PrEngine *e, PrBuf *s, const char *rd, const char *card, const char *day)
+{
+    const PrRun *hold = NULL;
+    int nread = 0;
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        if (!r->tune_part || strcmp(r->card, card)) continue;
+        if (r->bbm.state == 1) nread++;
+        if (r->tune_part == 2 && r->state == PR_DONE) hold = r;
+    }
+    pr_printf(s, "\nThe bluebox tuning test%s%s%s:\n", *e->label ? " of \"" : "", e->label, *e->label ? "\"" : "");
+    if (!nread) {
+        const char *why = "";
+        for (int i = e->first; i < e->nruns && !*why; i++)
+            if (e->runs[i].tune_part && *e->runs[i].bbm.why) why = e->runs[i].bbm.why;
+        pr_printf(s, "Its counters weren't read (%s): the tuning test needs the bluebox's metrics add-on.\n", *why ? why : "no run read them");
+        return;
+    }
+    /* where it holds the ring: the long hold's, else the starts' median */
+    int H = hold && hold->bbm.tune.hold >= 0 ? hold->bbm.tune.hold : -1;
+    int hs[16], nh = 0;
+    /* 1. the starts */
+    int ns = 0, never = 0, dev = 0, over = 0, set[16], nset = 0, fmid[16], nf = 0;
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        const PrTune *t = &r->bbm.tune;
+        if (r->tune_part != 1 || r->state != PR_DONE || strcmp(r->card, card) || t->hold < 0 || !pr_clean(r)) continue;
+        ns++;
+        if (nh < 16) hs[nh++] = t->hold;
+        if (nf < 16) fmid[nf++] = (t->first_lo + t->first_hi) / 2;
+        if (t->settle_win < 0) never++;
+        else if (nset < 16) set[nset++] = t->settle_win;
+        if (abs(t->start_dev) > abs(dev)) dev = t->start_dev;
+        if (t->overshoot > over) over = t->overshoot;
+    }
+    if (H < 0 && nh) {
+        qsort(hs, (size_t)nh, sizeof *hs, cmp_int_e);
+        H = hs[nh / 2];
+    }
+    /* a ring that reads within a packet of its size (384 frames) all through, the feedback at its floor: not a full
+     * ring but the read pointer ahead of the write pointer (the engine taking more than USB brings: the ring read
+     * twice a block, say). Nothing below means anything then (routing 0.4.2 with USB In on: 383 throughout) */
+    double fbmin = 0;
+    for (int i = e->first; i < e->nruns; i++)
+        if (e->runs[i].tune_part && e->runs[i].bbm.state == 1 && (fbmin <= 0 || e->runs[i].bbm.fb_lo < fbmin)) fbmin = e->runs[i].bbm.fb_lo;
+    if (H >= 384 - 48) {
+        pr_printf(s, "FAULT: the playback ring reads %d of 384 frames where it's held%s. That isn't a full ring: its read pointer is ahead of its "
+                     "write pointer (the engine taking more than USB brings, e.g. the ring read twice a block), so it plays old data, and its loop "
+                     "pins the feedback low. A firmware fault: no tuning advice until it's fixed.\n",
+                  H, fbmin > 0 && fbmin < 47950 ? " and its feedback sits at its floor" : "");
+        H = -1;
+    }
+    if (H >= 0) pr_printf(s, "HELD: its loop holds the playback ring at %d frames (%.1f ms).\n", H, H / 48.0);
+    if (ns && H >= 0) {
+        qsort(fmid, (size_t)nf, sizeof *fmid, cmp_int_e);
+        int fm = fmid[nf / 2];
+        pr_printf(s, "STARTS (%d): the first window's middle at %d frames (median)", ns, fm);
+        if (nset) {
+            qsort(set, (size_t)nset, sizeof *set, cmp_int_e);
+            pr_printf(s, "; settled in %.1f s (median; worst %.1f s)", set[nset / 2] * PR_TUNE_WIN_S, set[nset - 1] * PR_TUNE_WIN_S);
+        }
+        if (never) pr_printf(s, "; %d never settled", never);
+        pr_printf(s, "; furthest off %+d frames, overshoot %d at most.\n", dev, over);
+        if (H >= 0 && abs(fm - H) > PR_TUNE_TOL)
+            pr_printf(s, "  PREFILL: a stream starts %d frames %s where the ring is held: a prefill of %d frames would start it there, without the swing.\n",
+                      abs(fm - H), fm < H ? "below" : "above", H);
+        else if (H >= 0) pr_printf(s, "  PREFILL: right: a stream starts where the ring is held (within %d frames).\n", PR_TUNE_TOL);
+        int med = nset ? set[nset / 2] : -1;
+        if (over > 2 * PR_TUNE_TOL || never * 2 > ns)
+            pr_printf(s, "  GAIN: the loop overshoots (%d frames) or doesn't settle: a lower gain (err/4) would calm it.\n", over);
+        else if (med > 6 && over <= PR_TUNE_TOL)
+            pr_printf(s, "  GAIN: slow (%.1f s) but no overshoot: a higher gain would settle it sooner.\n", med * PR_TUNE_WIN_S);
+        else pr_printf(s, "  GAIN: settles without much overshoot: leave it.\n");
+    }
+    /* 2. the hold, and 3. the host's buffer sizes: how close to empty (and full) the ring ran */
+    int lo = -1, lo_f = 0, lo_p = 0, spread = 0, hi = -1, pinned = 0, ilo = 0, ihi = 0, iset = 0;
+    unsigned silent = 0, drops = 0, missed = 0, unclean = 0;
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        const PrTune *t = &r->bbm.tune;
+        if (!r->tune_part || r->state != PR_DONE || strcmp(r->card, card) || !t->nwin) continue;
+        PrBbmSum b;
+        if (pr_bbm_sum(&r->bbm, &b)) missed += b.out_missed;
+        /* (a run the Brick couldn't keep up with, 64 x 2 say, empties the ring by itself: what it did to the ring is the
+         * host's, not the firmware's setting. Left out of the headroom and the integrator, said below) */
+        if (!pr_clean(r)) { unclean++; continue; }
+        if (pr_bbm_sum(&r->bbm, &b)) silent += b.silent, drops += b.out_drops;
+        pinned += t->integ_pinned;
+        if (!iset || t->integ_lo < ilo) ilo = t->integ_lo;
+        if (!iset || t->integ_hi > ihi) ihi = t->integ_hi;
+        iset = 1;
+        if (r->tune_part == 1 || t->steady_lo < 0) continue;
+        if (lo < 0 || t->steady_lo < lo) lo = t->steady_lo, lo_f = r->frames, lo_p = r->periods;
+        if (t->steady_hi > hi) hi = t->steady_hi;
+        if (t->spread > spread) spread = t->spread;
+    }
+    if (lo >= 0 && H >= 0) {
+        pr_printf(s, "HEADROOM: once settled the ring ran as low as %d frames (at %d x %d) and as high as %d; the widest 1.6 s window %d frames.\n", lo, lo_f,
+                  lo_p, hi, spread);
+        int room = lo - 48; /* (a packet's frames kept above empty) */
+        if (silent)
+            pr_printf(s, "  TARGET: it ran EMPTY (%u blocks played silent): raise where the ring is held%s.\n", silent,
+                      H >= 0 ? " by a packet (48 frames) at least" : "");
+        else if (room < 0)
+            pr_printf(s, "  TARGET: under a packet from empty at its lowest: raise it by %d frames.\n", -room);
+        else if (room >= 16 && H >= 0)
+            pr_printf(s, "  TARGET: could come down by %d frames (%.1f ms off the playback side), from %d to %d, keeping a packet above empty at the lowest seen.\n",
+                      room / 8 * 8, room / 8 * 8 / 48.0, H, H - room / 8 * 8);
+        else pr_printf(s, "  TARGET: about right: a packet above empty at its lowest.\n");
+        if (hi > 384 - 48) pr_printf(s, "  The ring came within a packet of full (384 frames): %u packets dropped.\n", drops);
+    }
+    if (unclean) pr_printf(s, "(%u run%s not clean on the Brick's side: left out of the headroom and the integrator; see the sizes below.)\n", unclean, unclean == 1 ? "" : "s");
+    if (missed) pr_printf(s, "LOST: %u playback packets never arrived (the Brick or the USB, not the ring's level).\n", missed);
+    if (iset)
+        pr_printf(s, "INTEGRATOR: %d to %d%s.\n", ilo, ihi,
+                  pinned ? "; AT ITS LIMIT (±40 from patch 1.1.4, ±300 official): the clocks differ more than it can follow: a wider limit, or a host-adaptive target"
+                         : ", inside its limit");
+    if (hold) {
+        PrBbmSum b;
+        const PrTune *t = &hold->bbm.tune;
+        if (t->fb_hz > 0) pr_printf(s, "CLOCK: its feedback %.2f Hz: the bluebox's clock %+.0f ppm against USB's", t->fb_hz, t->ppm);
+        if (t->fb_hz > 0 && hold->ppm_secs > 0) pr_printf(s, " (the Brick saw %+.0f ppm)", hold->ppm);
+        if (t->fb_hz > 0) pr_printf(s, ".\n");
+        if (pr_bbm_sum(&hold->bbm, &b)) {
+            if (b.cap_min >= 0)
+                pr_printf(s, "CAPTURE: its ring %d to %d frames over the hold, trimmed %u times, %u frames dropped (full)%s.\n", b.cap_min, b.cap_max, b.trims,
+                          b.cap_drop_frames, b.trims ? ": the backlog grew past 96 frames, so the capture side runs fuller than its trim level" : "");
+            if (b.mhz > 0) {
+                double blk = 32e6 / 48000;
+                pr_printf(s, "ENGINE: %.1f %% load on average; the busiest block %.0f us of %.0f (%.0f %% left at the worst)%s.\n", b.load_pct, b.busy_peak_us,
+                          blk, 100.0 * (1 - b.busy_peak_us / blk), b.gap_peak_us > blk * 1.5 ? "; the engine itself STALLED (a gap between blocks over 1.5 blocks)" : "");
+            }
+        }
+    }
+    /* 3. by the host's buffer */
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        const PrTune *t = &r->bbm.tune;
+        if (r->tune_part != 3 || strcmp(r->card, card)) continue;
+        if (r->state != PR_DONE) { pr_printf(s, "  %d x %d: %s\n", r->frames, r->periods, pr_state_name(r->state)); continue; }
+        pr_printf(s, "  %d x %d: ring %d to %d, widest window %d, xruns %u, %s\n", r->frames, r->periods, t->steady_lo, t->steady_hi, t->spread, r->xruns,
+                  pr_clean(r) ? "clean" : "NOT clean");
+    }
+    /* the runs, one a line */
+    char p[600];
+    snprintf(p, sizeof p, "%s/%s-tunesum-%s.csv", rd, card, day);
+    FILE *f = fopen(p, "w");
+    if (!f) return;
+    fprintf(f, "part,driver,way,frames,periods,secs,state,clean,xruns,windows,hold,first_lo,first_hi,settle_s,start_dev,overshoot,steady_lo,steady_hi,spread,"
+               "crossings,integ_lo,integ_hi,integ_pinned,fb_hz,ppm,silent,out_drops,out_missed,cap_min,cap_max,trims,load_pct,busy_peak_us,gap_peak_us,midi,midi_in_clocks,midi_in_bpm,midi_out_clocks,firmware\n");
+    for (int i = e->first; i < e->nruns; i++) {
+        const PrRun *r = e->runs + i;
+        const PrTune *t = &r->bbm.tune;
+        if (!r->tune_part || strcmp(r->card, card)) continue;
+        PrBbmSum b;
+        pr_bbm_sum(&r->bbm, &b);
+        fprintf(f, "%s,%s,%s,%d,%d,%d,%s,%d,%u,%d,%d,%d,%d,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.1f,%u,%u,%u,%d,%d,%u,%.1f,%.0f,%.0f,%d,%u,%.2f,%u,%s\n",
+                r->tune_part == 1 ? "start" : r->tune_part == 2 ? "hold" : "size", r->driver ? "newer" : "built-in", dx_way_name(r->way), r->frames, r->periods,
+                r->secs, pr_state_name(r->state), pr_clean(r), r->xruns, t->nwin, t->hold, t->first_lo, t->first_hi,
+                t->settle_win >= 0 ? t->settle_win * PR_TUNE_WIN_S : -1.0, t->start_dev, t->overshoot, t->steady_lo, t->steady_hi, t->spread, t->crossings,
+                t->integ_lo, t->integ_hi, t->integ_pinned, t->fb_hz, t->ppm, b.silent, b.out_drops, b.out_missed, b.cap_min, b.cap_max, b.trims, b.load_pct,
+                b.busy_peak_us, b.gap_peak_us, r->midi, r->midi_in_clocks, r->midi_in_bpm, r->midi_out_clocks, *e->label ? e->label : "-");
+    }
+    fclose(f);
+    pr_printf(s, "Its runs, one a line: %s\n", p);
 }
 
 /* the firmware test's own table beside the report, and the last one before it, compared */
@@ -1650,8 +1908,16 @@ static void write_report(PrEngine *e)
     localtime_r(&now, &tm);
     char stamp[32];
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
-    pr_printf(&b, "brickio probe %s, %s\n%s%s mode%s%s\n", PR_VERSION, stamp, e->o.firmware ? "firmware test, " : "", e->o.quick ? "quick" : "full",
+    pr_printf(&b, "brickio probe %s, %s\n%s%s mode%s%s\n", PR_VERSION, stamp, e->o.firmware ? "firmware test, " : e->o.bbtune ? "bluebox tuning test, " : "", e->o.quick ? "quick" : "full",
               e->o.risky ? ", risky runs allowed" : "", e->o.quiet ? ", silent (no clicks)" : "");
+    if (e->o.midi_urbs > 0) {
+        char v[16] = "";
+        if (read_line("/sys/module/snd_usb_audio_bk/parameters/midi_in_urbs", v, sizeof v) != 0 || !*v) snprintf(v, sizeof v, "not loaded yet");
+        pr_printf(&b, "the newer driver's MIDI input transfers: %s asked (%d), %s now (midi_in_urbs; the built-in driver keeps 7)\n", e->o.midi_urbs == 7 ? "as it is" : "fewer", e->o.midi_urbs, v);
+    }
+    if (e->o.lowlat_off) pr_printf(&b, "the newer driver without low-latency playback (its lowlatency off for this probe)\n");
+    if (e->o.midi)
+        pr_printf(&b, "MIDI clock during each run: %s\n", e->o.midi == 1 ? "read from the interface" : e->o.midi == 2 ? "sent to the interface (120 BPM)" : "both ways (read, and sent at 120 BPM)");
     if (*e->label) pr_printf(&b, "firmware: %s\n", e->label);
     pr_printf(&b, "\n");
     char rd[400], day[32];
@@ -1667,7 +1933,7 @@ static void write_report(PrEngine *e)
     if (c->sum.out_implicit) pr_printf(s, "Its output is clocked by its input (implicit feedback).\n");
     if (e->notes.s) pr_printf(s, "%s", e->notes.s);
     int w = e->app_way[e->drv_app];
-    if (e->o.firmware) w = -1; /* (no search for the apps' way in the firmware test) */
+    if (e->o.firmware || e->o.bbtune) w = -1; /* (no search for the apps' way in the firmware or tuning test) */
     if (!w && c->has_play) pr_printf(s, "No way of running it as one duplex stream started: the apps use two streams (a cushion more).\n");
     else if (w > 0) pr_printf(s, "The apps run it as %s on the %s driver.\n", dx_way_name(w), e->drv_app ? "newer" : "built-in");
     /* hw: (linked or not) that never started on the newer driver: a failure at one size (32 x 3 below what the
@@ -1724,6 +1990,7 @@ static void write_report(PrEngine *e)
         if (k) pr_printf(s, "Fixed delay on the %s driver (round trip less the host's buffers): %.1f ms (%.1f to %.1f, %d runs).\n", d ? "newer" : "built-in", md, mn, mx, k);
     }
     if (e->o.firmware) fw_table(e, s, rd, c->id, day);
+    if (e->o.bbtune) tune_summary(e, s, rd, c->id, day);
     for (int i = 0; i < e->nruns; i++)
         if (e->runs[i].state == PR_HUNG || e->runs[i].state == PR_FROZE_BEFORE)
             pr_printf(s, "%s %dx%d %s: %s.\n", dx_way_name(e->runs[i].way), e->runs[i].frames, e->runs[i].periods, e->runs[i].driver ? "newer" : "built-in",
@@ -1744,6 +2011,7 @@ static void write_report(PrEngine *e)
         if (r->pcm_out || r->pcm_in) snprintf(chs + strlen(chs), sizeof chs - strlen(chs), " (PCM %d / %d)", r->pcm_out, r->pcm_in);
         pr_printf(&b, "-- %s, %s driver, %s, %d Hz, %d x %d%s, %d s%s\n", phase_name(e, r->phase), r->driver ? "newer" : "built-in", dx_way_name(r->way), r->rate,
                   r->frames, r->periods, chs, r->secs, r->debug ? ", the driver's debug messages on" : "");
+        if (r->tune_part) pr_printf(&b, "   tuning: %s\n", r->tune_part == 1 ? "a stream start" : r->tune_part == 2 ? "the long hold" : "a host buffer size");
         pr_printf(&b, "   %s%s%s\n", pr_state_name(r->state), *r->err ? ": " : "", r->err);
         if (r->state == PR_DONE)
             pr_printf(&b, "   ran %d frames a period%s%s%s; opened in %.0f ms, closed in %.0f ms; %u of %u periods, %u xruns%s, %u late, longest gap %.2f ms\n"
@@ -1765,11 +2033,11 @@ static void write_report(PrEngine *e)
     }
     /* the file: reports/<card>-<date>.txt (<card>-fw-<date> for the firmware test, its summary table in
      * <card>-fwsum-<date>.csv), and a CSV of the runs beside it */
-    snprintf(e->report, sizeof e->report, "%s/%s-%s%s.txt", rd, c->id, e->o.firmware ? "fw-" : "", day);
+    snprintf(e->report, sizeof e->report, "%s/%s-%s%s.txt", rd, c->id, e->o.firmware ? "fw-" : e->o.bbtune ? "tune-" : "", day);
     FILE *f = fopen(e->report, "w");
     if (f) fwrite(b.s, 1, b.n, f), fclose(f);
     char csv[600];
-    snprintf(csv, sizeof csv, "%s/%s-%s%s.csv", rd, c->id, e->o.firmware ? "fw-" : "", day);
+    snprintf(csv, sizeof csv, "%s/%s-%s%s.csv", rd, c->id, e->o.firmware ? "fw-" : e->o.bbtune ? "tune-" : "", day);
     if ((f = fopen(csv, "w"))) {
         fprintf(f, "phase,driver,way,rate,frames,periods,secs,state,open_ms,xruns,late,gap_max_ms,held_out,held_in,est_ms,sent,found,lat_min,lat_med,lat_max,lowlat,clean,"
                    "fb_mean,fb_sd,fb_min,fb_max,ppm,stalls,xruns_start\n");
@@ -1790,6 +2058,7 @@ static void write_report(PrEngine *e)
 void pr_start(PrEngine *e)
 {
     if (e->started || !e->ncards) return;
+    set_midi_urbs(e); /* (the newer driver's, if loaded; again at each driver change: set_driver) */
     e->started = 1, e->ci = 0, e->stage = S_INIT;
     if (geteuid() == 0) {
         TuneConfig tc = {.keep_off = (1u << 2) | (1u << 3), .keep_wifi = e->o.keep_wifi};
@@ -1815,6 +2084,7 @@ int pr_step(PrEngine *e)
     plan(e);
     if (e->stage == S_ALL_DONE) {
         if (e->tune) tune_stop(), e->tune = 0;
+        if (e->o.lowlat_off) rts_write_file("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "Y");
         rts_irq_restore(&e->irq);
         rts_noidle_close(&e->noidle_fd);
         return 0;
@@ -2065,9 +2335,16 @@ typedef struct {
     uint64_t lost, out_missed, cap_missed, fb_missed, cap_drop_frames, silent, trims;
     int play, cap;
     double fb;
+    uint32_t p_wr, p_rd, p_alt, p_run, win_silent, win_drops; /* (0.7.5) the raw words: the playback ring's pointers, its state, this window's counts */
+    int32_t integ;
+    unsigned midi_in, midi_out; /* (0.7.5) MIDI clocks so far, each way */
 } BbRow;
 static BbRow *bb_rows;
 static int bb_nrows, bb_cap;
+/* its 1.6 s windows (the tuning test's): one each time the count of windows moves on */
+static PrTuneWin *bb_wins;
+static int bb_nwins, bb_wcap;
+static uint32_t bb_wseen;
 
 /* one snapshot (reset: its peaks cleared after it). 0, or -1 with why (and no more asked) */
 static int bbm_read(int fd, int reset)
@@ -2090,6 +2367,16 @@ static int bbm_read(int fd, int reset)
         return -1;
     }
     pr_bbm_add(&me->bbm, w);
+    /* a window ended since the read before, with playback running through it: its low and high */
+    if (me->bbm.n > 1 && w[PB_WINDOWS] != bb_wseen && w[PB_P_RUN] && w[PB_PMIN_LAST] < 9999 && w[PB_PMAX_LAST] >= w[PB_PMIN_LAST] &&
+        w[PB_PMAX_LAST] <= 0x900 / 6 && bb_nwins < bb_wcap) {
+        PrTuneWin *x = bb_wins + bb_nwins++;
+        x->t = (float)((double)(now_ns() - t_start) / 1e9);
+        x->lo = (short)w[PB_PMIN_LAST], x->hi = (short)w[PB_PMAX_LAST];
+        x->integ = (int32_t)w[PB_INTEG];
+        x->fb = (float)(w[PB_FB] * 1000.0 / 16384.0);
+    }
+    bb_wseen = w[PB_WINDOWS];
     if (bb_nrows < bb_cap) {
         const uint64_t *a = me->bbm.acc;
         BbRow *r = bb_rows + bb_nrows++;
@@ -2100,6 +2387,9 @@ static int bbm_read(int fd, int reset)
         r->play = (int)(((w[PB_P_WRITE] - w[PB_P_READ] + 0x900u) % 0x900u) / 6u);
         r->cap = (int)(((w[PB_C_WRITE] - w[PB_C_READ] + 0x900u) % 0x900u) / 6u);
         r->fb = w[PB_FB] * 1000.0 / 16384.0;
+        r->p_wr = w[PB_P_WRITE], r->p_rd = w[PB_P_READ], r->p_alt = w[PB_P_ALT], r->p_run = w[PB_P_RUN];
+        r->win_silent = w[PB_SILENT], r->win_drops = w[PB_WIN_OUT_DROPS], r->integ = (int32_t)w[PB_INTEG];
+        r->midi_in = me->midi_in_clocks, r->midi_out = me->midi_out_clocks;
     }
     return 0;
 }
@@ -2124,15 +2414,16 @@ static void bbm_finish(void)
     else {
         char key[160];
         pr_run_key(me, key, sizeof key);
-        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,run=%s\n", key);
+        fprintf(f, "t_s,what,gap_ms,play_fill,cap_fill,fb_hz,lost,out_missed,cap_missed,fb_missed,cap_drop_frames,silent,trims,p_wr,p_rd,p_alt,p_run,win_silent,win_out_drops,integ,midi_in_clocks,midi_out_clocks,run=%s\n", key);
         int i = 0, j = 0;
         while (i < n || j < m) {
             double ej = j < m ? (st ? st[j] : all_ev_t[j]) : 1e30;
             if (i < n && bb_rows[i].t <= ej) {
                 const BbRow *r = bb_rows + i++;
-                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
+                fprintf(f, "%.3f,read,,%d,%d,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,0x%x,0x%x,%u,%u,%u,%u,%d,%u,%u\n", r->t, r->play, r->cap, r->fb, (unsigned long long)r->lost,
                         (unsigned long long)r->out_missed, (unsigned long long)r->cap_missed, (unsigned long long)r->fb_missed,
-                        (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims);
+                        (unsigned long long)r->cap_drop_frames, (unsigned long long)r->silent, (unsigned long long)r->trims, r->p_wr, r->p_rd, r->p_alt,
+                        r->p_run, r->win_silent, r->win_drops, r->integ, r->midi_in, r->midi_out);
             } else {
                 fprintf(f, "%.3f,%s,%.1f\n", ej, all_ev_k[j] == 'g' ? "gap" : "xrun", all_ev_ms[j]);
                 j++;
@@ -2141,6 +2432,363 @@ static void bbm_finish(void)
         fclose(f);
     }
     free(rt), free(st), free(lost);
+    /* the windows: analysed, and written one a line */
+    pr_tune_analyze(bb_wins, bb_nwins, &me->bbm.tune);
+    f = bb_nwins && *me->bbm.wcsv ? fopen(me->bbm.wcsv, "w") : NULL;
+    if (!f) me->bbm.wcsv[0] = 0;
+    else {
+        char key[160];
+        pr_run_key(me, key, sizeof key);
+        fprintf(f, "window,t_s,play_lo,play_hi,integ,fb_hz,run=%s,part=%d\n", key, me->tune_part);
+        for (int i = 0; i < bb_nwins; i++)
+            fprintf(f, "%d,%.2f,%d,%d,%d,%.3f\n", i, bb_wins[i].t, bb_wins[i].lo, bb_wins[i].hi, bb_wins[i].integ, bb_wins[i].fb);
+        fclose(f);
+    }
+}
+
+/* ---- what a stall is (PrRun.hb_*, stall_trace): with MIDI clock on */
+/* the interrupts of the controller serving the card, per core (n: cores read; 0 none found); aff: the first core of its
+ * affinity (-1 unknown) */
+static int usb_irq_counts(unsigned *cnt, int max, int *aff)
+{
+    char p[96], t[64];
+    int bus = 0, devn = 0, ncpu = 0, found = 0;
+    if (aff) *aff = -1;
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) return 0;
+    FILE *f = fopen("/proc/interrupts", "r");
+    if (!f) return 0;
+    char line[512], want[16];
+    snprintf(want, sizeof want, ":usb%d", bus);
+    for (int i = 0; i < max; i++) cnt[i] = 0;
+    if (fgets(line, sizeof line, f)) for (char *c = line; (c = strstr(c, "CPU")); c += 3) ncpu++;
+    if (ncpu > max) ncpu = max;
+    while (fgets(line, sizeof line, f)) {
+        int irq;
+        if (sscanf(line, " %d:", &irq) != 1) continue;
+        const char *m = strstr(line, want);
+        if (!m || (m[strlen(want)] >= '0' && m[strlen(want)] <= '9')) continue;
+        char *s = strchr(line, ':') + 1;
+        for (int i = 0; i < ncpu; i++) cnt[i] += (unsigned)strtoul(s, &s, 10);
+        if (!found && aff) {
+            char a[32] = "";
+            snprintf(p, sizeof p, "/proc/irq/%d/smp_affinity_list", irq);
+            if (read_line(p, a, sizeof a) == 0 && a[0] >= '0' && a[0] <= '9') *aff = atoi(a);
+        }
+        found = 1;
+    }
+    fclose(f);
+    return found ? ncpu : 0;
+}
+static volatile int hb_stop;
+static void *hb_thread(void *arg)
+{
+    int k = (int)(intptr_t)arg, core = me->hb_core[k];
+    struct sched_param sp = {.sched_priority = (me->prio > 0 ? me->prio : 80) + 1};
+    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (sysconf(_SC_NPROCESSORS_ONLN) >= 4) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(core, &set);
+        pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    while (!hb_stop) {
+        ts.tv_nsec += 1000000;
+        if (ts.tv_nsec >= 1000000000) ts.tv_nsec -= 1000000000, ts.tv_sec++;
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+        uint64_t want = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec, t = now_ns();
+        if (t <= want || t - t_start < 500000000ull) continue;
+        float late = (float)((t - want) / 1e6);
+        if (late > me->hb_max[k]) me->hb_max[k] = late;
+        if (late > 10) {
+            if (me->hb_n[k] < 16) me->hb_t[k][me->hb_n[k]] = (float)((t - t_start) / 1e9), me->hb_ms[k][me->hb_n[k]] = late;
+            me->hb_n[k]++;
+        }
+        if (late > 50) clock_gettime(CLOCK_MONOTONIC, &ts); /* (start the timetable again) */
+    }
+    return NULL;
+}
+
+/* the USB transfers of the interface, kept for the last ~0.5 s, written out around each audio gap */
+#define TR_N 8192
+static struct { uint64_t t; char l[150]; } *tr;
+static int tr_w, tr_dumped;
+/* the gaps not yet written: the transfers from 0.3 s before each began to its end (all: at the run's end, those just
+ * ended too) */
+static void trace_dump(FILE **out, int all)
+{
+    int n = all_ev_n;
+    while (tr_dumped < n && me->stall_dumps < 20) {
+        int j = tr_dumped;
+        if (all_ev_k[j] != 'g') { tr_dumped++; continue; }
+        uint64_t end = t_start + (uint64_t)(all_ev_t[j] * 1e9), beg = end - (uint64_t)(all_ev_ms[j] * 1e6) - 300000000ull;
+        if (!all && now_ns() < end + 200000000ull) break;
+        tr_dumped++;
+        if (!*out && !(*out = fopen(me->stall_trace, "w"))) {
+            snprintf(me->stall_why, sizeof me->stall_why, "couldn't write it (%s)", strerror(errno));
+            break;
+        }
+        fprintf(*out, "== audio gap %.1f ms ending at %.3f s (usbmon 'u' lines, each with the probe's time in s)\n", all_ev_ms[j], all_ev_t[j]);
+        int from = tr_w > TR_N ? tr_w - TR_N : 0;
+        for (int i = from; i < tr_w; i++)
+            if (tr[i % TR_N].t >= beg && tr[i % TR_N].t <= end + 100000000ull)
+                fprintf(*out, "%.4f %s\n", (double)(tr[i % TR_N].t - t_start) / 1e9, tr[i % TR_N].l);
+        me->stall_dumps++;
+    }
+}
+
+static void *trace_thread(void *arg)
+{
+    (void)arg;
+    int bus = 0, devn = 0;
+    char p[96], t[64], dev[24];
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) {
+        snprintf(me->stall_why, sizeof me->stall_why, "the card's USB bus not found");
+        me->stall_trace[0] = 0;
+        return NULL;
+    }
+    snprintf(dev, sizeof dev, ":%d:%03d:", bus, devn);
+    snprintf(p, sizeof p, "/sys/kernel/debug/usb/usbmon/%du", bus);
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        snprintf(me->stall_why, sizeof me->stall_why, "no usbmon in this kernel (%s)", strerror(errno));
+        me->stall_trace[0] = 0;
+        return NULL;
+    }
+    FILE *out = NULL;
+    static char buf[65536], line[4096];
+    size_t ll = 0;
+    while (!hb_stop) {
+        struct pollfd pf = {.fd = fd, .events = POLLIN};
+        if (poll(&pf, 1, 20) > 0) {
+            ssize_t k = read(fd, buf, sizeof buf);
+            uint64_t now = now_ns();
+            for (ssize_t i = 0; i < k; i++) {
+                if (buf[i] != '\n') { if (ll < sizeof line - 1) line[ll++] = buf[i]; continue; }
+                line[ll] = 0, ll = 0;
+                if (!strstr(line, dev)) continue;
+                tr[tr_w % TR_N].t = now;
+                snprintf(tr[tr_w % TR_N].l, sizeof tr[0].l, "%.149s", line);
+                tr_w++;
+            }
+        }
+        trace_dump(&out, 0);
+    }
+    trace_dump(&out, 1);
+    if (out) fclose(out);
+    else {
+        if (!*me->stall_why) snprintf(me->stall_why, sizeof me->stall_why, tr_w ? "no gaps to show" : "usbmon showed none of the card's transfers");
+        me->stall_trace[0] = 0;
+    }
+    close(fd);
+    return NULL;
+}
+
+/* ---- the newer driver's own record of its transfers (PrRun.urb_*): its trace parameter, read from debugfs */
+struct bk_ev { /* as the driver's struct bk_trace_ev (kmod/snd-usb-audio-bk/src/bktrace.h) */
+    uint64_t t_ns;
+    uint32_t seq;
+    uint8_t ep, kind, dev, errs;
+    int16_t status;
+    uint16_t len, frame, npk;
+};
+_Static_assert(sizeof(struct bk_ev) == 24, "the driver's record: 24 bytes an event");
+#define BK_TRACE_PARAM "/sys/module/snd_usb_audio_bk/parameters/trace"
+#define BK_TRACE_FILE "/sys/kernel/debug/snd_usb_audio_bk_trace"
+#define UR_N 131072 /* the last ~16 s of the interface's transfers */
+static struct bk_ev *ur;
+static unsigned ur_w;
+static int ur_dumped;
+static double ur_last[8]; /* per endpoint (urb_ep's order): when one last came back, s (0 none yet) */
+
+static int urb_ep_index(uint8_t ep)
+{
+    for (int i = 0; i < me->urb_neps; i++)
+        if (me->urb_ep[i].ep == ep) return i;
+    if (me->urb_neps >= 8) return -1;
+    me->urb_ep[me->urb_neps].ep = ep;
+    return me->urb_neps++;
+}
+
+/* a gap's line: each endpoint's longest wait for a transfer to come back, across the gap (from just before it began
+ * to its end), and when that wait began against the gap's start (ms) */
+static void urb_gap_line(char *o, size_t n, double gb, double ge, double ms)
+{
+    double prev[8], best[8], from[8];
+    int errs[8], seen[8];
+    uint8_t eps[8];
+    int ne = 0;
+    size_t w = (size_t)snprintf(o, n, "gap %.0f ms at %.2f s:", ms, gb);
+    unsigned lo = ur_w > UR_N ? ur_w - UR_N : 0;
+    for (unsigned i = lo; i < ur_w; i++) {
+        const struct bk_ev *v = &ur[i % UR_N];
+        double t = (double)(v->t_ns - t_start) / 1e9;
+        if (t < gb - 0.5) continue;
+        if (t > ge + 0.3) break;
+        int k = 0;
+        while (k < ne && eps[k] != v->ep) k++;
+        if (k == ne) {
+            if (ne >= 8) continue;
+            eps[ne] = v->ep, prev[ne] = -1, best[ne] = 0, from[ne] = 0, errs[ne] = 0, seen[ne] = 0, ne++;
+        }
+        if (v->kind == 'F' || (v->kind == 'C' && (v->status || v->errs)))
+            if (t >= gb - 0.05 && t <= ge + 0.05) errs[k]++;
+        if (v->kind != 'C') continue;
+        if (prev[k] >= 0 && t >= gb - 0.02 && prev[k] <= ge && t - prev[k] > best[k]) best[k] = t - prev[k], from[k] = prev[k];
+        prev[k] = t, seen[k] = 1;
+    }
+    for (int k = 0; k < ne && w < n; k++) {
+        if (seen[k] && prev[k] < ge && ge + 0.3 - prev[k] > best[k]) best[k] = ge + 0.3 - prev[k], from[k] = prev[k]; /* (none back after it) */
+        w += (size_t)snprintf(o + w, n - w, "%s 0x%02x %s %.0f ms from %+.0f", k ? ";" : "", eps[k], eps[k] & 0x80 ? "in" : "out",
+                              best[k] * 1e3, (from[k] - gb) * 1e3);
+        if (errs[k] && w < n) w += (size_t)snprintf(o + w, n - w, " (%d errors)", errs[k]);
+    }
+}
+
+static void urb_dump(FILE **out, int all)
+{
+    int n = all_ev_n;
+    while (ur_dumped < n) {
+        int j = ur_dumped;
+        if (all_ev_k[j] != 'g') { ur_dumped++; continue; }
+        double ge = all_ev_t[j], gb = ge - all_ev_ms[j] / 1e3;
+        if (!all && (double)(now_ns() - t_start) / 1e9 < ge + 0.4) break;
+        ur_dumped++;
+        if (me->urb_ngaps < 6) urb_gap_line(me->urb_gap[me->urb_ngaps++], sizeof me->urb_gap[0], gb, ge, all_ev_ms[j]);
+        if (!*me->urb_file || (!*out && !(*out = fopen(me->urb_file, "w")))) continue;
+        fprintf(*out, "== audio gap %.1f ms, %.3f to %.3f s (the driver's transfers: time s, S sent / F refused / C back, endpoint, status, bytes, frame, packets, bad packets)\n",
+                all_ev_ms[j], gb, ge);
+        unsigned lo = ur_w > UR_N ? ur_w - UR_N : 0;
+        for (unsigned i = lo; i < ur_w; i++) {
+            const struct bk_ev *v = &ur[i % UR_N];
+            double t = (double)(v->t_ns - t_start) / 1e9;
+            if (t >= gb - 0.3 && t <= ge + 0.1)
+                fprintf(*out, "%.4f %c 0x%02x %d %u %u %u %u\n", t, v->kind, v->ep, v->status, v->len, v->frame, v->npk, v->errs);
+        }
+    }
+}
+
+static volatile int ur_stop;
+static void *urb_thread(void *arg)
+{
+    int fd = (int)(intptr_t)arg, bus = 0, devn = 0;
+    char p[96], t[64];
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbbus", me->cardnum);
+    if (read_text(p, t, sizeof t) <= 0 || sscanf(t, "%d/%d", &bus, &devn) != 2) devn = -1;
+    static struct bk_ev buf[2048];
+    uint64_t seq = 0;
+    int first = 1;
+    FILE *out = NULL;
+    for (int last = 0; !last;) {
+        last = ur_stop;
+        for (;;) {
+            ssize_t k = pread(fd, buf, sizeof buf, (off_t)(seq * sizeof buf[0]));
+            if (k <= 0) break;
+            int m = (int)(k / (ssize_t)sizeof buf[0]);
+            for (int i = 0; i < m; i++) {
+                const struct bk_ev *v = &buf[i];
+                if (!first && v->seq != (uint32_t)seq) me->urb_lost += (uint32_t)(v->seq - (uint32_t)seq);
+                seq = (seq & ~0xffffffffull) + v->seq + 1, first = 0;
+                if (v->t_ns < t_start || (devn >= 0 && v->dev != devn)) continue;
+                ur[ur_w % UR_N] = *v, ur_w++, me->urb_n++;
+                int e = urb_ep_index(v->ep);
+                if (e < 0) continue;
+                if (v->kind == 'F' || v->kind == 'O') { me->urb_ep[e].fails++; continue; } /* (O: never came back, left to the controller) */
+                if (v->kind != 'C') continue;
+                me->urb_ep[e].back++;
+                if (v->status || v->errs) me->urb_ep[e].bad++;
+                double tt = (double)(v->t_ns - t_start) / 1e9;
+                if (ur_last[e] > 0 && tt - ur_last[e] > me->urb_ep[e].wait_max_ms / 1e3)
+                    me->urb_ep[e].wait_max_ms = (float)((tt - ur_last[e]) * 1e3), me->urb_ep[e].wait_at = (float)ur_last[e];
+                ur_last[e] = tt;
+            }
+            if (m < (int)(sizeof buf / sizeof buf[0])) break;
+        }
+        urb_dump(&out, last);
+        if (!last) usleep(20000);
+    }
+    if (out) fclose(out);
+    else me->urb_file[0] = 0;
+    if (!me->urb_n && !*me->urb_why) snprintf(me->urb_why, sizeof me->urb_why, "the driver recorded none of the card's transfers");
+    return NULL;
+}
+
+/* the record on, and its reader started: 1 if it runs (the newer driver only) */
+static int urb_start(pthread_t *th)
+{
+    me->urb_why[0] = 0;
+    if (me->driver != 1 || me->cardnum < 0) { me->urb_file[0] = 0; return 0; }
+    fw_prep();
+    int fd = -1;
+    if (rts_write_file(BK_TRACE_PARAM, "1") != 0)
+        snprintf(me->urb_why, sizeof me->urb_why, "this build of the newer driver keeps no record");
+    else if ((fd = open(BK_TRACE_FILE, O_RDONLY | O_CLOEXEC)) < 0)
+        snprintf(me->urb_why, sizeof me->urb_why, "its record not readable (%s)", strerror(errno));
+    else if (!(ur = calloc(UR_N, sizeof *ur)))
+        snprintf(me->urb_why, sizeof me->urb_why, "no memory for it");
+    else if (pthread_create(th, NULL, urb_thread, (void *)(intptr_t)fd) == 0)
+        return 1;
+    if (fd >= 0) close(fd);
+    me->urb_file[0] = 0;
+    return 0;
+}
+
+/* MIDI clock beside the audio (PrRun.midi): the interface's first MIDI port, through its raw device (no ALSA library
+ * needed). Reads what it sends, counting its clocks and their spacing; sends clock at 120 BPM (24 a beat, every
+ * 20.833 ms), START first and STOP last, as a sequencer app would */
+static volatile int midi_stop;
+static void *midi_thread(void *arg)
+{
+    (void)arg;
+    char p[64];
+    snprintf(p, sizeof p, "/dev/snd/midiC%dD0", me->cardnum);
+    /* (send only: write-only, so the kernel keeps no MIDI input transfer waiting on the USB: a test of the output alone) */
+    int fd = open(p, (me->midi == 3 ? O_RDWR : me->midi == 2 ? O_WRONLY : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) { snprintf(me->midi_err, sizeof me->midi_err, "%.40s: %.50s", p, strerror(errno)); return NULL; }
+    const uint64_t step = 20833333; /* ns: 120 BPM, 24 a beat */
+    uint64_t next = now_ns() + step, last_in = 0, first_in = 0;
+    if (me->midi & 2) {
+        uint8_t b = 0xFA;
+        if (write(fd, &b, 1) != 1) snprintf(me->midi_err, sizeof me->midi_err, "couldn't send (%s)", strerror(errno));
+    }
+    while (!midi_stop) {
+        uint64_t t = now_ns();
+        int wait = (me->midi & 2) ? (int)(next > t ? (next - t) / 1000000 : 0) : 20;
+        struct pollfd pf = {.fd = fd, .events = (me->midi & 1) ? POLLIN : 0};
+        if (poll(&pf, 1, wait) > 0 && (pf.revents & POLLIN)) {
+            uint8_t buf[256];
+            ssize_t k = read(fd, buf, sizeof buf);
+            uint64_t ti = now_ns();
+            for (ssize_t i = 0; i < k; i++) {
+                me->midi_in_bytes++;
+                if (buf[i] != 0xF8) continue;
+                if (last_in) {
+                    double gap = (double)(ti - last_in) / 1e6;
+                    if (gap > me->midi_in_gap_max) me->midi_in_gap_max = gap;
+                }
+                if (!first_in) first_in = ti;
+                last_in = ti;
+                if (++me->midi_in_clocks > 24 && ti > first_in) me->midi_in_bpm = (me->midi_in_clocks - 1) * 60e9 / 24.0 / (double)(ti - first_in);
+            }
+        }
+        t = now_ns();
+        if ((me->midi & 2) && t >= next) {
+            uint8_t b = 0xF8;
+            if (write(fd, &b, 1) == 1) me->midi_out_clocks++;
+            if (t - next > 2000000) me->midi_out_late++;
+            next += step;
+            if (t > next + step * 10) next = t + step; /* (stalled a long time: start again) */
+        }
+    }
+    if (me->midi & 2) {
+        uint8_t b = 0xFC;
+        if (write(fd, &b, 1) != 1) { /* (nothing to do) */ }
+    }
+    close(fd);
+    return NULL;
 }
 
 int pr_child_main(const char *path)
@@ -2177,11 +2825,33 @@ int pr_child_main(const char *path)
     char sp[64];
     snprintf(sp, sizeof sp, "/proc/asound/card%d/stream0", me->cardnum);
     int bbfd = me->cardnum >= 0 ? bbm_open() : -1;
+    pthread_t midi_th;
+    int midi_on = me->midi && me->cardnum >= 0 && pthread_create(&midi_th, NULL, midi_thread, NULL) == 0;
+    pthread_t hb_th[2], tr_th;
+    int hb_ok[2] = {0, 0}, tr_ok = 0;
+    unsigned irq0[8];
+    int irq_nc = 0;
+    if (me->midi && me->cardnum >= 0) {
+        int aff = -1;
+        irq_nc = usb_irq_counts(irq0, 8, &aff);
+        me->hb_core[0] = 3, me->hb_core[1] = aff >= 0 && aff != 3 ? aff : 2;
+        me->hb_on = 1;
+        for (int k = 0; k < 2; k++) hb_ok[k] = pthread_create(&hb_th[k], NULL, hb_thread, (void *)(intptr_t)k) == 0;
+        fw_prep();
+        tr = calloc(TR_N, sizeof *tr);
+        tr_ok = tr && *me->stall_trace && pthread_create(&tr_th, NULL, trace_thread, NULL) == 0;
+        if (!tr_ok) me->stall_trace[0] = 0;
+    } else me->stall_trace[0] = 0;
+    pthread_t ur_th;
+    int ur_ok = urb_start(&ur_th);
     if (bbfd >= 0) {
         bb_cap = me->secs * 12 + 200;
         bb_rows = calloc((size_t)bb_cap, sizeof *bb_rows);
         if (!bb_rows) bb_cap = 0;
-    } else me->bbm.csv[0] = 0;
+        bb_wcap = (int)(me->secs / PR_TUNE_WIN_S) + 8;
+        bb_wins = calloc((size_t)bb_wcap, sizeof *bb_wins);
+        if (!bb_wins) bb_wcap = 0;
+    } else me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
     while (alive) {
         usleep(100000);
         double el = (double)(now_ns() - t_start) / 1e9;
@@ -2206,8 +2876,8 @@ int pr_child_main(const char *path)
                 }
             }
         }
-        /* a bluebox's own counters, from the same half second on (the first read clears its peaks) */
-        if (bbfd >= 0 && el > 0.5 && bbm_read(bbfd, !me->bbm.n) < 0 && me->bbm.n == 0) close(bbfd), bbfd = -1;
+        /* a bluebox's own counters, from the first 0.1 s (the first read clears its peaks; 0.7.5: the stream's start too) */
+        if (bbfd >= 0 && el > 0.05 && bbm_read(bbfd, !me->bbm.n) < 0 && me->bbm.n == 0) close(bbfd), bbfd = -1;
         if (me->deep && !deep_done && el >= 1.0 && me->cardnum >= 0) {
             deep_done = 1;
             sched_snapshot();
@@ -2218,8 +2888,23 @@ int pr_child_main(const char *path)
         if (el >= me->secs) break;
     }
     if (mon_on) pthread_join(mon_th, NULL);
+    if (midi_on) midi_stop = 1, pthread_join(midi_th, NULL);
+    hb_stop = 1;
+    for (int k = 0; k < 2; k++) if (hb_ok[k]) pthread_join(hb_th[k], NULL);
+    if (irq_nc) {
+        unsigned irq1[8];
+        int nc = usb_irq_counts(irq1, 8, NULL);
+        me->irq_ncpu = nc == irq_nc ? nc : 0;
+        for (int i = 0; i < me->irq_ncpu; i++) me->irq_n[i] = irq1[i] - irq0[i];
+    }
+    if (tr_ok) pthread_join(tr_th, NULL);
+    if (ur_ok) {
+        ur_stop = 1;
+        pthread_join(ur_th, NULL);
+        rts_write_file(BK_TRACE_PARAM, "0");
+    }
     if (bbfd >= 0) close(bbfd), bbm_finish();
-    else if (!me->bbm.n) me->bbm.csv[0] = 0;
+    else if (!me->bbm.n) me->bbm.csv[0] = me->bbm.wcsv[0] = 0;
     me->periods_expected = (unsigned)(me->elapsed * me->rate / (me->got_frames > 0 ? me->got_frames : me->frames));
     if (clk_t1 > clk_t0 + 2000000000ull && clk_f1 > clk_f0) {
         double secs = (double)(clk_t1 - clk_t0) / 1e9;

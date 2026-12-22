@@ -67,6 +67,15 @@ typedef struct {
                               * firmware.txt (beside the reports) and compared with the last firmware test */
     int more_channels;       /* 1 (0.7): an interface with a USB configuration offering more channels is moved to it
                               * for the test (the MixPre-6 II: USB Audio 2.0, 8 in / 4 out), and put back after */
+    int bbtune;              /* 1 (0.7.5): the bluebox tuning test (a bluebox with the metrics add-on): stream starts, a
+                              * long hold and three host buffer sizes, on the driver it's on, read through its 1.6 s
+                              * windows; the report says what each firmware setting it measures could be (not the matrix) */
+    int midi;                /* (0.7.5) MIDI clock on the interface's MIDI port during each run: 0 none, 1 read what it sends, 2 send
+                              * clock at 120 BPM, 3 both (a bluebox synced to the Brick and the Brick to it) */
+    int midi_urbs;           /* (0.7.5) the newer driver's MIDI input transfers kept queued (its midi_in_urbs, 1-7; 0: as
+                              * it is, 7): fewer, to see whether the stalls with MIDI open go */
+    int lowlat_off;          /* (0.7.5) the newer driver without low-latency playback (its lowlatency parameter off for
+                              * the probe, back on after): its usual path, a fuller queue of transfers */
 } PrOptions;
 
 typedef struct PrEngine PrEngine;

@@ -100,6 +100,36 @@ enum { /* word index in the reply */
     PB_BLOCKS, PB_BUSY_LAST, PB_BUSY_MAX, PB_BUSY_SUM, PB_PERIOD_LAST, PB_PERIOD_SUM, PB_PERIOD_MAX,
     PB_COUNT
 };
+/* ---------------------------------------------------------------- the bluebox tuning test (0.7.5) */
+/* The bluebox's feedback loop looks at its playback ring once every 1.6 s (a "window") and reports, for the window
+ * just finished, the ring's low and high (frames), with its feedback value and integrator. One of those a window is
+ * what the tuning test works from: where the loop holds the ring, how a stream start reaches it, how close to empty
+ * it runs, and how hard the loop works (pr_tune_analyze). */
+#define PR_TUNE_TOL 12       /* frames: a window this close to where the ring is held is "there" (a quarter packet) */
+#define PR_TUNE_WIN_S 1.6    /* seconds a window */
+typedef struct {
+    float t;                 /* s from the run's start, when it was read */
+    short lo, hi;            /* the playback ring's low and high through the window, frames */
+    int integ;               /* the loop's integrator as the window ended */
+    float fb;                /* the feedback it sent, Hz */
+} PrTuneWin;
+typedef struct {
+    int nwin;                /* windows with playback seen */
+    int hold;                /* where the loop holds the ring: the mean window middle over the run's second half (-1: too few windows) */
+    int first_lo, first_hi;  /* the first window seen */
+    int start_dev;           /* the furthest a window's middle got from hold before settling, frames (signed: + above) */
+    int settle_win;          /* windows from the first seen until every one after is within PR_TUNE_TOL of hold (-1 never) */
+    int overshoot;           /* after the middle first reached hold from the start's side, the furthest past it, frames */
+    int steady_lo, steady_hi;/* settled: the lowest low and the highest high (-1: never settled) */
+    int spread;              /* settled: the widest window (high - low), frames: how much the host's packets jitter the ring */
+    int crossings;           /* settled: the middle crossing hold by more than PR_TUNE_TOL (hunting) */
+    int integ_lo, integ_hi;  /* the integrator's range */
+    int integ_pinned;        /* windows the integrator sat unmoved at the far end of its range, 3 or more in a row (a limit) */
+    double fb_hz, ppm;       /* settled: the mean feedback, Hz, and so its clock against 48 kHz, ppm (0: not known) */
+} PrTune;
+/* from n windows in order */
+void pr_tune_analyze(const PrTuneWin *w, int n, PrTune *t);
+
 typedef struct {
     int state;               /* 0 not asked (not a bluebox), 1 read, -1 asked and not read (why) */
     char why[96];
@@ -115,6 +145,8 @@ typedef struct {
      * silence, a click in a run that may show no xrun at all */
     long skips_alone;
     char csv[200];           /* every read and every dropout, in time order (the run's timeline), if written */
+    PrTune tune;             /* (0.7.5) its 1.6 s windows, analysed (tune.nwin 0: none seen) */
+    char wcsv[200];          /* the windows, one a line, if written */
 } PrBbm;
 /* a raw reply: checked (magic, layout 1, length) and copied into w. 0, or -1 with why */
 int pr_bbm_parse(const uint8_t *buf, int n, uint32_t *w, char *why, size_t wn);
@@ -146,6 +178,8 @@ int pr_bbm_order(const double *rt, const uint64_t *lost, int n, const double *st
 uint64_t pr_bbm_alone(const double *rt, const uint64_t *v, int n, const double *start, int m);
 /* the report's lines for it (indented 3), nothing if not asked */
 void pr_bbm_text(PrBuf *out, const PrBbm *b);
+/* a run's windows, for the report (indented 5), nothing if none */
+void pr_tune_text(PrBuf *out, const PrTune *t);
 
 /* ---------------------------------------------------------------- /proc/asound/cardN/streamM */
 /* the playback side's momentary rate, Hz (from its "Momentary freq" line, exact: the 16.16 frames a packet),
@@ -209,6 +243,39 @@ typedef struct {
     char sched[1024];        /* the host controller's periodic schedule / bandwidth (debugfs), mid-run */
     PrUsbmon mon;            /* a second and a half of the interface's packets (usbmon), mid-run */
     PrBbm bbm;               /* a bluebox's own counters, read every 100 ms (with its metrics add-on) */
+    int tune_part;           /* (0.7.5) the bluebox tuning test's part: 1 a stream start, 2 the long hold, 3 a host buffer size (0 none) */
+    /* (0.7.5) MIDI clock beside the audio, on the interface's own MIDI port (PrOptions.midi): what it costs the audio */
+    int midi;                /* (asked) bit 0: read what the interface sends (clock counted); bit 1: send clock (120 BPM, START first) */
+    char midi_err[96];       /* why not ("" fine) */
+    unsigned midi_in_clocks, midi_in_bytes, midi_out_clocks, midi_out_late; /* out late: a clock sent over 2 ms after its time */
+    double midi_in_bpm;      /* the tempo of the clock it sent, from the clocks' spacing (0: none) */
+    double midi_in_gap_max;  /* the longest gap between two clocks it sent, ms */
+    /* (0.7.5) what a stall is, with MIDI clock on: two threads above the audio's priority that wake every ms, one on
+     * the audio's core (3), one on the USB interrupt's (hb_core[1]): if they wake on time through an audio gap, the cores were
+     * free and the USB transfers came back late; if they stall too, a core was held (an interrupt, the kernel) */
+    int hb_on;
+    float hb_max[2];         /* [core 3, core 2]: the longest a wake came late, ms */
+    int hb_n[2];             /* wakes over 10 ms late */
+    float hb_t[2][16], hb_ms[2][16]; /* the first 16: when (s), how late (ms) */
+    char stall_trace[200];   /* the USB transfers (usbmon) around each audio gap, if written */
+    int stall_dumps;
+    char stall_why[64];      /* why there is no trace ("" none asked, or written) */
+    int hb_core[2];          /* the cores the wakes ran on: the audio's, and the one the USB interrupt was set to at the start */
+    int irq_ncpu;            /* the USB controller's interrupts in the run, per core (irq_ncpu 0: not found) */
+    unsigned irq_n[8];
+    /* (0.7.5) the newer driver's own record of its transfers (its trace parameter): per endpoint, over the run and
+     * around each gap, when each transfer came back */
+    char urb_why[64];        /* why there is none ("" there is, or not the newer driver) */
+    char urb_file[200];      /* every transfer around each gap, if written */
+    unsigned urb_n, urb_lost; /* events read; lost (the driver's record written over before they were read) */
+    int urb_neps;
+    struct {
+        unsigned char ep;
+        unsigned back, fails, bad;    /* came back; submits refused; came back with an error status or bad packets */
+        float wait_max_ms, wait_at;   /* the longest between two coming back, and when it began (s) */
+    } urb_ep[8];
+    int urb_ngaps;
+    char urb_gap[6][240];    /* the first gaps: each endpoint's silence across it */
 } PrRun;
 #define PR_EVENTS 32
 /* the key the journal knows a run by: "desktop|new|plughw linked|48000|64x2", with how it's connected when known:

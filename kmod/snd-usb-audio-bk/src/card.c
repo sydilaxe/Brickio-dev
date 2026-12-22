@@ -44,6 +44,7 @@
 #include "usbaudio.h"
 #include "card.h"
 #include "midi.h"
+#include "bktrace.h"
 #include "mixer.h"
 #include "proc.h"
 #include "quirks.h"
@@ -94,8 +95,14 @@ MODULE_PARM_DESC(ignore_ctl_error,
 		 "Ignore errors from USB controller for mixer interfaces.");
 module_param(autoclock, bool, 0444);
 MODULE_PARM_DESC(autoclock, "Enable auto-clock selection for UAC2 devices (default: yes).");
-module_param(lowlatency, bool, 0444);
-MODULE_PARM_DESC(lowlatency, "Enable low latency playback (default: yes).");
+module_param(lowlatency, bool, 0644);
+MODULE_PARM_DESC(lowlatency, "Enable low latency playback (default: yes; bk: writable, taken when a stream is next set up).");
+
+/* bk: the parameter as it is now (writable): the Probe turns low-latency playback off for a test without reloading */
+bool snd_usb_bk_lowlatency(void)
+{
+	return READ_ONCE(lowlatency);
+}
 module_param_array(quirk_alias, charp, NULL, 0444);
 MODULE_PARM_DESC(quirk_alias, "Quirk aliases, e.g. 0123abcd:5678beef.");
 module_param_array(delayed_register, charp, NULL, 0444);
@@ -1186,4 +1193,22 @@ static struct usb_driver usb_audio_driver = {
 	.supports_autosuspend = 1,
 };
 
-module_usb_driver(usb_audio_driver);
+static int __init usb_audio_bk_init(void)
+{
+	int err;
+
+	bk_trace_init();
+	err = usb_register(&usb_audio_driver);
+	if (err)
+		bk_trace_exit();
+	return err;
+}
+
+static void __exit usb_audio_bk_exit(void)
+{
+	usb_deregister(&usb_audio_driver);
+	bk_trace_exit();
+}
+
+module_init(usb_audio_bk_init);
+module_exit(usb_audio_bk_exit);

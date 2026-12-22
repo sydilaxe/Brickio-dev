@@ -22,7 +22,8 @@ snd-usb-audio-bk-objs := \
 	src/quirks.o \
 	src/stream.o \
 	src/validate.o \
-	src/midi.o
+	src/midi.o \
+	src/bktrace.o
 
 # Our include/ first, ahead of the kernel's: 5.15's USB audio class headers
 # (4.9 has no UAC3). Only those: ALSA's own headers stay the kernel's, as they

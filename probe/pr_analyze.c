@@ -893,5 +893,87 @@ void pr_bbm_text(PrBuf *out, const PrBbm *b)
         pr_printf(out, "     the Brick's %d dropouts, against the losses: %d with packets already going missing in the 0.3 s before (the Brick's "
                        "driver not sending or collecting in time, or the USB), %d with losses only after (the Brick's audio thread first), %d with no loss\n",
                   b->drops, b->lost_before, b->lost_after, b->lost_none);
+    pr_tune_text(out, &b->tune);
     if (*b->csv) pr_printf(out, "     timeline (every 0.1 s read, every dropout): %s\n", b->csv);
+    if (*b->wcsv) pr_printf(out, "     its windows (one a line): %s\n", b->wcsv);
+}
+
+/* ---------------------------------------------------------------- the bluebox tuning test (0.7.5) */
+/* the integrator limits the firmware has had: ±300 (official 1.5.2), ±40 (patch 1.1.4 on) */
+static int integ_at_limit(int v) { return v == 40 || v == -40 || v == 300 || v == -300; }
+
+void pr_tune_analyze(const PrTuneWin *w, int n, PrTune *t)
+{
+    memset(t, 0, sizeof *t);
+    t->hold = t->settle_win = t->steady_lo = t->steady_hi = t->first_lo = t->first_hi = -1;
+    if (n <= 0) return;
+    t->nwin = n;
+    t->first_lo = w[0].lo, t->first_hi = w[0].hi;
+    t->integ_lo = t->integ_hi = w[0].integ;
+    for (int i = 1; i < n; i++) {
+        if (w[i].integ < t->integ_lo) t->integ_lo = w[i].integ;
+        if (w[i].integ > t->integ_hi) t->integ_hi = w[i].integ;
+    }
+    /* the integrator held at a limit: 3 or more windows in a row at ±40 or ±300 */
+    for (int i = 0; i < n;) {
+        int j = i;
+        while (j < n && w[j].integ == w[i].integ) j++;
+        if (j - i >= 3 && integ_at_limit(w[i].integ)) t->integ_pinned += j - i;
+        i = j;
+    }
+    if (n < 4) return;
+    int *mid = malloc(sizeof *mid * (size_t)n);
+    if (!mid) return;
+    for (int i = 0; i < n; i++) mid[i] = (w[i].lo + w[i].hi) / 2;
+    int h0 = n / 2, nh = n - h0;
+    long sum = 0;
+    for (int i = h0; i < n; i++) sum += mid[i];
+    int hold = t->hold = (int)((sum + nh / 2) / nh);
+    /* settled: from the first window after which every one is within the tolerance */
+    int settle = -1;
+    for (int i = n - 1; i >= 0 && abs(mid[i] - hold) <= PR_TUNE_TOL; i--) settle = i;
+    t->settle_win = settle;
+    int pre = settle >= 0 ? settle : n;
+    for (int i = 0; i < pre; i++)
+        if (abs(mid[i] - hold) > abs(t->start_dev)) t->start_dev = mid[i] - hold;
+    /* overshoot: from the start's side, past hold to the other */
+    int side = mid[0] > hold + PR_TUNE_TOL ? 1 : mid[0] < hold - PR_TUNE_TOL ? -1 : 0;
+    if (side) {
+        int i = 0;
+        while (i < n && (mid[i] - hold) * side > 0) i++;
+        for (; i < n; i++)
+            if (-(mid[i] - hold) * side > t->overshoot) t->overshoot = -(mid[i] - hold) * side;
+    }
+    /* the steady part: settled, or (never settled) the second half */
+    int s0 = settle >= 0 ? settle : h0, last = 0;
+    double fs = 0;
+    int fn = 0;
+    t->steady_lo = w[s0].lo, t->steady_hi = w[s0].hi;
+    for (int i = s0; i < n; i++) {
+        if (w[i].lo < t->steady_lo) t->steady_lo = w[i].lo;
+        if (w[i].hi > t->steady_hi) t->steady_hi = w[i].hi;
+        if (w[i].hi - w[i].lo > t->spread) t->spread = w[i].hi - w[i].lo;
+        int d = mid[i] - hold, sg = d > PR_TUNE_TOL ? 1 : d < -PR_TUNE_TOL ? -1 : 0;
+        if (sg && last && sg != last) t->crossings++;
+        if (sg) last = sg;
+        if (w[i].fb > 0) fs += w[i].fb, fn++;
+    }
+    if (fn) t->fb_hz = fs / fn, t->ppm = (t->fb_hz / 48000.0 - 1.0) * 1e6;
+    free(mid);
+}
+
+void pr_tune_text(PrBuf *out, const PrTune *t)
+{
+    if (!t->nwin) return;
+    pr_printf(out, "     its 1.6 s windows (%d): ", t->nwin);
+    if (t->hold < 0) { pr_printf(out, "too few to say where the ring is held\n"); return; }
+    pr_printf(out, "ring held at %d frames; first window %d-%d", t->hold, t->first_lo, t->first_hi);
+    if (t->settle_win >= 0) pr_printf(out, ", settled after %d (%.1f s)", t->settle_win, t->settle_win * PR_TUNE_WIN_S);
+    else pr_printf(out, ", NEVER settled (within %d frames)", PR_TUNE_TOL);
+    if (t->start_dev) pr_printf(out, ", furthest off %+d", t->start_dev);
+    if (t->overshoot) pr_printf(out, ", overshoot %d", t->overshoot);
+    pr_printf(out, "\n       steady: %d to %d frames, widest window %d, crossings %d; integrator %d to %d%s", t->steady_lo, t->steady_hi, t->spread, t->crossings,
+              t->integ_lo, t->integ_hi, t->integ_pinned ? "" : "\n");
+    if (t->integ_pinned) pr_printf(out, " (AT ITS LIMIT for %d windows)\n", t->integ_pinned);
+    if (t->fb_hz > 0) pr_printf(out, "       feedback %.2f Hz: its clock %+.0f ppm against USB's\n", t->fb_hz, t->ppm);
 }
