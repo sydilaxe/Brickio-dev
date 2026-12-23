@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.7.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.7.6** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -42,6 +42,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `uaroute.c/h` | **The routing page**: what each of the app's lanes (modules, voices, tracks) hears and where it goes on a multichannel interface, with presets, a row for the audio pop-up and `routing.txt`; the plan and copies for the audio thread. TrimFX's ROUTING page, made general | new in 0.7.4 |
 | `samplefs.c/h` | **Sample files**: one way for every app to name, file and list the samples it records and loads (`NAME_tail.wav`, folders one deep, + NEW as SAMPLES1, SAMPLES2 ..., a taken name as NAME-2, moves that never overwrite), and the name pop-up's folders for a root ([docs/samples.md](docs/samples.md)) | new in 0.7.3 |
 | `plat.h` | **The firmware**, header only: MustardOS, NextUI or TrimUI OS (`plat_get`), its Wi-Fi script (`plat_netscript`: what the audio mode stops and starts) and its board (`plat_board`, `plat_is_pro`) | new in 0.7.5 |
+| `safefile.h` | **Files saved whole or not at all**, header only: written to a `.tmp`, every write checked, then put in the old one's place, so a full or failing SD card never costs the settings that were there; `flush` for a song (a power cut leaves the old one or the new) | new in 0.7.6 |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
