@@ -1,5 +1,11 @@
 # Changes
 
+## 0.7.7
+
+**Taking it into an app:** nothing to change.
+
+- **Closing an app with the iPad on no longer sets the clock link up again.** `ua_stop` turned the iPad off as the pop-up does, which gives the bottom port back to the clock link. An app that had already stopped its link (Columbia Street, Hi5, Jaffedrone and RadioScan do so first) was left with a new one while it closed, reading into the app as it went, and the link's USB gadget stayed on the port until an app with a link next started. Now `ua_stop` lets go of the port and leaves the link off, whichever the app stops first. Turning the iPad off in the pop-up gives the port back to the link, as before. `tests/test_ipadlink.c` is new (both ways of closing, and the pop-up's on and off, on a stand-in for the port). Not run on a Brick.
+
 ## 0.7.6
 
 **Taking it into an app:** nothing to change. `safefile.h` is new (header only, nothing to compile).
