@@ -65,6 +65,7 @@ static void (*raw_fn)(int, const uint8_t *, int, uint64_t, void *);
 static void *raw_ud;
 static int kick_fd = -1; /* eventfd: wakes the reader (output waiting, stopping) */
 static atomic_uint tx_dropped;
+static atomic_uint port_gen; /* moves on whenever a port is added or dropped (ports are renumbered) */
 
 /* USB interfaces whose MIDI is left alone (midi_ignore): their identities ("368e:0018"), and a count that moves on
  * each change, so the reader lets go of ports it holds on one */
@@ -221,6 +222,7 @@ static void scan(void)
             snprintf(d->path, sizeof d->path, "%s", g.gl_pathv[i]);
             card_name(card, sub, d->name, sizeof d->name);
             ndev++;
+            atomic_fetch_add(&port_gen, 1);
             pthread_mutex_unlock(&lock);
             int awake = rts_usb_awake(card); /* (the kernel holds it awake while open; this keeps it so between) */
             fprintf(stderr, "midi: opened %s port %d (%s)%s%s\n", d->path, sub + 1, d->name, in && out ? ", in and out" : in ? ", in" : ", out",
@@ -239,6 +241,7 @@ static void drop(int k)
     if (dev[k].txn) atomic_fetch_add(&tx_dropped, 1);
     if (k != ndev - 1) memcpy(&dev[k], &dev[ndev - 1], sizeof dev[k]);
     ndev--;
+    atomic_fetch_add(&port_gen, 1);
     pthread_mutex_unlock(&lock);
 }
 
@@ -538,6 +541,7 @@ int midi_send_to(int k, const uint8_t *bytes, int n)
 }
 
 unsigned midi_dropped(void) { return atomic_load(&tx_dropped); }
+unsigned midi_ports_gen(void) { return atomic_load(&port_gen); }
 
 int midi_count(void)
 {

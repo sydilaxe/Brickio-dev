@@ -1264,6 +1264,8 @@ static void close_all(void)
     out_name[0] = in_name[0] = 0;
 }
 
+static void ipad_up(int mode);
+
 /* UA_RATE_DEVICE: the rate for the interfaces about to open, decided, and the app told (once a rate) */
 static int follow_rate(void)
 {
@@ -1274,6 +1276,7 @@ static int follow_rate(void)
         lg("AUDIO", "rate: %d Hz, the interface's own (was %d)", r, rate_hz);
         rate_hz = r, ring.rate = r;
         if (!buf_user) buffer = sdl_start();
+        if (ipad_mode) ui_stop(), ipad_up(ipad_mode); /* (the iPad's gadget and stream at the new rate too) */
     }
     if (changed || !rate_told) {
         rate_told = 1;
@@ -1922,21 +1925,10 @@ int ua_ipad(void)
 
 int ua_ipad_port(void) { return ipad_mode ? ui_port() : 0; }
 
-void ua_set_ipad(int mode)
+/* the gadget (re)bound and the iPad's stream started at rate_hz (its thread already stopped) */
+static void ipad_up(int mode)
 {
-    if (mode < UI_OFF || mode > UI_SAMPLE || mode == ipad_mode || (mode && ua_ipad() < 0)) return;
     char note[200] = "";
-    ui_stop();
-    if (mode == UI_OFF) {
-        ui_gadget_down();
-        ipad_mode = UI_OFF;
-        int back = ipad_took_link && link_follow_resume ? link_follow_resume() : 0;
-        lg("AUDIO", "ipad: off, the bottom port let go%s", back ? " (the clock link is back on it)" : "");
-        ipad_took_link = 0;
-        return;
-    }
-    if (!ipad_mode && link_follow_state && link_follow_stop && link_follow_state() > 0) /* (the port is the iPad's now) */
-        link_follow_stop(), ipad_took_link = 1;
     char board[48] = "";
     plat_board(plat_get(), board, sizeof board);
     const char *product = plat_is_pro(board) == 1 ? "Brick Pro" : "Brick";
@@ -1950,6 +1942,23 @@ void ua_set_ipad(int mode)
     ipad_mode = mode;
     if (!ui_start(mode, rate_hz)) lg("AUDIO", "ipad: the stream won't start (no libasound)");
     lg("AUDIO", "ipad: %s%s", note, ipad_took_link ? "; the clock link off while it is" : "");
+}
+
+void ua_set_ipad(int mode)
+{
+    if (mode < UI_OFF || mode > UI_SAMPLE || mode == ipad_mode || (mode && ua_ipad() < 0)) return;
+    ui_stop();
+    if (mode == UI_OFF) {
+        ui_gadget_down();
+        ipad_mode = UI_OFF;
+        int back = ipad_took_link && link_follow_resume ? link_follow_resume() : 0;
+        lg("AUDIO", "ipad: off, the bottom port let go%s", back ? " (the clock link is back on it)" : "");
+        ipad_took_link = 0;
+        return;
+    }
+    if (!ipad_mode && link_follow_state && link_follow_stop && link_follow_state() > 0) /* (the port is the iPad's now) */
+        link_follow_stop(), ipad_took_link = 1;
+    ipad_up(mode);
 }
 
 void ua_cycle_ipad(int dir)

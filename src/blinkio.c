@@ -433,6 +433,10 @@ BlSession *bl_start(const BlConfig *c, BlTransport t)
     sigaction(SIGUSR2, &sa, NULL);
     atomic_store(&s->running, 1);
     if (pthread_create(&s->rx_th, NULL, rx_loop, s) != 0) {
+        /* no thread to wait for: bl_stop only closes the transport and frees */
+        s->rx_th = 0;
+        atomic_store(&s->rx_done, 1);
+        atomic_store(&s->tx_done, 1);
         bl_stop(s);
         return NULL;
     }

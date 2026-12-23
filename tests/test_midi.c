@@ -90,12 +90,14 @@ int main(void)
     nap(300); /* (past the first look's own retry) */
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
+    unsigned gen = midi_ports_gen();
     mkfifo(path2, 0600);
     int found = 0;
     for (int i = 0; i < 100 && !found; i++) { nap(10); found = midi_count() == 2; }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
     CHECK(found && ms < 700, "a port plugged in found at once (%.0f ms)", ms);
+    CHECK(midi_ports_gen() != gen, "the port numbering's count moved on (a kept port number is checked by it)");
     char pn[48];
     CHECK(midi_port_name(0, pn, sizeof pn) && *pn && !midi_port_name(5, pn, sizeof pn), "port names");
     close(w);

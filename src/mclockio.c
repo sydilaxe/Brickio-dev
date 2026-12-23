@@ -18,7 +18,8 @@
 #include "rtsys.h"
 
 static McioConfig cfg;
-static atomic_int src_dev = -1; /* the MIDI port the clock comes in on (relayed clock skips it) */
+static atomic_int src_dev = -1;  /* the MIDI port the clock comes in on (relayed clock skips it) */
+static atomic_uint src_gen;      /* midi_ports_gen() then: once ports are renumbered, src_dev means nothing */
 
 static void lk(void) { if (cfg.lock) cfg.lock(); }
 static void ul(void) { if (cfg.unlock) cfg.unlock(); }
@@ -61,6 +62,7 @@ static void on_clock(int dev, uint8_t b, int pos, uint64_t t_ns, void *ud)
 {
     (void)ud;
     if (b == 0xf2) { songpos(pos); return; }
+    atomic_store(&src_gen, midi_ports_gen());
     atomic_store(&src_dev, dev); /* the port the clock (or its START) comes in on: a relay leaves it out */
     realtime(b, t_ns / 1000);
 }
@@ -178,7 +180,10 @@ static void *loop(void *arg)
         uint8_t out[16];
         int n = mclock_step(t, out, sizeof out);
         if (n) {
-            if (cfg.midi) midi_send_except(mclock_following() ? atomic_load(&src_dev) : -1, out, n);
+            if (cfg.midi) {
+                int skip = mclock_following() && atomic_load(&src_gen) == midi_ports_gen() ? atomic_load(&src_dev) : -1;
+                midi_send_except(skip, out, n);
+            }
             if (cfg.links) links_send(out, n);
         }
         if (cfg.links && atomic_load(&nlnk) && (n = mclock_link_step(t, out, sizeof out)) > 0) links_send(out, n);
