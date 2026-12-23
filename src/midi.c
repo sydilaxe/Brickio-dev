@@ -2,6 +2,7 @@
 /* USB MIDI: see midi.h. */
 #define _GNU_SOURCE
 #include "midi.h"
+#include "monotime.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -35,6 +36,7 @@
 typedef struct {
     int fd, in, out; /* in / out: opened for reading / writing */
     int card, sub;   /* the ALSA card (-1: not an ALSA port), the port (subdevice) on the device */
+    int nsub;        /* how many ports its device has */
     char path[256], name[48];
     uint8_t status, d[2];
     int nd, sysex;
@@ -65,7 +67,7 @@ static void (*raw_fn)(int, const uint8_t *, int, uint64_t, void *);
 static void *raw_ud;
 static int kick_fd = -1; /* eventfd: wakes the reader (output waiting, stopping) */
 static atomic_uint tx_dropped;
-static atomic_uint port_gen; /* moves on whenever a port is added or dropped (ports are renumbered) */
+static atomic_uint port_gen; /* moves on whenever a port is dropped (the last one takes its number) */
 
 /* USB interfaces whose MIDI is left alone (midi_ignore): their identities ("368e:0018"), and a count that moves on
  * each change, so the reader lets go of ports it holds on one */
@@ -75,13 +77,6 @@ static atomic_uint ign_gen;
 static unsigned ign_seen;
 
 
-
-static uint64_t now_ns(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
-}
 
 static void kick(void)
 {
@@ -160,12 +155,7 @@ static int ignored_card(int card)
 {
     char k[24];
     card_key(card, k, sizeof k);
-    if (!*k) return 0;
-    pthread_mutex_lock(&lock);
-    int hit = 0;
-    for (int i = 0; i < MAXIGN && !hit; i++) hit = ign[i][0] && !strcasecmp(ign[i], k);
-    pthread_mutex_unlock(&lock);
-    return hit;
+    return midi_ignored(k);
 }
 
 void midi_ignore(const char *key, int on)
@@ -202,9 +192,13 @@ static void scan(void)
     for (size_t i = 0; i < g.gl_pathc && ndev < MAXDEV; i++) {
         int card = -1, device = 0;
         char tail = 0;
+        int open_ = 0, nsub = 0; /* every port of it open already: nothing to ask of the card (every two seconds) */
+        for (int k = 0; k < ndev; k++)
+            if (!strcmp(dev[k].path, g.gl_pathv[i])) open_++, nsub = dev[k].nsub;
+        if (open_ && open_ >= nsub) continue;
         if (sscanf(g.gl_pathv[i], "/dev/snd/midiC%dD%d%c", &card, &device, &tail) != 2) card = -1;
         if (card >= 0 && ignored_card(card)) continue; /* (its MIDI left alone: midi_ignore) */
-        int nsub = card >= 0 ? ports_of(card, device) : 1;
+        nsub = card >= 0 ? ports_of(card, device) : 1;
         for (int sub = 0; sub < nsub && ndev < MAXDEV; sub++) {
             int have = 0;
             for (int k = 0; k < ndev; k++)
@@ -218,11 +212,10 @@ static void scan(void)
             pthread_mutex_lock(&lock);
             Dev *d = &dev[ndev];
             memset(d, 0, sizeof *d);
-            d->fd = fd, d->in = in, d->out = out, d->card = card, d->sub = sub;
+            d->fd = fd, d->in = in, d->out = out, d->card = card, d->sub = sub, d->nsub = nsub;
             snprintf(d->path, sizeof d->path, "%s", g.gl_pathv[i]);
             card_name(card, sub, d->name, sizeof d->name);
             ndev++;
-            atomic_fetch_add(&port_gen, 1);
             pthread_mutex_unlock(&lock);
             int awake = rts_usb_awake(card); /* (the kernel holds it awake while open; this keeps it so between) */
             fprintf(stderr, "midi: opened %s port %d (%s)%s%s\n", d->path, sub + 1, d->name, in && out ? ", in and out" : in ? ", in" : ", out",
@@ -408,7 +401,7 @@ static void *reader(void *arg)
     uint64_t next_scan = 0, again = 0;
     while (atomic_load(&running)) {
         struct pollfd pf[MAXDEV + 2];
-        uint64_t now = now_ns();
+        uint64_t now = mono_ns();
         unsigned g = atomic_load(&ign_gen);
         if (g != ign_seen) { /* a change in what's left alone: let go of those ports now, take back the others */
             ign_seen = g;
@@ -421,7 +414,7 @@ static void *reader(void *arg)
         }
         if (now >= next_scan || (again && now >= again)) {
             scan();
-            next_scan = now_ns() + 2000000000ull;
+            next_scan = mono_ns() + 2000000000ull;
             again = 0;
         }
         int n = ndev; /* (only this thread changes the table) */
@@ -437,7 +430,7 @@ static void *reader(void *arg)
             if (!pf[k].revents) continue;
             uint8_t drain[512];
             while (read(pf[k].fd, drain, sizeof drain) > 0) {}
-            if (pf[k].fd == ino) next_scan = 0, again = now_ns() + 300000000ull; /* now, and once more when udev has set its mode */
+            if (pf[k].fd == ino) next_scan = 0, again = mono_ns() + 300000000ull; /* now, and once more when udev has set its mode */
         }
         int queued = 0;
         for (int k = n - 1; k >= 0; k--) {
@@ -457,7 +450,7 @@ static void *reader(void *arg)
             ssize_t got = read(dev[k].fd, buf, sizeof buf);
             if (got < 0 && errno != EAGAIN && errno != EINTR) { drop(k); continue; }
             if ((pf[k].revents & (POLLERR | POLLHUP | POLLNVAL)) && got <= 0) { drop(k); continue; }
-            uint64_t t = now_ns();
+            uint64_t t = mono_ns();
             pthread_mutex_lock(&cb_lock);
             if (got > 0 && raw_fn) raw_fn(k, buf, (int)got, t, raw_ud);
             for (ssize_t i = 0; i < got; i++) {
@@ -586,7 +579,6 @@ static void *clock_thread(void *arg)
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
     int sending = 0;
     uint64_t next = 0;
-    double bpm_was = 0.0;
     while (atomic_load(&ck_on)) {
         float bpm = atomic_load(&ck_bpm);
         if (bpm <= 0.f) {
@@ -596,14 +588,13 @@ static void *clock_thread(void *arg)
             pthread_mutex_unlock(&ck_lock);
             continue;
         }
-        if (!sending) { const uint8_t start = 0xFA; midi_send(&start, 1); sending = 1, next = now_ns(), bpm_was = bpm; }
-        if (bpm != bpm_was) bpm_was = bpm; /* a new tempo from the next tick on */
+        if (!sending) { const uint8_t start = 0xFA; midi_send(&start, 1); sending = 1, next = mono_ns(); }
         const uint8_t tick = 0xF8;
         midi_send(&tick, 1);
-        next += (uint64_t)(60e9 / (bpm_was * 24.0));
+        next += (uint64_t)(60e9 / (bpm * 24.0)); /* (a new tempo from the next tick on) */
         struct timespec ts = {(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
-        uint64_t now = now_ns();
+        uint64_t now = mono_ns();
         if (now > next + 100000000ull) next = now; /* held up badly (100 ms): carry on from now */
     }
     if (sending) { const uint8_t stop = 0xFC; midi_send(&stop, 1); }

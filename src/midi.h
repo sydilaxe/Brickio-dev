@@ -58,8 +58,8 @@ unsigned midi_dropped(void);
  * start (FA) as it begins, stop (FC) at 0. A new bpm takes effect from the next tick */
 void midi_clock_out(float bpm);
 /* (0.7.5) port numbers (dev, as the hooks, midi_send_to and midi_port_name use them) are only good until a port is
- * added or dropped: the last port takes a dropped one's number. This moves on at each such change, so a number kept
- * across calls can be checked (and the port looked up again) */
+ * dropped: the last port takes a dropped one's number (a new port is added at the end). This moves on at each drop,
+ * so a number kept across calls can be checked (and the port looked up again) */
 unsigned midi_ports_gen(void);
 /* how many devices are open, and the first one's name ("" if none) */
 int midi_count(void);

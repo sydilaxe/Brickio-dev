@@ -97,7 +97,7 @@ int main(void)
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
     CHECK(found && ms < 700, "a port plugged in found at once (%.0f ms)", ms);
-    CHECK(midi_ports_gen() != gen, "the port numbering's count moved on (a kept port number is checked by it)");
+    CHECK(midi_ports_gen() == gen, "a port added at the end renumbers nothing");
     char pn[48];
     CHECK(midi_port_name(0, pn, sizeof pn) && *pn && !midi_port_name(5, pn, sizeof pn), "port names");
     close(w);
@@ -153,9 +153,13 @@ int main(void)
         CHECK(!broken, "no message broken (%d)", broken);
         CHECK(notes == sent_notes, "every note taken came out (%d of %d)", notes, sent_notes);
         CHECK(clocks == sent_clocks, "every clock byte taken came out (%d of %d)", clocks, sent_clocks);
+        /* the port goes (its far end closed): the others are renumbered, and the count says so */
+        unsigned gen = midi_ports_gen();
+        close(m);
+        for (int i = 0; i < 100 && midi_count(); i++) nap(10);
+        CHECK(!midi_count() && midi_ports_gen() != gen, "a port gone moves the port numbering's count on (%d left)", midi_count());
         midi_stop();
         close(sfd);
-        close(m);
     }
 done:
     /* 0.7.5: an interface's MIDI left alone, and taken again */
