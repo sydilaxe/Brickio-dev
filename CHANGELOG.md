@@ -1,6 +1,6 @@
 # Changes
 
-## 0.7.5 (not released yet)
+## 0.7.5
 
 **Taking it into an app:** nothing to change; ship `kmod/usb_f_uac2_bk.ko` and `kmod/usb_f_midi_bk.ko` beside the program (as `snd-usb-audio-bk.ko`) for the pop-up's IPAD USB row. `padnav.c` is new: compile it to take the shared controls. `plat.h` is new (header only, nothing to compile).
 
