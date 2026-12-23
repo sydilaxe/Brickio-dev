@@ -295,7 +295,7 @@ them next to its program, as it does the driver). OFF / RECORD / SAMPLE: the bot
 MIDI device for an iPad (docs/ipad.md). RECORD copies the app's output to the iPad (the interface keeps playing);
 SAMPLE makes the iPad the app's input. MIDI goes both ways in either, through the "Brick" MIDI port that midi.c
 opens by itself. Nothing for the app to call: the clock link is lent to the iPad and given back, and ua_stop turns
-it off. Not kept between runs.
+it off (without setting the link up again: the app is closing). Not kept between runs.
 
 ## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
