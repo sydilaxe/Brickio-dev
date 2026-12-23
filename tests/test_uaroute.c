@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 #define CHECK(c, ...)                                                                                                  \
@@ -305,6 +306,15 @@ int main(void)
         CHECK(strstr(txt, "TONE=in:prev out:next\n") && strstr(txt, "MOD=in:5 out:3-4 mono keep\n") && strstr(txt, "REVERB=in:prev out:main\n"), "%s", txt);
         uar_page_apply(&pg, 1);
         CHECK(uar_load(&pg, path) && !memcmp(&fx, &was, sizeof fx), "read back");
+        /* a card that fills up: not saved, and the file that was there stays (/dev/full: every write fails) */
+        {
+            char tmp[300];
+            snprintf(tmp, sizeof tmp, "%s.tmp", path);
+            CHECK(!symlink("/dev/full", tmp), "a full card's stand-in");
+            fx.l[1].mono = !fx.l[1].mono;
+            CHECK(!uar_save(&pg, path), "a full card: said");
+            CHECK(uar_load(&pg, path) && !memcmp(&fx, &was, sizeof fx), "a full card: the routing before stays");
+        }
         /* TrimFX's first: in (PREV 0, MAIN 1, pairs 2.., channels 6..), out, mono */
         f = fopen(path, "w");
         fputs("TONE=6,0,1\nMOD=0,1,0\nDELAY=3,3,0\nREVERB=99,0,0\nnonsense\n", f);

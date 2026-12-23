@@ -32,6 +32,7 @@
 #include "uaipad.h"
 #include "link.h"
 #include "plat.h"
+#include "safefile.h"
 
 /* (midi.c may not be linked into an app: then the USB MIDI row does nothing) */
 __attribute__((weak)) void midi_ignore(const char *key, int on);
@@ -1305,10 +1306,10 @@ static void follow(int force)
 static void save(void)
 {
     if (!cfg.settings) return;
-    char tmp[600];
-    snprintf(tmp, sizeof tmp, "%s.tmp", cfg.settings);
-    FILE *f = fopen(tmp, "w");
-    if (!f) return;
+    static int failed; /* said once, until a save works again */
+    SafeFile sf;
+    FILE *f = safe_open(&sf, cfg.settings);
+    if (!f) goto done;
     fprintf(f, "in=%s\nout=%s\nin_pair=%d\nout_pair=%d\nbuffer=%d\n", in_want, out_want, in_pair_want, out_pair_want, buf_global);
     for (int i = 0; i < NDEVBUF; i++)
         if (devbuf[i].id[0]) fprintf(f, "buffer@%s=%d\n", devbuf[i].id, devbuf[i].frames);
@@ -1324,8 +1325,10 @@ static void save(void)
         if (devset[i].clock[0]) fprintf(f, "clock@%s=%s\n", devset[i].key, devset[i].clock);
         if (devset[i].midi == 0) fprintf(f, "midi@%s=off\n", devset[i].key);
     }
-    fclose(f);
-    rename(tmp, cfg.settings);
+done:
+    if (safe_close(&sf, 0)) { failed = 0; return; }
+    if (!failed) lg("AUDIO", "audio.txt: not saved (%s): the one before stays", strerror(errno));
+    failed = 1;
 }
 
 static void load(void)

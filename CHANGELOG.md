@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.6
+
+**Taking it into an app:** nothing to change. `safefile.h` is new (header only, nothing to compile).
+
+- **A full or failing SD card no longer costs the settings.** `routing.txt` (`uar_save`) was written over in place, and `audio.txt` was replaced without looking whether its new contents had been written: with no room on the card, either could end up empty. Both now go to a `.tmp` first, every write is checked, and only a complete file takes the old one's place. `uar_save` returns 0 when it couldn't save, and a failed `audio.txt` is in the log, with why. They still don't wait for the card (a routing is saved on every step of a held button, on the thread that reads MIDI), so a power cut in the seconds after a change can lose the file, as before.
+- **`safefile.h`** (new): that way of saving, for the apps' own files too; `flush` waits until the card has it, for a song.
+
 ## 0.7.5
 
 **Taking it into an app:** nothing to change; ship `kmod/usb_f_uac2_bk.ko` and `kmod/usb_f_midi_bk.ko` beside the program (as `snd-usb-audio-bk.ko`) for the pop-up's IPAD USB row. `padnav.c` is new: compile it to take the shared controls. `plat.h` is new (header only, nothing to compile).
