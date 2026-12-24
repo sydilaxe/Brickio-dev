@@ -1,5 +1,14 @@
 # Changes
 
+## Next
+
+**Taking it into an app:** nothing to change. `appupdate.c`, `https.c` and `wavrec.c` are new: compile them to use them (`https.c` needs Mbed TLS, `tools/app/mbedtls.mk`). They aren't in `brickio.h`.
+
+- **One updater for every app** (`appupdate.c/h`, new). Six apps carried the same 1,100 lines, differing in names and in which files are the player's; those are now what the app passes in. Tested with packages cut short and damaged in 1,500 ways: none changes the folder.
+- **One HTTPS client** (`https.c/h`, new): RadioScan's, which does all the others' did and streams too. The certificate check is what you get unless `opt.lenient` is set; in RadioScan it was the other way round. The updater now also refuses a download link that isn't https.
+- **A recorder** (`wavrec.c/h`, new), from HI5: the mix to the card from a bar line, to the frame, or at once for an app with no bars.
+- **`tools/app/`** (new, copied to `lib/brickio/tools/` by the sync): `mbedtls.mk` (3.6.7, pinned, for every app), `fake_github.py` and `mksdlstub.py`.
+
 ## 0.7.7
 
 **Taking it into an app:** nothing to change.
