@@ -78,6 +78,17 @@ int main(void)
     undo_reset(), s.v[2] = 0, set(2, 9, 0, 1, 0), set(3, 1, 7, 2, 10), set(3, 0, 7, 2, 20);
     CHECK(undo_step(-1, &s) == 1 && s.v[2] == 0, "a turn there and back was kept");
 
+    /* a tempo that moves by itself in the middle of a turn stays too, back and forth, and a turn there and back is still
+     * no change; a word the turn only reaches later goes back to what it was then */
+    undo_reset(), s.v[5] = s.v[6] = 0, s.tempo = 120.f, set(5, 1, 7, 4, 0);
+    s.tempo = 124.f, s.v[6] = 50, set(5, 2, 7, 4, 100), set(6, 51, 7, 4, 200);
+    s.tempo = 126.f;
+    CHECK(undo_step(-1, &s) == 4 && s.v[5] == 0 && s.v[6] == 50 && s.tempo == 126.f, "a moving tempo, back: %d, %d, tempo %g", s.v[5], s.v[6], s.tempo);
+    s.tempo = 127.f;
+    CHECK(undo_step(1, &s) == 4 && s.v[5] == 2 && s.v[6] == 51 && s.tempo == 127.f, "a moving tempo, forth: %d, %d, tempo %g", s.v[5], s.v[6], s.tempo);
+    undo_reset(), set(5, 3, 7, 4, 0), s.tempo = 90.f, set(5, 2, 7, 4, 10);
+    CHECK(undo_step(-1, &s) == -1 && s.tempo == 90.f, "a turn there and back, the tempo moving, was kept");
+
     /* a new change ends what was undone; the ring keeps the last four */
     undo_reset(), s.v[4] = 0;
     for (int i = 1; i <= 6; i++)
