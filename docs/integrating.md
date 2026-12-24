@@ -64,6 +64,16 @@ An app with lanes (stems, tracks, voices) can record each as well: `wr_tracks(na
 thread `wr_push_tracks` with the lanes in float in place of `wr_push`. Each track is a mono file beside the mix, begun on the same
 frame and as long. Lanes that are only made when something is routed to them have to be made while `wr_track_count()` isn't 0 too.
 
+## 1d. Undo
+
+`undo.c` takes the place of the app's own. The app's state is one plain struct: `undo_init(sizeof state, 32)` at the start,
+`undo_note(&before, &after, key, tag, ms)` round whatever a hand may change, `undo_step(-1 or 1, &state)` for undo and redo
+(-1: nothing to), `undo_reset` when another song is loaded. Hold the engine's lock while it writes the state. What
+the audio thread or a leader may have changed meanwhile isn't touched, so check afterwards any setting that limits another
+(HI5: a pattern's hits against its steps).
+
+Coming from TrimFX's: `undo_note` has a new argument, the tag, and `undo_step` gives -1, not 0, when there is nothing.
+
 ## 2. The audio path
 
 Today HI5, Jaffedrone, Columbia Street and RadioScan open SDL's default device in 16-bit: on MustardOS
