@@ -1,9 +1,11 @@
 # Changes
 
-## Next
+## 0.8.1
 
-**Taking it into an app:** nothing to change.
+**Taking it into an app:** nothing to change; no code an app compiles is different.
 
+- **The Probe no longer costs an app its audio settings on a full or failing SD card.** A (or `--apply`) rewrote each app's `audio.txt` without checking that it was written, and said it had been. Each is now saved whole or left as it was, and the Probe names the apps it couldn't save for and why. An `audio.txt` it can't read all of is left alone too.
+- **A report that couldn't be saved is said to be**, where the Probe gave the path of a file that wasn't there or was cut short.
 - **A guide to the Probe for players** (`docs/probe.md`, new): installing it, running a test, reading and using the result, every setting, and what to do when the Brick freezes. `make probe-guide` makes it a PDF, attached to each release as `BrickIO-Probe-guide.pdf`; `make check` fails when a setting on the Probe's screen isn't explained in it.
 
 ## 0.8.0

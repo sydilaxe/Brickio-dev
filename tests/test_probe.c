@@ -4,10 +4,12 @@
  * loop's round trip found exactly, block by block, at 32 to 256 frames, and nothing found with no loop;
  * the best run and a safer one picked; a frozen run found in the journal; an app's audio.txt rewritten
  * for a card and nothing else touched. */
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../probe/pr_analyze.h"
 #include "../src/pwfree.h"
@@ -282,6 +284,29 @@ int main(void)
     char tiny[10];
     pr_apply_settings(a, "desktop", NULL, 64, 2, -1, 0, tiny, sizeof tiny);
     CHECK(strlen(tiny) == 9, "cut at the buffer's end (%zu)", strlen(tiny));
+    /* the same in an app's file: saved; no file, none made; a full card and a file too big to take in: left as it was */
+    {
+        char dir[] = "build/probe-XXXXXX", p[64], tmp[80], got[400] = "";
+        CHECK(mkdtemp(dir), "no folder");
+        snprintf(p, sizeof p, "%s/audio.txt", dir), snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        CHECK(pr_apply_file(p, "desktop", NULL, 64, 2, -1, 0) == 0 && access(p, F_OK), "an audio.txt made for an app with none");
+        FILE *f = fopen(p, "w");
+        fputs("in=x\nauto@desktop=128\n", f), fclose(f);
+        CHECK(!symlink("/dev/full", tmp), "no link");
+        CHECK(pr_apply_file(p, "desktop", NULL, 64, 2, -1, 0) == -1 && errno == ENOSPC, "a full card not said");
+        f = fopen(p, "r"), got[fread(got, 1, sizeof got - 1, f)] = 0, fclose(f);
+        CHECK(!strcmp(got, "in=x\nauto@desktop=128\n") && access(tmp, F_OK), "a full card cost the settings: '%s'", got);
+        CHECK(pr_apply_file(p, "desktop", NULL, 64, 2, -1, 0) == 1, "not saved");
+        f = fopen(p, "r"), got[fread(got, 1, sizeof got - 1, f)] = 0, fclose(f);
+        CHECK(!strcmp(got, "in=x\nauto@desktop=64\n"), "saved: '%s'", got);
+        f = fopen(p, "w");
+        for (int i = 0; i < 20000; i++) fputc(i % 50 == 49 ? '\n' : 'x', f);
+        fclose(f);
+        CHECK(pr_apply_file(p, "desktop", NULL, 64, 2, -1, 0) == -1 && errno == EFBIG, "a file too big: part of it kept");
+        f = fopen(p, "r"), fseek(f, 0, SEEK_END);
+        CHECK(ftell(f) == 20000, "a file too big was cut to %ld", ftell(f));
+        fclose(f), unlink(p), rmdir(dir);
+    }
 
     /* the firmware's side: /proc's stream file, usbmon's text, the stalls, the fixed delay */
     {
