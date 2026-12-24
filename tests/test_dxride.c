@@ -23,7 +23,7 @@ static void period(const float *cap, float *play, int frames, void *ud)
 {
     (void)cap, (void)ud;
     for (int i = 0; i < frames * 2; i++) play[i] = 0.5f; /* (a level: silence is a gap) */
-    if (++n == 500) ms(late_ms);
+    if (++n == 500 && late_ms) ms(late_ms);
     if (every_ms && n > 500) ms(every_ms);
 }
 static void lg(const char *tag, const char *fmt, ...)
@@ -34,7 +34,8 @@ static void lg(const char *tag, const char *fmt, ...)
     va_end(ap);
 }
 
-typedef struct { unsigned xruns, rides, worst; int starts, before, after; double gap_ms; } Res;
+static int drift_ppm, take;
+typedef struct { unsigned xruns, rides, worst, added; int holes; int starts, before, after; double gap_ms; } Res;
 static Res go(int stop_dry, int late, int every, double secs)
 {
     Res r = {0};
@@ -51,11 +52,13 @@ static Res go(int stop_dry, int late, int every, double secs)
     CHECK(e == 0 && dx_native() && dx_linked(), "starts, hw: linked (%s)", err);
     CHECK(dx_rides_out() == !stop_dry, "rides out %d", dx_rides_out());
     if (e) return r;
+    *(volatile int *)dlsym(l, "fake_ppm") = drift_ppm;
     ms(560); /* (500 periods are 667 ms, after the input's 50) */
     dx_held(&r.before, NULL);
+    *(volatile int *)dlsym(l, "fake_take") = take;
     ms(secs * 1000 - 560);
     dx_held(&r.after, NULL);
-    r.xruns = dx_xruns(), r.rides = dx_rides(&r.worst);
+    r.xruns = dx_xruns(), r.rides = dx_rides(&r.worst), r.added = dx_added();
     CHECK(dx_alive(), "still running");
     dx_stop();
     r.starts = *starts;
@@ -63,12 +66,13 @@ static Res go(int stop_dry, int late, int every, double secs)
     long run = 0, worst = 0;
     for (long i = 9600; i < *hn; i++) {
         run = heard[i] == 0.f ? run + 1 : 0;
+        r.holes += run == 1;
         if (run > worst) worst = run;
     }
     r.gap_ms = (double)worst / 48.0;
     dlclose(l);
-    printf("%s, %d ms late: %.1f ms of silence, %d starts, %u missed, %u ridden out (worst %u frames), out holds %d then %d\n",
-           stop_dry ? "stopped when dry" : "running on", late, r.gap_ms, r.starts, r.xruns, r.rides, r.worst, r.before, r.after);
+    printf("%s, %d ms late: %.1f ms of silence, %d starts, %u missed, %u ridden out (worst %u frames), out holds %d then %d; %d holes, %u frames put in\n",
+           stop_dry ? "stopped when dry" : "running on", late, r.gap_ms, r.starts, r.xruns, r.rides, r.worst, r.before, r.after, r.holes, r.added);
     return r;
 }
 
@@ -96,6 +100,20 @@ int main(int argc, char **argv)
     /* 3 ms of work for each 1.33 ms period, from period 500: never caught up */
     Res slow = go(0, 8, 3, 2.2);
     CHECK(slow.starts >= 2, "never catching up: the restart after all (%d)", slow.starts);
+    /* an interface that takes more than it sends: 1000 and 3000 ppm, then 150 frames at once (a hold and more) */
+    static const struct { int ppm, take; } D[] = {{1000, 0}, {3000, 0}, {0, 150}};
+    for (unsigned k = 0; k < 3; k++) {
+        drift_ppm = D[k].ppm, take = D[k].take;
+        Res d = go(0, 0, 0, 3.5);
+        CHECK(d.starts == 1, "%d ppm, %d at once: one start (%d)", D[k].ppm, D[k].take, d.starts);
+        CHECK(D[k].take || d.xruns == 0, "...nothing missed (%u)", d.xruns);
+        CHECK(d.gap_ms < (D[k].take ? 8 : 0.1), "...the longest silence %.2f ms", d.gap_ms);
+        CHECK(d.holes <= (D[k].take ? 1 : 0), "...%d holes", d.holes);
+        CHECK(D[k].take || d.added >= (unsigned)(D[k].ppm / 1e6 * 48000 * 0.3), "...frames put in (%u)", d.added);
+        CHECK(d.after > 60 && d.after < 192 + 48, "...the hold (%d)", d.after);
+    }
+    drift_ppm = take = 0;
+    CHECK(on.added == 0, "an app late once adds nothing (%u)", on.added);
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

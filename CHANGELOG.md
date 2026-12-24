@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.4
+
+**Taking it into an app:** nothing to change. New and optional: `dx_added`. An app shouldn't take 0.9.3: on a bluebox its fix makes the sound buzz before each restart.
+
+- **An interface that takes more than it sends no longer runs the output dry** (`duplex.c`). The first record from a Brick Pro (0.9.3's `late.txt`, a 1010music bluebox at 96 frames x 3) showed the app on time throughout, and the output's hold going down frame by frame until nothing was left. The bluebox asks for more frames than it sends, and DUPLEX writes a period for each one read. 0.9.3 took that for a late app and waited for it to catch up: a hole in every period for a quarter of a second, then the restart after all. Now what the output holds is watched, and when it's low a period in two is played one frame longer until it's half a period again. When it goes all at once it's put back in one go, a gap of a millisecond or two. A late app is ridden out as in 0.9.3. The log says how many frames were put in.
+- `late.txt` has a cause for it, **DRAINED**.
+- Tests: `test_dxride` runs the stand-in's output 0.1% and 0.3% fast, and has it take 150 frames at once: no holes and no restart in the first two, one gap of 1 ms in the third. On 0.9.3 the same runs give 74 to 353 holes and a gap of 51 ms. **Not run on a Brick yet.**
+
 ## 0.9.3
 
 **Taking it into an app:** nothing to change, but take the driver module with it (the sync does). New and optional: `DxConfig.stop_dry`, `DxConfig.late_log`, `dx_rides`, `dx_rides_out`, `dx_mark`, `dx_waited`.

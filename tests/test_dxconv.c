@@ -30,6 +30,16 @@ int main(void)
     float m = -0.25f;
     from_float(&m, FORMAT_S24_LE, raw, 1);
     CHECK(raw[3] == 0xff, "S24_LE: the sign in the top byte");
+    { /* a period played a frame longer: the ends as they were, a sine still a sine */
+        float in[96 * 2], out[97 * 2], worst = 0;
+        for (int i = 0; i < 96; i++) in[2 * i] = sinf((float)i * 0.1309f), in[2 * i + 1] = 0.25f; /* (1 kHz) */
+        stretch(in, out, 96, 2);
+        for (int j = 0; j < 97; j++) {
+            const float d = fabsf(out[2 * j] - sinf((float)j * 95.f / 96.f * 0.1309f)), e = fabsf(out[2 * j + 1] - 0.25f);
+            worst = fmaxf(worst, fmaxf(d, e));
+        }
+        CHECK(worst < 0.001f && out[0] == in[0] && fabsf(out[192] - in[190]) < 1e-6f, "a period a frame longer: %g off", worst);
+    }
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

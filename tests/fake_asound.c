@@ -33,6 +33,8 @@ int fake_starts;                 /* how many times the output was started */
 float fake_heard[HEARD];         /* the first channel, from the first start, gaps as silence */
 long fake_heard_n;
 static double heard_t0;
+volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
+static long took;
 volatile int fake_slip_ms;      /* set: the input stops for that long, once, then goes on */
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
@@ -47,7 +49,8 @@ static void run_one(Pcm *p)
     if (!p->running) return;
     if (p->cap && fake_slip_ms) p->t0 += fake_slip_ms / 1000.0, fake_slip_ms = 0;
     double el = now() - p->t0;
-    long hw = el <= 0 ? 0 : (long)(el * RATE);
+    if (!p->cap && el > 0 && fake_take) took += fake_take, fake_take = 0;
+    long hw = el <= 0 ? 0 : (long)(el * RATE * (p->cap ? 1 : 1 + fake_ppm / 1e6)) + (p->cap ? 0 : took);
     if (p->cap) p->hw = hw > p->hw ? hw : p->hw;
     else {
         for (; p->hw < hw; p->hw++) {
@@ -107,6 +110,7 @@ int snd_pcm_prepare(Pcm *p) { pthread_mutex_lock(&m); prep(p); pthread_mutex_unl
 static void go(Pcm *p)
 {
     p->running = 1, p->t0 = now() + START_S;
+    if (!p->cap) took = 0;
     if (!p->cap && !fake_starts++) heard_t0 = p->t0;
 }
 int snd_pcm_start(Pcm *p) { pthread_mutex_lock(&m); go(p); if (p->link) go(p->link); pthread_mutex_unlock(&m); return 0; }
