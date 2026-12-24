@@ -1,6 +1,6 @@
 # Changes
 
-## 0.8.2
+## 0.9.1
 
 **Taking it into an app:** nothing has to change. New and optional: `UaConfig.brick_name`, `SyncClock.stay_stopped` / `lock` / `unlock`, `McioConfig.own`. Structs filled in by field name are unaffected.
 
@@ -8,6 +8,13 @@
 - **The Wi-Fi sync can do what HI5's did** (`sync.h`): stay stopped when the leader goes away, and hold the app's lock while it reads or moves the position.
 - **MIDI and link wiring for an engine with its own clock** (`mclockio.h`, `own`): Conduit's loops follow a clock inside the audio block, so it can take everything but `mclock`.
 - **The performance log doesn't count dropouts in the first half second** after a device opens (`perflog.c`), from TrimFX: the device is starting, and nothing was lost.
+
+## 0.9.0
+
+**Taking it into an app:** nothing to change. An app with `process_mc` gets the new steps by itself; `ua_ipad_channels` and `ua_set_ipad_channels` are there for one that draws its own row.
+
+- **4 or 8 channels from or to the iPad.** The pop-up's IPAD USB row has **RECORD 4 CH** and **8 CH**, and **SAMPLE 4 CH** and **8 CH**, in the apps that take every channel. SAMPLE: the iPad's channels are the app's inputs 1-4 or 1-8, so its routing page gives each lane its own. They take the place of the interface's channels of the same numbers; those past them stay. 4 channels are 24-bit; 8 are 16-bit, which is what fits the port's packet at 44.1 and 48 kHz, and at 88.2 and 96 kHz there are 4 at most (16-bit). RECORD: the iPad gets the app's outputs 1-4 or 1-8, which the app makes even when the interface has only 2 (it plays those); so a lane routed only to 3-4 is heard on the iPad and not on a stereo interface, unless the lane is kept in the mix. The modules are the same. **Not run on a Brick with an iPad yet:** the test is in `docs/ipad.md`.
+- **An iPad on SAMPLE but not playing no longer silences the interface's other inputs.** An app that takes every channel was told there was no input at all until the iPad played.
 
 ## 0.8.1
 

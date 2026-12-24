@@ -56,6 +56,16 @@ static int gadget(void)
     return stat(p, &st) == 0 && ui_get(p, v, sizeof v);
 }
 
+/* an app whose output k is 0.05 (k + 1), and how many it was asked for */
+static int asked;
+static void mc_lanes(const float *in, int ic, float *out, int oc, int n, int have, void *ud)
+{
+    (void)in, (void)ic, (void)have, (void)ud;
+    asked = oc;
+    for (int i = 0; i < n * oc; i++) out[i] = 0.05f * (float)(i % oc + 1);
+}
+static void mc_none(const float *in, int ic, float *out, int oc, int n, int have, void *ud) { (void)in, (void)ic, (void)out, (void)oc, (void)n, (void)have, (void)ud; }
+
 int main(void)
 {
     snprintf(R, sizeof R, "/tmp/brickio-ipadlink-%d", (int)getpid());
@@ -102,6 +112,86 @@ int main(void)
     ua_set_ipad(UI_RECORD);
     ua_set_ipad(UI_OFF);
     CHECK(!up && !resumed, "no link before: none after");
+
+    /* SAMPLE's channels from the pop-up: 4 and 8 only for an app that takes every channel */
+    ua_set_ipad(UI_OFF);
+    ua_cycle_ipad(1), ua_cycle_ipad(1);
+    CHECK(ua_ipad() == UI_SAMPLE && ua_ipad_channels() == 2, "a stereo app: SAMPLE");
+    ua_cycle_ipad(1);
+    CHECK(ua_ipad() == UI_OFF, "a stereo app: then OFF");
+    cfg.process_mc = mc_none;
+    in_pair_want = 1;
+    atomic_store(&in_ch, 2);
+    ua_cycle_ipad(-1);
+    UaStatus st;
+    ua_status(&st);
+    CHECK(ua_ipad() == UI_SAMPLE && ua_ipad_channels() == 8 && gadget(), "left from OFF: SAMPLE 8 CH");
+    CHECK(st.in_ch == 8 && st.in_pair == 1 && st.in_name[0], "the app's inputs are the iPad's 8 (%d, pair %d)", st.in_ch, st.in_pair);
+    ua_cycle_ipad(-1);
+    ua_status(&st);
+    CHECK(ua_ipad_channels() == 4 && st.in_ch == 4, "then SAMPLE 4 CH");
+
+    /* the iPad's 4 channels on interfaces of 0, 2 and 6 inputs: each lands on its own, inputs 5-6 stay */
+    for (int c = 0; c <= 6; c = c ? c + 4 : 2) {
+        ui_start(UI_SAMPLE, 48000);
+        float ip[64 * 4], in[64 * 8];
+        uint64_t t = 1000000000ull;
+        int ok = 0, dry = 0, ich = c, on = 0;
+        for (int b = 0; b < 200; b++, t += 64ull * 1000000000ull / 48000) {
+            for (int i = 0; i < 256; i++) ip[i] = 0.1f * (float)(i % 4 + 1);
+            for (int i = 0; i < 64 * c; i++) in[i] = -0.1f * (float)(i % c + 1);
+            if (b) ar_push(&ui_ring, ip, 64, 4, AR_ALL, t), atomic_store(&ui_block, 64); /* (nothing yet at first) */
+            ich = c, on = ipad_in_mc(in, &ich, 64, t, c > 0);
+            int good = ich == (c > 4 ? c : 4);
+            for (int k = 0; k < ich; k++) {
+                float want = k < 4 ? 0.1f * (float)(k + 1) : -0.1f * (float)(k + 1);
+                good &= fabsf(in[63 * ich + k] - want) < 0.001f;
+            }
+            ok += good && on;
+            if (!b) dry = on;
+        }
+        CHECK(ok > 150, "%d inputs: the iPad's channels each in place (%d of 200)", c, ok);
+        CHECK(dry == (c > 4), "%d inputs, the iPad silent: the others %s", c, c > 4 ? "still live" : "aren't there");
+    }
+    ua_set_ipad(UI_OFF);
+    ua_status(&st);
+    CHECK(st.in_ch == 2 && st.in_pair == 0 && !st.in_name[0], "off: the interface's inputs again");
+
+    /* RECORD's channels: the row's seven steps, then the app's outputs through both ways of running the interface */
+    static const struct { int m, c; } STEP[] = {{1, 2}, {1, 4}, {1, 8}, {2, 2}, {2, 4}, {2, 8}, {0, 2}};
+    for (int k = 0; k < 7; k++) {
+        ua_cycle_ipad(1);
+        CHECK(ua_ipad() == STEP[k].m && ua_ipad_channels() == STEP[k].c, "step %d: mode %d, %d channels", k, ua_ipad(), ua_ipad_channels());
+    }
+    mc_in = calloc(MAXFR * MAXCH, sizeof(float)), mc_out = calloc(MAXFR * MAXCH, sizeof(float));
+    cfg.process_mc = mc_lanes;
+    static const int HW[] = {1, 2, 6, 10};
+    for (int dx = 0; dx < 2; dx++)
+        for (int h = 0; h < 4; h++)
+            for (int n = 4; n <= 8; n += 4) {
+                int hc = HW[h], bad = 0, heard = 0;
+                atomic_store(&out_ch, hc), atomic_store(&in_ch, 0), atomic_store(&have_in, 0);
+                ua_set_ipad(UI_OFF), ua_set_ipad_channels(n), ua_set_ipad(UI_RECORD);
+                ua_status(&st);
+                CHECK(st.out_dev_ch == hc && st.out_ch == (hc > n ? hc : n), "RECORD %d on %d: the app has %d outputs", n, hc, st.out_ch);
+                float play[64 * 10], ip[64 * 8];
+                uint64_t t = mono_ns();
+                for (int b = 0; b < 100; b++, t += 64ull * 1000000000ull / 48000) {
+                    memset(play, 0, sizeof play);
+                    if (dx) dx_period(NULL, play, 64, NULL);
+                    else out_cb(NULL, (Uint8 *)play, (int)sizeof(float) * 64 * hc);
+                    for (int i = 0; i < 64 * hc; i++) bad += fabsf(play[i] - (hc == 1 ? 0.075f : 0.05f * (float)(i % hc + 1))) > 0.001f;
+                    if (!ar_pull(&ui_ring, ip, 64, 64, t)) continue;
+                    int good = 1;
+                    for (int k = 0; k < n; k++) good &= fabsf(ip[63 * n + k] - 0.05f * (float)(k + 1)) < 0.001f;
+                    heard += good;
+                }
+                CHECK(asked == st.out_ch && !bad, "RECORD %d on %d%s: the interface plays its own (%d wrong)", n, hc, dx ? ", duplex" : "", bad);
+                CHECK(heard > 60, "RECORD %d on %d%s: the iPad gets each (%d of 100)", n, hc, dx ? ", duplex" : "", heard);
+            }
+    ua_set_ipad(UI_OFF);
+    ua_status(&st);
+    CHECK(st.out_ch == 10, "off: the interface's outputs again (%d)", st.out_ch);
 
     if (chdir("/") == 0) sh("rm -rf %s");
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "ok", checks, fails);

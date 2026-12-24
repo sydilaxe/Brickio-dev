@@ -59,6 +59,8 @@ int ua_usb_midi(void) { return usb_midi; }
 void ua_set_usb_midi(int on) { if (usb_midi >= 0) usb_midi = on ? 1 : 0; }
 static int ipad = -1, ipad_port;
 int ua_ipad(void) { return ipad; }
+static int ipad_ch = 2;
+int ua_ipad_channels(void) { return ipad > 0 ? ipad_ch : 2; }
 int ua_ipad_port(void) { return ipad > 0 ? ipad_port : 0; }
 void ua_set_ipad(int m) { if (ipad >= 0) ipad = m; }
 static int brick = -1, brick_n, brick_hz;
@@ -235,11 +237,18 @@ int main(void)
     CHECK(!outside, "with the IPAD USB row: %d outside", outside);
     draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|SAMPLE  iPad connected|") != NULL, "SAMPLE, connected: %s", seen);
+    ipad_ch = 8;
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|SAMPLE 8 CH  iPad connected|") != NULL, "SAMPLE with 8 channels: %s", seen);
+    ipad = 1;
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|RECORD 8 CH  iPad connected|") != NULL, "RECORD with 8 channels: %s", seen);
+    ipad = 2, ipad_ch = 2;
     uap_button(UAP_LEFT), uap_button(UAP_LEFT);
     CHECK(ipad == 0, "back to OFF (%d)", ipad);
     ipad = -1;
     uap_open(0);
-    /* 0.8.2: another Brick's row, last of brickio's */
+    /* 0.9.1: another Brick's row, last of brickio's */
     draw_at(1024, 768, 12, 24);
     CHECK(!strstr(seen, "|BRICK AUDIO|"), "no BRICK AUDIO row in an app without it");
     brick = 0;

@@ -71,7 +71,7 @@ static int rows_now(int *ids, const UaStatus *st)
     int n = 0, in = !ua_no_input();
     ids[n++] = R_OUT;
     if (in) ids[n++] = R_IN;
-    if (s.out_ch > 2) ids[n++] = R_OUTPAIR;
+    if ((s.out_dev_ch ? s.out_dev_ch : s.out_ch) > 2) ids[n++] = R_OUTPAIR;
     if (in && s.in_ch > 2) ids[n++] = R_INPAIR;
     if (ua_clock(NULL, 0, NULL) > 1) ids[n++] = R_CLOCK;
     ids[n++] = R_BUFFER;
@@ -141,7 +141,7 @@ static void value(int id, const UaStatus *st, char *v, int n)
     }
     case R_OUTPAIR:
     case R_INPAIR: {
-        int ch = id == R_INPAIR ? s.in_ch : s.out_ch, pr = id == R_INPAIR ? s.in_pair : s.out_pair;
+        int ch = id == R_INPAIR ? s.in_ch : s.out_dev_ch ? s.out_dev_ch : s.out_ch, pr = id == R_INPAIR ? s.in_pair : s.out_pair;
         snprintf(v, (size_t)n, "%d-%d of %d", pr * 2 + 1, pr * 2 + 2, ch);
         break;
     }
@@ -184,7 +184,9 @@ static void value(int id, const UaStatus *st, char *v, int n)
         int m = ua_ipad(), port = ua_ipad_port();
         /* RECORD: the iPad records the app's output; SAMPLE: the app's input is the iPad (uaipad.h) */
         const char *st = !m ? "" : port == 2 ? "  iPad connected" : "  plug in the iPad";
-        snprintf(v, (size_t)n, "%s%s", m == 1 ? "RECORD" : m == 2 ? "SAMPLE" : "OFF", st);
+        int ch = ua_ipad_channels();
+        if (m && ch > 2) snprintf(v, (size_t)n, "%s %d CH%s", m == 1 ? "RECORD" : "SAMPLE", ch, st);
+        else snprintf(v, (size_t)n, "%s%s", m == 1 ? "RECORD" : m == 2 ? "SAMPLE" : "OFF", st);
         break;
     }
     case R_BRICK: {

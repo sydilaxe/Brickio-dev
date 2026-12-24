@@ -14,7 +14,7 @@ run unchanged against brickio's code (98 and 12 checks, all pass).
 
 1. `tools/brickio-sync.sh <tag>` from TrimFX's repository. It also copies the modules TrimFX doesn't
    compile yet (`link`, `mclock`, `perflog`, ...): harmless, as the Makefile names the four it builds.
-2. **Delete `src/perflog.c/h`** and compile brickio's: from 0.8.2 it leaves out the first 0.5 s after opening too,
+2. **Delete `src/perflog.c/h`** and compile brickio's: from 0.9.1 it leaves out the first 0.5 s after opening too,
    which was the reason to keep TrimFX's.
 3. Take brickio's `tests/test_aring.c` and `tests/test_duplex.c` into `lib/brickio/tests/`, with
    `#include "../src/` changed to `#include "../`. TrimFX's older ones still pass, but warn under
@@ -35,7 +35,7 @@ copy, and adjust the few calls noted.
 | `perflog.c/h` | `perflog` | nothing to call differently; the false dropouts stop. `perf_set_level` is new |
 | `link.c/h` | `link` | `link_follow_start()` → `link_follow_start("JD", on_bytes, NULL, notice)`: the bytes that arrived go to `on_bytes` (where the app called `midi_feed` / `midi_feed_at`), the notice line to `notice` (where it called `midi_notice`). The leader's side can use `link_open` / `link_send` instead of its own usbfs calls. The wire is byte-identical |
 | `midi_link_pos` and its SysEx decoding in `midi.c` | `linkpos` | `linkpos_encode(out, max, heard, bpm, playing)`; `linkpos_decode(sx, n, &heard, &bpm, &playing)` (takes the SysEx with or without F0 / F7). Same bytes |
-| `sync.c/h` (HI5S) | `sync` | RadioScan's version, which talks to the app through a `SyncClock` of callbacks (mode, bpm, position, rate, transport) rather than the app's globals. HI5, Jaffedrone and Columbia Street fill one in from their `song` / `live` / engine calls (about ten lines), and read `SyncStatus.following` where they read `have_leader`. HI5 sets `stay_stopped` (a sequencer stopped by its leader stays stopped when the leader goes) and `lock` / `unlock` (0.8.2). Packets are unchanged |
+| `sync.c/h` (HI5S) | `sync` | RadioScan's version, which talks to the app through a `SyncClock` of callbacks (mode, bpm, position, rate, transport) rather than the app's globals. HI5, Jaffedrone and Columbia Street fill one in from their `song` / `live` / engine calls (about ten lines), and read `SyncStatus.following` where they read `have_leader`. HI5 sets `stay_stopped` (a sequencer stopped by its leader stays stopped when the leader goes) and `lock` / `unlock` (0.9.1). Packets are unchanged |
 
 ## 1b. The app's own update
 
@@ -201,7 +201,7 @@ mclock_set_mode(MCLOCK_AUTO);              /* the app's MIDI setting, any time *
 mclock_set_relay(1);                       /* following, pass the clock on (from this app's heard sound) */
 ```
 
-**An engine that keeps its own musical clock** (0.8.2; Conduit, whose loops follow a clock inside the audio block)
+**An engine that keeps its own musical clock** (0.9.1; Conduit, whose loops follow a clock inside the audio block)
 uses the same wiring with `.own = &my_clock` in place of `.host`: a `McioClock` of six functions that take the clock's
 bytes, the song position and a leading Brick's position, and give the bytes to send. `mclock` is then not used at all.
 
@@ -318,12 +318,12 @@ BUFFER keeps the one AUTO settled on), the audio mode and the driver. `<APP>_TUN
 **IPAD USB** (0.7.5): shown when the app ships `usb_f_uac2_bk.ko` and `usb_f_midi_bk.ko` in its working folder
 (beside `snd-usb-audio-bk.ko`: `tools/brickio-sync.sh` puts them in the app's `kmod/`; the app's package copies
 them next to its program, as it does the driver). OFF / RECORD / SAMPLE: the bottom port becomes a USB audio and
-MIDI device for an iPad (docs/ipad.md). RECORD copies the app's output to the iPad (the interface keeps playing);
-SAMPLE makes the iPad the app's input. MIDI goes both ways in either, through the "Brick" MIDI port that midi.c
+MIDI device for an iPad (docs/ipad.md). RECORD copies the app's output to the iPad (the interface keeps playing); with `process_mc`, RECORD 4 CH and 8 CH (0.9.0) take outputs 1-4 or 1-8, and `out_ch` is at least that;
+SAMPLE makes the iPad the app's input; with `process_mc`, SAMPLE 4 CH and 8 CH (0.9.0) make it inputs 1-4 or 1-8. MIDI goes both ways in either, through the "Brick" MIDI port that midi.c
 opens by itself. Nothing for the app to call: the clock link is lent to the iPad and given back, and ua_stop turns
 it off (without setting the link up again: the app is closing). Not kept between runs.
 
-**BRICK AUDIO** (0.8.2): shown when the app gives its name, `UaConfig.brick_name = "TrimFX"`. OFF / SEND / LISTEN:
+**BRICK AUDIO** (0.9.1): shown when the app gives its name, `UaConfig.brick_name = "TrimFX"`. OFF / SEND / LISTEN:
 SEND copies the app's output (its chosen pair) to every Brick listening on the hub in the top port; LISTEN makes the
 sending Brick the app's input, in place of the interface's chosen pair (docs/brick-audio.md). Compile `blink.c`,
 `blinkio.c`, `blinkauto.c` and `link.c`. Nothing else for the app to call but `ua_tick`, as now: LISTEN sets the

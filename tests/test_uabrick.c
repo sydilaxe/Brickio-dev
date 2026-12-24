@@ -54,7 +54,7 @@ static void app_mc(const float *in, int ich, float *out, int och, int n, int hav
 {
     (void)ud, mc_ich = ich, mc_on = have;
     for (int k = 0; k < ich && k < 8; k++) mc_got[k] = in[k];
-    for (int i = 0; i < n * och; i++) out[i] = 0.01f * (float)(i % och + 1);
+    for (int i = 0; i < n * och; i++) out[i] = 0.01f * (float)(i % och + 1) + 0.001f * (float)(i / och);
 }
 
 int main(void)
@@ -123,6 +123,13 @@ int main(void)
     ua_set_brick(1);
     dx_period(cap, play, N, NULL);
     CHECK(fabsf(sent[0] - 0.05f) < 1e-6f && fabsf(sent[1] - 0.06f) < 1e-6f, "SEND: the output's chosen pair (%f %f)", sent[0], sent[1]);
+    /* the iPad taking 8 channels of an app on a stereo interface: the Brick still gets its pair whole */
+    atomic_store(&out_ch, 2), atomic_store(&out_pair, 0), ar_init(&ui_ring), atomic_store(&ui_ring.ch, 8), atomic_store(&ui_mode_now, UI_RECORD);
+    CHECK(ipad_och(2) == 8, "8 made for the iPad (%d)", ipad_och(2));
+    dx_period(cap, play, N, NULL);
+    CHECK(fabsf(sent[10] - 0.015f) < 1e-6f && fabsf(sent[11] - 0.025f) < 1e-6f && fabsf(play[11] - 0.025f) < 1e-6f,
+          "SEND beside the iPad's 8 channels (%f %f)", sent[10], sent[11]);
+    atomic_store(&ui_ring.ch, 2), atomic_store(&ui_mode_now, UI_OFF), atomic_store(&out_ch, 8);
     ua_set_brick(0);
 
     /* no clock link in use: one for this, gone with it */
