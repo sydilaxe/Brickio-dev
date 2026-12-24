@@ -24,6 +24,13 @@ static int c_playing(void) { return playing; }
 static void c_set_playing(int on) { playing = on; }
 static const SyncClock CLK = {c_mode, c_bpm, c_set_bpm, c_pos, c_set_pos, c_rate, c_playing, c_set_playing};
 
+static int held, locks, unheld;
+static void c_lock(void) { held++, locks++; }
+static void c_unlock(void) { held--; }
+static void l_set_playing(int on) { unheld += held != 1; playing = on; }
+static void l_rate(double r) { unheld += held != 1; rate = r; }
+static void l_set_pos(double p) { unheld += held != 1; pos = p; }
+
 static uint32_t rd32(const uint8_t *b) { uint32_t v; memcpy(&v, b, 4); return v; }
 static float rdf(const uint8_t *b) { float v; memcpy(&v, b, 4); return v; }
 static double rdd(const uint8_t *b) { double v; memcpy(&v, b, 8); return v; }
@@ -68,6 +75,24 @@ int main(void)
     sync_handle_packet(b, n, t + 3000);
     sync_elect(t + 3000);
     CHECK(s->leading && !s->following, "LEAD beats AUTO");
+
+    /* the leader stops, then goes: an app that always plays starts again, a sequencer (stay_stopped) stays stopped.
+     * The lock is held for every change, and let go of each time */
+    for (int stay = 0; stay < 2; stay++) {
+        SyncClock c = CLK;
+        c.stay_stopped = stay, c.lock = c_lock, c.unlock = c_unlock, c.set_playing = l_set_playing, c.set_rate = l_rate, c.set_position = l_set_pos;
+        mode = SYNC_AUTO, playing = 1, unheld = 0, locks = 0;
+        sync_core_init(&c, 500);
+        for (int k = 0; k < 5; k++, t += 100000) {
+            n = old_packet(b, 100, 96.f, 8.0, k < 2, SYNC_AUTO, t);
+            sync_handle_packet(b, n, t + 3000);
+        }
+        CHECK(!playing && sync_status()->following, "stops with the leader");
+        sync_elect(t + 4000000);
+        CHECK(!sync_status()->following && playing == !stay, "the leader gone: %s (playing %d)", stay ? "stays stopped" : "plays again", playing);
+        sync_make_packet(b, t);
+        CHECK(locks > 5 && !held && !unheld, "the lock: taken %d times, held after %d, changes without it %d", locks, held, unheld);
+    }
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

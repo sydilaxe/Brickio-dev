@@ -40,6 +40,15 @@ int main(void)
     CHECK((d = run(50, 4, 0, 600)) == 0, "bursts of 4, 50 ppm slow: %u", d);
     CHECK((d = run(0, 1, 60, 60)) == 1, "a 60 ms stall: %u (want 1)", d);
     CHECK((d = run(0, 2, 60, 60)) == 1, "a 60 ms stall in bursts: %u (want 1)", d);
+    /* the device starting: a stop in the first half second isn't a dropout, one after it is */
+    perf_audio_open(48000, 512, "test");
+    unsigned d0 = perf_dropouts();
+    fake_us += 100000, perf_audio_end(perf_audio_begin(512));
+    fake_us += 200000, perf_audio_end(perf_audio_begin(512));
+    CHECK(perf_dropouts() == d0, "0.2 s while the device starts: %u", perf_dropouts() - d0);
+    for (int i = 0; i < 100; i++) fake_us += 10667, perf_audio_end(perf_audio_begin(512));
+    fake_us += 200000, perf_audio_end(perf_audio_begin(512));
+    CHECK(perf_dropouts() == d0 + 1, "the same a second later: %u (want 1)", perf_dropouts() - d0);
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

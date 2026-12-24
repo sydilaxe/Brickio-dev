@@ -38,6 +38,18 @@ static const ClockHost HOST = {h_bpm, h_set_bpm, h_pos, h_set_pos, h_rate, h_pla
 static void nap(int ms) { struct timespec ts = {0, ms * 1000000L}; nanosleep(&ts, NULL); }
 static uint64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000; }
 
+/* an app with its own musical clock: what comes in, and what it sends */
+static atomic_uint own_rt;
+static atomic_int own_pos, own_out;
+static double own_lead, own_bpm;
+static void o_rt(uint8_t b, uint64_t t) { (void)t; own_rt = own_rt * 256 + b; changed(); }
+static void o_songpos(int p) { own_pos = p; changed(); }
+static void o_link(uint64_t t, double lead, double b, int play) { (void)t; own_lead = lead, own_bpm = play ? b : 0; changed(); }
+static int o_step(uint64_t t, uint8_t *out, int max) { (void)t, (void)max; if (own_out >= 3) return 0; out[0] = own_out++ ? 0xf8 : 0xfa; return 1; }
+static int o_link_step(uint64_t t, uint8_t *out, int max) { (void)t, (void)out, (void)max; return 0; }
+static int o_sending(void) { return 1; }
+static const McioClock OWN = {o_rt, o_songpos, o_link, o_step, o_link_step, o_sending};
+
 int main(void)
 {
     McioConfig c = {.host = &HOST, .lock = lock, .unlock = unlock};
@@ -139,7 +151,32 @@ int main(void)
         CHECK(mclock_following() && playing && fabs(bpm - 120.f) < 1.f, "following through the reader thread (%.2f BPM)", (double)bpm);
         mcio_stop();
         midi_stop();
-        close(w);
+        if (w >= 0) close(w);
+        unlink(path);
+    }
+    /* the app's own clock in mclock's place: every byte to it (the lock held), nothing to mclock, and what it makes
+     * out of the ports (a FIFO, which the reader hears back), with STOP at the end */
+    mclock_reset();
+    playing = 0;
+    unheld = 0;
+    if (!mkfifo(path, 0600)) {
+        McioConfig co = {.own = &OWN, .lock = lock, .unlock = unlock, .midi = 1};
+        mcio_init(&co);
+        const uint8_t in[] = {0xfa, 0xf8, 0xf2, 5, 1};
+        mcio_feed(in, sizeof in, 1000);
+        mcio_feed(lp, sizeof lp, 2000);
+        CHECK(own_rt == 0xfaf8 && own_pos == 133 && fabs(own_lead - 64.0) < 1e-3 && fabs(own_bpm - 137.5) < 1e-3,
+              "own clock: %x, 16th %d, a leading Brick at %.3f, %.3f BPM", (unsigned)own_rt, (int)own_pos, own_lead, own_bpm);
+        CHECK(!mclock_following() && !playing && !unheld, "own clock: mclock left out of it");
+        midi_start(path, NULL);
+        for (int i = 0; i < 50 && !midi_count(); i++) nap(20);
+        MidiEv ev[8];
+        while (midi_poll(ev, 8) > 0) {} /* (the relay's STOP, from before) */
+        mcio_start(), nap(50), mcio_stop(), nap(50);
+        int k = midi_poll(ev, 8);
+        CHECK(k == 4 && ev[0].type == MIDI_START && ev[1].type == MIDI_CLOCK && ev[2].type == MIDI_CLOCK && ev[3].type == MIDI_STOP,
+              "own clock: START, two ticks and STOP out (%d messages)", k);
+        midi_stop();
         unlink(path);
     }
     rmdir(dir);

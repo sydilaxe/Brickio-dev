@@ -72,8 +72,9 @@ answer to the open question of three endpoints on this controller.
 ### Still to do
 
 - The device test above.
-- In `usbaudio`: list a linked Brick as an output and an input beside the USB interfaces ("BRICK:
-  TrimFX"), so an app needs no code of its own; then the apps, one at a time, behind a setting.
+- The apps, one at a time, onto the pop-up's BRICK AUDIO row (0.9.1: OFF / SEND / LISTEN, `ua_set_brick` in
+  `usbaudio.h`), which needs only the app's name. It is a tap, as the iPad's is, not an entry in OUTPUT / INPUT: the
+  app keeps its own interface and clock, and a Brick that goes away never stops its sound.
 - A receiver sending back more than one stereo pair, and routing by port in the apps' SETUP.
 
 ## Maybe later: a one-way standard sound card (A)
