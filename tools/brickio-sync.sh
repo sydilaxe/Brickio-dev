@@ -5,7 +5,8 @@
 #   tools/brickio-sync.sh v0.1.0             # a release (a tag)
 #   tools/brickio-sync.sh main lib/brickio   # the latest, into lib/brickio
 #
-# Nothing else in the app is touched: the app chooses which modules it compiles (see brickio's
+# In README.md, only the text between the "brickio popup-rows" marks is brought up to date (docs/popup-rows.md), if
+# it has them. Nothing else in the app is touched: the app chooses which modules it compiles (see brickio's
 # README, "Taking it into an app"). The copy is plain files, so `git diff` shows what changed.
 set -eu
 ref=${1:?usage: brickio-sync.sh <tag or branch> [folder]}
@@ -28,6 +29,17 @@ fi
 if [ -d "$tmp/brickio/kmod/usb-gadget-bk/prebuilt" ]; then
 	mkdir -p "$dir/kmod"
 	cp "$tmp"/brickio/kmod/usb-gadget-bk/prebuilt/*.ko "$dir/kmod/"
+fi
+# the words for players about the pop-up's rows, the same in every app: into README.md, between the marks it has
+rows="$tmp/brickio/docs/popup-rows.md"
+b='<!-- brickio popup-rows:' e='<!-- end brickio popup-rows -->'
+if [ -f "$rows" ] && [ -f README.md ] && [ "$(grep -cF -e "$b" -e "$e" README.md)" = 2 ]; then
+	awk -v b="$b" -v e="$e" '
+		NR == FNR { if (index($0, b)) on = 1; if (on) text = text $0 "\n"; if (index($0, e)) on = 0; next }
+		index($0, b) { printf "%s", text; skip = 1 }
+		!skip { print }
+		index($0, e) { skip = 0 }' "$rows" README.md > "$tmp/README.md"
+	cmp -s "$tmp/README.md" README.md || cat "$tmp/README.md" > README.md
 fi
 printf '%s %s\n' "$ref" "$(git -C "$tmp/brickio" rev-parse --short HEAD)" > "$dir/BRICKIO_VERSION"
 echo "brickio $(cat "$dir/BRICKIO_VERSION") in $dir"
