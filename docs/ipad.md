@@ -101,10 +101,13 @@ Send the outputs, and for steps 5 to 8 whether the audio was clean. Then the sam
 ## Inside the apps (brickio 0.7.5): the IPAD USB row
 
 Hold MENU for the audio pop-up: **IPAD USB** is the last of brickio's rows, shown when the app ships the two
-modules. Left / right (or A) steps OFF → RECORD → SAMPLE:
+modules. Left / right (or A) steps OFF → RECORD → RECORD 4 CH → RECORD 8 CH → SAMPLE → SAMPLE 4 CH → SAMPLE 8 CH:
 
 - **RECORD**: the iPad records the app. A copy of the app's output goes to the iPad, while the app keeps
   playing to its own interface (or the speaker) as before. Record the "Brick" input in AUM or GarageBand.
+- **RECORD 4 CH** and **RECORD 8 CH** (0.9.0; the apps that take every channel): the iPad records the app's outputs
+  1-4 or 1-8, each on its own, as the app's routing page sends them, whatever the interface has. A stereo interface
+  plays outputs 1-2, so a lane routed only to 3-4 is heard on the iPad and not there, unless it's kept in the mix.
 - **SAMPLE**: the app samples the iPad. Play to the "Brick" output on the iPad, and that is the app's input
   in place of its interface's (a sampler records it, effects process it).
 - **SAMPLE 4 CH** and **SAMPLE 8 CH** (0.9.0; the apps that take every channel): the iPad's channels are the app's
@@ -115,7 +118,8 @@ modules. Left / right (or A) steps OFF → RECORD → SAMPLE:
 **To test the channels** (not done yet): TrimFX on SAMPLE 4 CH, ROUTING on PER EFFECT. In AUM, one track to the
 Brick's outputs 1-2 and another to 3-4: the first should be heard through TONE only, the second through MOD only, each
 from its module's own output (on a stereo interface, both in the mix). Then SAMPLE 8 CH, with tracks on 5-6 and 7-8
-too. If AUM shows fewer outputs than the row says, unplug and re-plug the iPad and look again.
+too. For RECORD 4 CH: ROUTING on PER EFFECT, a signal into inputs 1-2 and 3-4; in AUM, the Brick's inputs 1-2 have
+only TONE and 3-4 only MOD (Conduit: MIX + TRACKS, RECORD 8 CH, the tracks on 3-6). If AUM shows fewer outputs than the row says, unplug and re-plug the iPad and look again.
 
 The row says `plug in the iPad` until the iPad takes the port, then `iPad connected`. The app's clock link
 (Brick to Brick) is off while the iPad has the port, and back when the row is OFF; leaving the app turns it

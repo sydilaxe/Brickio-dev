@@ -118,9 +118,14 @@ int main(void)
               "SAMPLE %d: its channels and bits", MC[k].ch);
         CHECK(!strcmp(get(G "/bcdDevice"), MC[k].bcd), "SAMPLE %d: a version of its own (%s)", MC[k].ch, get(G "/bcdDevice"));
     }
-    if (system(cmd)) {}
-    CHECK(ui_gadget_up(UI_RECORD, 48000, NULL, note, sizeof note) && !strcmp(get(G "/functions/uac2.x/p_chmask"), "3") &&
-          !strcmp(get(G "/bcdDevice"), "0x0101"), "RECORD stays stereo");
+    for (int k = 0; k < 2; k++) {
+        if (system(cmd)) {}
+        ui_set_channels(MC[k].ch, 48000);
+        CHECK(ui_gadget_up(UI_RECORD, 48000, NULL, note, sizeof note), "RECORD %d up (%s)", MC[k].ch, note);
+        CHECK(!strcmp(get(G "/functions/uac2.x/p_chmask"), MC[k].mask) && !strcmp(get(G "/functions/uac2.x/p_ssize"), MC[k].bytes) &&
+              !strcmp(get(G "/functions/uac2.x/c_chmask"), "0"), "RECORD %d: its channels and bits, one way", MC[k].ch);
+        CHECK(!strcmp(get(G "/bcdDevice"), k ? "0x0181" : "0x0141"), "RECORD %d: a version of its own (%s)", MC[k].ch, get(G "/bcdDevice"));
+    }
     ui_set_channels(2, 48000);
 
     /* the card on the Brick's side */

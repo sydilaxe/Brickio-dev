@@ -104,7 +104,7 @@ up() {
 	put "$G/idProduct" 0x0105   # (the clock link is 0x0104)
 	# a mode of its own, so a host that remembers the device by its identity sees the change
 	case "$mode" in record) bcd=0x0101 ;; sample) bcd=0x0102 ;; midi) bcd=0x0103 ;; esac
-	[ "$mode" = sample ] && [ "$ch" -gt 2 ] && bcd=0x01${ch}2
+	[ "$mode" != midi ] && [ "$ch" -gt 2 ] && bcd=0x01${ch}${bcd#0x010}
 	put "$G/bcdDevice" $bcd
 	put "$G/bcdUSB" 0x0200
 	if [ "$mode" != midi ]; then
