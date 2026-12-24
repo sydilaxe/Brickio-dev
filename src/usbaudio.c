@@ -611,8 +611,9 @@ static void lt_mc(const float *in, int ich, float *out, int och, int frames)
 /* ---------------------------------------------------------------- the iPad (uaipad.h)
  * RECORD: the app's output (its chosen pair of every channel), copied to the iPad before the speaker guard, so
  * a Brick with no interface (the internal speaker kept quiet) still records into the iPad.
- * SAMPLE: the iPad's stereo in place of the input's chosen pair (no input: two channels of it) */
-static int ipad_mode, ipad_took_link, ipad_avail = -1; /* (the pop-up's IPAD USB row: ua_set_ipad) */
+ * SAMPLE: the iPad's stereo in place of the input's chosen pair (no input: two channels of it); its 4 or 8 channels
+ * in place of the input's from 1 on. The interface's other channels stay the app's, the iPad playing or not */
+static int ipad_mode, ipad_ch = 2, ipad_took_link, ipad_avail = -1; /* (the pop-up's IPAD USB row: ua_set_ipad) */
 static void ipad_out_mc(const float *dev, int ch, int frames, uint64_t t)
 {
     if (atomic_load_explicit(&ui_mode_now, memory_order_relaxed) != UI_RECORD || ch <= 0) return;
@@ -626,8 +627,17 @@ static void ipad_out_mc(const float *dev, int ch, int frames, uint64_t t)
 static int ipad_in_mc(float *in, int *ich, int frames, uint64_t t, int on)
 {
     if (atomic_load_explicit(&ui_mode_now, memory_order_relaxed) != UI_SAMPLE) return on;
-    static float st[MAXFR * 2];
-    int got = ui_in(st, frames, t, on), c = *ich;
+    static float st[MAXFR * AR_MAXCH];
+    int got = ui_in(st, frames, t, on), c = *ich, n = ar_channels(&ui_ring);
+    if (n > 2) {
+        if (c <= n) {
+            memcpy(in, st, sizeof(float) * (size_t)n * (size_t)frames);
+            *ich = n;
+            return got;
+        }
+        for (int i = 0; i < frames; i++) memcpy(in + i * c, st + i * n, sizeof(float) * (size_t)n);
+        return got || on;
+    }
     if (c < 2) { /* no input (or mono): the iPad's two channels are the input */
         memcpy(in, st, sizeof(float) * 2 * (size_t)frames);
         *ich = 2;
@@ -636,8 +646,14 @@ static int ipad_in_mc(float *in, int *ich, int frames, uint64_t t, int on)
     int a = atomic_load_explicit(&in_pair, memory_order_relaxed) * 2;
     if (a + 1 >= c) a = 0;
     for (int i = 0; i < frames; i++) in[i * c + a] = st[2 * i], in[i * c + a + 1] = st[2 * i + 1];
-    return got;
+    return got || (on && c > 2);
 }
+/* the input channels the app gets, of the interface's ch: the iPad's 4 or 8, if those are more */
+static int in_ch_now(int ch)
+{
+    return ipad_mode == UI_SAMPLE && ui_ch > ch && ui_ch > 2 ? ui_ch : ch;
+}
+static void in_pair_fit(int ch) { atomic_store(&in_pair, in_pair_want * 2 + 1 < in_ch_now(ch) ? in_pair_want : 0); }
 
 static void out_cb(void *ud, Uint8 *stream, int len)
 {
@@ -1085,7 +1101,7 @@ static void open_in(const char *name)
     atomic_store(&in_ch, ch);
     atomic_store(&ring.ch, cfg.process_mc ? (ch < AR_MAXCH ? ch : AR_MAXCH) : 2); /* (every channel, or the pair) */
     ar_restart(&ring);
-    atomic_store(&in_pair, in_pair_want * 2 + 1 < ch ? in_pair_want : 0);
+    in_pair_fit(ch);
     atomic_store(&in_block, have.samples > 0 ? have.samples : buffer);
     lg("AUDIO", "in: %s, %d ch (pair %d), %d Hz, %d frames%s%s", name ? name : "default", ch, atomic_load(&in_pair) + 1, have.freq, have.samples,
        *rates ? ", rates " : "", rates);
@@ -1198,7 +1214,7 @@ static int start_duplex(const char *o, const char *i)
     int cho = native_channels(keep_o, 0, rates, sizeof rates, &pcm_o), chi = cfg.no_input ? 0 : native_channels(keep_i, 1, NULL, 0, &pcm_i);
     atomic_store(&out_ch, cho), atomic_store(&in_ch, chi);
     atomic_store(&out_pair, out_pair_want * 2 + 1 < cho ? out_pair_want : 0);
-    atomic_store(&in_pair, in_pair_want * 2 + 1 < chi ? in_pair_want : 0);
+    in_pair_fit(chi);
     atomic_store(&rt_out, 0), atomic_store(&rt_in, 0);
     atomic_store(&hw_period_a, 0), atomic_store(&last_call_ns, 0);
     if (atomic_load(&guard)) notes |= UA_NOTE_UNGUARD;
@@ -1730,7 +1746,7 @@ void ua_cycle_device(int capture, int dir)
 
 void ua_cycle_pair(int capture, int dir)
 {
-    int ch = atomic_load(capture ? &in_ch : &out_ch), np = ch / 2 > 0 ? ch / 2 : 1;
+    int ch = capture ? in_ch_now(atomic_load(&in_ch)) : atomic_load(&out_ch), np = ch / 2 > 0 ? ch / 2 : 1;
     int *w = capture ? &in_pair_want : &out_pair_want;
     *w = ((atomic_load(capture ? &in_pair : &out_pair) + dir) % np + np) % np;
     atomic_store(capture ? &in_pair : &out_pair, *w); /* takes effect at once: no reopening */
@@ -1794,7 +1810,9 @@ void ua_status(UaStatus *s)
     s->multichannel = cfg.process_mc != NULL;
     snprintf(s->key_out, sizeof s->key_out, "%s", out_key);
     s->in_auto = !*in_want, s->out_auto = !*out_want;
-    s->in_ch = atomic_load(&in_ch), s->out_ch = atomic_load(&out_ch);
+    s->in_ch = in_ch_now(atomic_load(&in_ch)), s->out_ch = atomic_load(&out_ch);
+    if (!*s->in_name && ipad_mode == UI_SAMPLE) /* (no input of its own: the iPad is all of it) */
+        snprintf(s->in_name, sizeof s->in_name, "IPAD USB"), s->in_ch = ui_ch;
     s->in_pair = atomic_load(&in_pair), s->out_pair = atomic_load(&out_pair);
     s->buffer = buffer, s->buffer_auto = !buf_user;
     s->guard = atomic_load(&guard);
@@ -1907,11 +1925,13 @@ int ua_ipad(void)
 }
 
 int ua_ipad_port(void) { return ipad_mode ? ui_port() : 0; }
+int ua_ipad_channels(void) { return ipad_mode == UI_SAMPLE ? ui_ch : 2; }
 
 /* the iPad off, and the clock link given the port back if it was lent: 1 if it was */
 static int ipad_off(void)
 {
     ipad_mode = UI_OFF;
+    in_pair_fit(atomic_load(&in_ch));
     int back = ipad_took_link && link_follow_resume ? link_follow_resume() : 0;
     ipad_took_link = 0;
     return back;
@@ -1923,6 +1943,7 @@ static void ipad_up(int mode)
     char note[200] = "";
     char board[48] = "";
     plat_board(plat_get(), board, sizeof board);
+    ui_set_channels(cfg.process_mc ? ipad_ch : 2, rate_hz); /* (a stereo app has room for a pair) */
     const char *product = plat_is_pro(board) == 1 ? "Brick Pro" : "Brick";
     if (!ui_load(".", note, sizeof note) || !ui_gadget_up(mode, rate_hz, product, note, sizeof note)) {
         lg("AUDIO", "ipad: not set up: %s", note);
@@ -1930,6 +1951,7 @@ static void ipad_up(int mode)
         return;
     }
     ipad_mode = mode;
+    in_pair_fit(atomic_load(&in_ch));
     if (!ui_start(mode, rate_hz)) lg("AUDIO", "ipad: the stream won't start (no libasound)");
     lg("AUDIO", "ipad: %s%s", note, ipad_took_link ? "; the clock link off while it is" : "");
 }
@@ -1949,10 +1971,23 @@ void ua_set_ipad(int mode)
     ipad_up(mode);
 }
 
+void ua_set_ipad_channels(int ch)
+{
+    ch = ch >= 8 ? 8 : ch >= 4 ? 4 : 2;
+    if (ch == ipad_ch) return;
+    ipad_ch = ch;
+    if (ipad_mode == UI_SAMPLE) ui_stop(), ipad_up(UI_SAMPLE); /* (the count is in the port's descriptors: set up anew) */
+}
+
 void ua_cycle_ipad(int dir)
 {
     if (ua_ipad() < 0) return;
-    ua_set_ipad(((ipad_mode + (dir > 0 ? 1 : -1)) % 3 + 3) % 3);
+    /* OFF, RECORD, SAMPLE, then SAMPLE with 4 and 8 channels, where the app takes them and the rate has room */
+    int n = 3 + (cfg.process_mc && ui_fit(4, rate_hz)) + (cfg.process_mc && ui_fit(8, rate_hz));
+    int k = ipad_mode == UI_SAMPLE ? (ui_ch == 8 ? 4 : ui_ch == 4 ? 3 : 2) : ipad_mode;
+    k = ((k + (dir > 0 ? 1 : -1)) % n + n) % n;
+    if (k >= UI_SAMPLE) ua_set_ipad_channels(k == 4 ? 8 : k == 3 ? 4 : 2);
+    ua_set_ipad(k > UI_SAMPLE ? UI_SAMPLE : k);
 }
 
 void ua_cycle_clock(int dir)

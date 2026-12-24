@@ -105,6 +105,24 @@ int main(void)
     CHECK(!strcmp(get(G "/strings/0x409/product"), "Brick"), "no model said: Brick");
     CHECK(ui_rate_for(32000) == 48000 && ui_rate_for(96000) == 96000, "rates a host takes");
 
+    /* SAMPLE with more channels: what fits the port's 1024 bytes a millisecond */
+    CHECK(ui_fit(2, 48000) == 3 && ui_fit(4, 48000) == 3 && ui_fit(8, 48000) == 2, "48 kHz: 4 at 24 bits, 8 at 16");
+    CHECK(ui_fit(2, 96000) == 3 && ui_fit(4, 96000) == 2 && ui_fit(8, 96000) == 0, "96 kHz: 4 at 16 bits, no 8");
+    CHECK(ui_set_channels(8, 96000) == 4 && ui_set_channels(8, 88200) == 4 && ui_set_channels(8, 44100) == 8, "fewer where 8 don't fit");
+    static const struct { int ch; const char *mask, *bytes, *bcd; } MC[] = {{4, "15", "3", "0x0142"}, {8, "255", "2", "0x0182"}};
+    for (int k = 0; k < 2; k++) {
+        if (system(cmd)) {}
+        ui_set_channels(MC[k].ch, 48000);
+        CHECK(ui_gadget_up(UI_SAMPLE, 48000, NULL, note, sizeof note), "SAMPLE %d up (%s)", MC[k].ch, note);
+        CHECK(!strcmp(get(G "/functions/uac2.x/c_chmask"), MC[k].mask) && !strcmp(get(G "/functions/uac2.x/c_ssize"), MC[k].bytes),
+              "SAMPLE %d: its channels and bits", MC[k].ch);
+        CHECK(!strcmp(get(G "/bcdDevice"), MC[k].bcd), "SAMPLE %d: a version of its own (%s)", MC[k].ch, get(G "/bcdDevice"));
+    }
+    if (system(cmd)) {}
+    CHECK(ui_gadget_up(UI_RECORD, 48000, NULL, note, sizeof note) && !strcmp(get(G "/functions/uac2.x/p_chmask"), "3") &&
+          !strcmp(get(G "/bcdDevice"), "0x0101"), "RECORD stays stereo");
+    ui_set_channels(2, 48000);
+
     /* the card on the Brick's side */
     mk("/proc/asound");
     put("/proc/asound/cards", " 0 [audiocodec     ]: audiocodec - audiocodec\n                      audiocodec\n"

@@ -183,7 +183,9 @@ static void value(int id, const UaStatus *st, char *v, int n)
         int m = ua_ipad(), port = ua_ipad_port();
         /* RECORD: the iPad records the app's output; SAMPLE: the app's input is the iPad (uaipad.h) */
         const char *st = !m ? "" : port == 2 ? "  iPad connected" : "  plug in the iPad";
-        snprintf(v, (size_t)n, "%s%s", m == 1 ? "RECORD" : m == 2 ? "SAMPLE" : "OFF", st);
+        int ch = ua_ipad_channels();
+        if (m == 2 && ch > 2) snprintf(v, (size_t)n, "SAMPLE %d CH%s", ch, st);
+        else snprintf(v, (size_t)n, "%s%s", m == 1 ? "RECORD" : m == 2 ? "SAMPLE" : "OFF", st);
         break;
     }
     default:

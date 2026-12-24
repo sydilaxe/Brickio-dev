@@ -202,3 +202,9 @@ void ua_set_ipad(int mode);
 void ua_cycle_ipad(int dir);
 /* 2 the iPad has the port, 1 the port is waiting for it, 0 off */
 int ua_ipad_port(void);
+/* new in 0.9.0: SAMPLE with 2 (stereo, as before), 4 or 8 channels from the iPad, for an app with process_mc: they're
+ * its inputs 1-4 or 1-8 (UaStatus.in_ch counts them), in place of the interface's; the interface's channels past them
+ * stay. 24-bit up to 4 at 48 kHz, 16-bit for 8; no more than 4 at 88.2 and 96 kHz. The pop-up's row steps through them.
+ * ua_ipad_channels: what SAMPLE has now (2 when it's off). Setting them while SAMPLE is on sets the port up anew */
+int ua_ipad_channels(void);
+void ua_set_ipad_channels(int ch);
