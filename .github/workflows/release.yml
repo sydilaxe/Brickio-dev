@@ -16,6 +16,7 @@ name: release
 #   blink-test, probe-iso      the Brick tools (aarch64)
 #   BrickIO-Probe.muxapp       the probe, as a MustardOS app (and brickio-probe, its program)
 #   BrickIO-Probe-nextui.zip   the probe, as a NextUI pak (Tools/tg5040/BrickIO Probe.pak)
+#   BrickIO-Probe-guide.pdf    the probe's guide for players (docs/probe.md)
 #   BrickIO-iPad-USB.zip       the iPad USB test launchers (MustardOS apps and NextUI paks: docs/ipad.md)
 #   SHA256SUMS
 # It is made a draft first and published once every file is in place, so nobody sees it half done.
@@ -103,6 +104,8 @@ jobs:
           make app && cp build/BrickIO-Probe.muxapp dist/
           make app-nextui && cp build/BrickIO-Probe-nextui.zip dist/
           make ipad-sd && cp build/BrickIO-iPad-USB.zip dist/
+          pip install markdown-it-py==3.0.0
+          make probe-guide && cp build/BrickIO-Probe-guide.pdf dist/
           (cd dist && sha256sum * > SHA256SUMS)
           # the notes: CHANGELOG.md's section for this version
           awk -v h="## $v" '$0 == h {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
