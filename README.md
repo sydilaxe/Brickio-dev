@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.3** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -17,6 +17,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 |---|---|---|
 | `usbaudio.c/h` | The audio devices: USB first (by name or the kernel's USB-Audio cards), hot-plug, the choice kept (`audio.txt`), DIRECT `plughw` (skips PipeWire / dmix), native channels and pairs, the buffer (AUTO or per interface), real-time threads on cores of their own, the watchdog, a round-trip latency test, the log | TrimFX |
 | `duplex.c/h` | One USB interface straight through ALSA from one real-time thread: **full duplex** (a period in, the app's process, the same period out: no cushion, ~4 ms round trip at 64 frames) or **playback only** (a synth: ~2.7 ms out at 64 frames). 44.1 / 48 / 88.2 / 96 kHz; float to the interface's own 24- or 32-bit format | TrimFX |
+| `dxlog.h` | Part of `duplex.c`: `<APP>_LATELOG`'s record of where a late moment came from. An app names the steps of its sound with `dx_mark` and a lock it waited for with `dx_waited` | brickio |
 | `aring.c/h` | The input's ring between two callbacks (two interfaces): a small cushion, clock drift followed by resampling, bit-exact when one interface does both | TrimFX |
 | `midi.c/h` | USB MIDI: every port of every raw MIDI device (each cable of a multi-port interface), found the moment it's plugged in, a reader thread, messages stamped on arrival, output that never waits behind input and never sends half a message, clock out on an absolute timetable, a **raw tap** for an app that keeps its own parser, a SysEx hook | TrimFX |
 | `link.c/h` | The **clock link** between Bricks over USB (the follower's bottom port as a USB device; any number follow one) | Conduit, Columbia Street, HI5, Jaffedrone, RadioScan (one copy, same bytes) |
@@ -122,6 +123,8 @@ int main(void)
 | `<APP>_USBPM=0` | leave the USB interface's autosuspend as it is (off by default) |
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
+| `<APP>_RIDE=0` | DUPLEX: an output that runs dry stops and both directions are started again, as before 0.9.3 (by default it runs on in silence until the app has caught up) |
+| `<APP>_LATELOG=1` | DUPLEX: a record of each late moment in `late.txt`, beside `audio.txt` (the last run's in `late-prev.txt`): whether the input came late, the audio thread was woken late, or the app's work took too long or was held up, with the periods around it (`src/dxlog.h`) |
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 | `<APP>_TUNE=0` | no audio mode (`tune.c`, on by default from 0.4): the CPU at full speed, interrupts but USB's off the audio cores, the audio threads above PipeWire's priority (MustardOS runs it at 88), Wi-Fi off once the app calls `ua_wifi(0)` |
 | `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |

@@ -4,6 +4,7 @@
 
 #include <linux/gfp.h>
 #include <linux/init.h>
+#include <linux/moduleparam.h>
 #include <linux/ratelimit.h>
 #include <linux/usb.h>
 #include <linux/usb/audio.h>
@@ -544,26 +545,136 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 }
 
 /*
+ * bk: low-latency playback, the last URB out has come back and nothing is
+ * written to follow it. For an application that has its playback run on
+ * (snd_usb_bk_rides), one URB of silence goes out: the endpoint and the
+ * stream's pointer carry on, and what's written next follows it. Under the
+ * stream's lock, as the application's own write is: one of the two sends.
+ */
+static void snd_usb_bk_ride(struct snd_usb_endpoint *ep)
+{
+	struct snd_usb_substream *subs = READ_ONCE(ep->data_subs);
+	struct snd_pcm_substream *psubs = subs ? subs->pcm_substream : NULL;
+	struct snd_urb_ctx *ctx = NULL;
+	unsigned long flags, epflags;
+	int err;
+
+	if (!psubs || !psubs->runtime)
+		return;
+
+	snd_pcm_stream_lock_irqsave(psubs, flags);
+	if (!ep_state_running(ep) || ep->active_mask ||
+	    psubs->runtime->status->state != SNDRV_PCM_STATE_RUNNING ||
+	    !snd_usb_bk_rides(psubs->runtime))
+		goto unlock;
+
+	spin_lock_irqsave(&ep->lock, epflags);
+	if (!list_empty(&ep->ready_playback_urbs)) {
+		ctx = list_first_entry(&ep->ready_playback_urbs,
+				       struct snd_urb_ctx, ready_list);
+		list_del_init(&ctx->ready_list);
+	}
+	spin_unlock_irqrestore(&ep->lock, epflags);
+	if (!ctx)
+		goto unlock;
+
+	ep->bk_ride = true;
+	err = prepare_outbound_urb(ep, ctx, true);
+	ep->bk_ride = false;
+	if (!err)
+		err = atomic_read(&ep->chip->shutdown) ? -ENODEV :
+			usb_submit_urb(ctx->urb, GFP_ATOMIC);
+	bk_trace_submit(ctx->urb, err);
+	if (err < 0) {
+		/* the caller finds nothing out: an xrun, as before */
+		push_back_to_ready_list(ep, ctx);
+		goto unlock;
+	}
+	set_bit(ctx->index, &ep->active_mask);
+	atomic_inc(&ep->submitted_urbs);
+ unlock:
+	snd_pcm_stream_unlock_irqrestore(psubs, flags);
+}
+
+/*
  * bk: an URB the host controller hasn't given back: left to it. Its
  * completion, whenever it comes, only frees it (its buffer stays: a
  * coherent buffer can't be freed there). The endpoint gets new URBs
  * when it's next set up, and won't start before.
  */
+static struct bk_stuck {
+	struct usb_device *dev;
+	int iface;
+	int out;
+} bk_stuck[8];
+static DEFINE_SPINLOCK(bk_stuck_lock);
+/* all of them, for userspace: moving an interface to another driver waits for them too */
+static int stuck_urbs;
+module_param(stuck_urbs, int, 0444);
+MODULE_PARM_DESC(stuck_urbs, "URBs the host controller hasn't given back (bk): above 0, restart before the interface is used again.");
+
 static void bk_orphan_complete(struct urb *urb)
 {
+	struct bk_stuck *s = urb->context;
+	unsigned long flags;
+
 	bk_trace_complete(urb);
+	spin_lock_irqsave(&bk_stuck_lock, flags);
+	if (s)
+		s->out--;
+	stuck_urbs--;
+	spin_unlock_irqrestore(&bk_stuck_lock, flags);
 	usb_free_urb(urb);
+}
+
+/*
+ * bk: an interface with such an URB out. usb_set_interface waits, with no
+ * end, for every URB of the setting it leaves (usb_hcd_flush_endpoint): a
+ * process that got there froze in the kernel, so it isn't called.
+ */
+static bool bk_iface_stuck(struct usb_device *dev, int iface)
+{
+	unsigned long flags;
+	bool stuck = false;
+	int i;
+
+	spin_lock_irqsave(&bk_stuck_lock, flags);
+	for (i = 0; i < ARRAY_SIZE(bk_stuck); i++)
+		if (bk_stuck[i].out > 0 && bk_stuck[i].dev == dev &&
+		    bk_stuck[i].iface == iface)
+			stuck = true;
+	spin_unlock_irqrestore(&bk_stuck_lock, flags);
+	return stuck;
 }
 
 static void bk_orphan_urb(struct snd_usb_endpoint *ep, unsigned int i)
 {
 	struct urb *u = ep->urb[i].urb;
+	struct bk_stuck *s = NULL;
+	unsigned long flags;
+	int k;
 
 	usb_audio_err(ep->chip, "EP 0x%x: urb %u never came back: left to the host controller\n",
 		      ep->ep_num, i);
 	bk_trace_urb(u, 'O', 0);
+	spin_lock_irqsave(&bk_stuck_lock, flags);
+	for (k = 0; k < ARRAY_SIZE(bk_stuck) && !s; k++)
+		if (bk_stuck[k].out > 0 && bk_stuck[k].dev == ep->chip->dev &&
+		    bk_stuck[k].iface == ep->iface)
+			s = &bk_stuck[k];
+	for (k = 0; k < ARRAY_SIZE(bk_stuck) && !s; k++)
+		if (bk_stuck[k].out <= 0) {
+			s = &bk_stuck[k];
+			s->dev = ep->chip->dev;
+			s->iface = ep->iface;
+			s->out = 0;
+		}
+	if (s)
+		s->out++;
+	stuck_urbs++;
+	u->context = s;
 	u->complete = bk_orphan_complete;
-	u->context = NULL;
+	spin_unlock_irqrestore(&bk_stuck_lock, flags);
 	ep->urb[i].urb = NULL;
 	ep->urb[i].buffer_size = 0;
 	ep->bk_orphaned++;
@@ -608,6 +719,10 @@ static void snd_complete_urb(struct urb *urb)
 			push_back_to_ready_list(ep, ctx);
 			clear_bit(ctx->index, &ep->active_mask);
 			snd_usb_queue_pending_output_urbs(ep, false);
+			/* bk: nothing to send: silence, if it's to run on */
+			if (!ep->active_mask &&
+			    !snd_usb_endpoint_implicit_feedback_sink(ep))
+				snd_usb_bk_ride(ep);
 			/* decrement at last, and check xrun */
 			if (atomic_dec_and_test(&ep->submitted_urbs) &&
 			    !snd_usb_endpoint_implicit_feedback_sink(ep))
@@ -971,6 +1086,11 @@ static int endpoint_set_interface(struct snd_usb_audio *chip,
 
 	usb_audio_dbg(chip, "Setting usb interface %d:%d for EP 0x%x\n",
 		      ep->iface, altset, ep->ep_num);
+	if (bk_iface_stuck(chip->dev, ep->iface)) {
+		usb_audio_err(chip, "%d:%d: not set: an URB never came back; restart to use the interface\n",
+			      ep->iface, altset);
+		return -EIO;
+	}
 	err = usb_set_interface(chip->dev, ep->iface, altset);
 	if (err < 0) {
 		usb_audio_err(chip, "%d:%d: usb_set_interface failed (%d)\n",

@@ -24,6 +24,7 @@
 static void bk_elapsed(struct irq_work *work);
 #include "clock.h"
 #include "power.h"
+#include "bkride.h"
 #include "media.h"
 #include "implicit.h"
 
@@ -620,6 +621,21 @@ static int in_free_wheeling_mode(struct snd_pcm_runtime *runtime)
 	return runtime->stop_threshold > runtime->buffer_size;
 }
 
+/*
+ * bk: the application (brickio: writei) has its playback run on when it's
+ * late, rather than stop: a stop threshold of the whole pointer range.
+ * 5.15 takes that for free-wheeling (dmix, which writes by mmap) and leaves
+ * the low-latency mode; here the mode stays, and sends silence while there is
+ * nothing written (bk_playback_left, snd_usb_bk_ride).
+ */
+bool snd_usb_bk_rides(struct snd_pcm_runtime *runtime)
+{
+	return snd_usb_bk_ride_out() &&
+		runtime->stop_threshold >= runtime->boundary &&
+		(runtime->access == SNDRV_PCM_ACCESS_RW_INTERLEAVED ||
+		 runtime->access == SNDRV_PCM_ACCESS_RW_NONINTERLEAVED);
+}
+
 /* check whether early start is needed for playback stream */
 static int lowlatency_playback_available(struct snd_pcm_runtime *runtime,
 					 struct snd_usb_substream *subs)
@@ -631,7 +647,7 @@ static int lowlatency_playback_available(struct snd_pcm_runtime *runtime,
 	/* disabled via module option? (bk: as the option is now) */
 	if (!chip->lowlatency || !snd_usb_bk_lowlatency())
 		return false;
-	if (in_free_wheeling_mode(runtime))
+	if (in_free_wheeling_mode(runtime) && !snd_usb_bk_rides(runtime))
 		return false;
 	/* implicit feedback mode has own operation mode */
 	if (snd_usb_endpoint_implicit_feedback_sink(subs->data_endpoint))
@@ -1425,6 +1441,25 @@ static void fill_playback_urb_dsd_bitrev(struct snd_usb_substream *subs,
 	urb_ctx_queue_advance(subs, urb, bytes);
 }
 
+/*
+ * bk: the frames about to go out that the application hasn't written: made
+ * silence in the ring (its place there has gone by: it's written again before
+ * it's next played)
+ */
+static void bk_ring_silence(struct snd_usb_substream *subs,
+			    struct snd_pcm_runtime *runtime, int stride,
+			    unsigned int frames, snd_pcm_sframes_t left)
+{
+	unsigned int from = left > 0 ? left : 0;
+	unsigned int at;
+
+	for (at = subs->hwptr_done / stride + from; from < frames; from++, at++)
+		snd_pcm_format_set_silence(runtime->format,
+			runtime->dma_area +
+				(at % runtime->buffer_size) * stride,
+			runtime->channels);
+}
+
 static void copy_to_urb(struct snd_usb_substream *subs, struct urb *urb,
 			int offset, int stride, unsigned int bytes)
 {
@@ -1472,6 +1507,22 @@ static unsigned int copy_to_urb_quirk(struct snd_usb_substream *subs,
 	return bytes;
 }
 
+/*
+ * bk: what the application has written and hasn't gone out yet, in frames;
+ * below zero when the stream has run on past it. The ring's own offsets can't
+ * tell the two apart. subs->lock held: hwptr_done stands still, and the
+ * core's hw_ptr is at it or behind it, by less than the ring.
+ */
+static snd_pcm_sframes_t bk_playback_left(struct snd_usb_substream *subs,
+					  struct snd_pcm_runtime *runtime,
+					  int stride)
+{
+	return bk_ring_left(READ_ONCE(runtime->control->appl_ptr),
+			    READ_ONCE(runtime->status->hw_ptr),
+			    subs->hwptr_done / stride,
+			    runtime->buffer_size, runtime->boundary);
+}
+
 static int prepare_playback_urb(struct snd_usb_substream *subs,
 				struct urb *urb,
 				bool in_stream_lock)
@@ -1483,6 +1534,8 @@ static int prepare_playback_urb(struct snd_usb_substream *subs,
 	int counts;
 	unsigned int transfer_done, frame_limit, avail = 0;
 	int i, stride, period_elapsed = 0;
+	snd_pcm_sframes_t left = 0;
+	bool silence = false;
 	unsigned long flags;
 	int err = 0;
 
@@ -1506,6 +1559,20 @@ static int prepare_playback_urb(struct snd_usb_substream *subs,
 		if (avail <= hwptr)
 			avail += runtime->buffer_size;
 		avail -= hwptr;
+
+		if (snd_usb_bk_rides(runtime)) {
+			left = bk_playback_left(subs, runtime, stride);
+			if (ep->bk_ride) {
+				/* a packet whatever there is: silence after it */
+				silence = true;
+				avail = 0;
+			} else if (left <= 0) {
+				err = -EAGAIN;
+				goto unlock;
+			} else {
+				avail = left;
+			}
+		}
 	}
 
 	for (i = 0; i < ctx->packets; i++) {
@@ -1563,6 +1630,8 @@ static int prepare_playback_urb(struct snd_usb_substream *subs,
 	}
 
 	bytes = frames * stride;
+	if (silence)
+		bk_ring_silence(subs, runtime, stride, frames, left);
 	subs->transfer_done = transfer_done;
 	subs->frame_limit = frame_limit;
 	if (unlikely(ep->cur_format == SNDRV_PCM_FORMAT_DSD_U16_LE &&
@@ -1682,7 +1751,8 @@ static int snd_usb_substream_playback_trigger(struct snd_pcm_substream *substrea
 					      subs);
 		if (subs->lowlatency_playback &&
 		    cmd == SNDRV_PCM_TRIGGER_START) {
-			if (in_free_wheeling_mode(substream->runtime))
+			if (in_free_wheeling_mode(substream->runtime) &&
+			    !snd_usb_bk_rides(substream->runtime))
 				subs->lowlatency_playback = false;
 			err = start_endpoints(subs);
 			if (err < 0) {

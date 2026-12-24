@@ -16,7 +16,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxride test_dxlog test_dxconv test_bkride test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -66,6 +66,17 @@ build/test_blocktime: tests/test_blocktime.c $(HDR)
 build/test_duplex: tests/test_duplex.c src/duplex.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread -lm
+build/test_dxride: tests/test_dxride.c tests/fake_asound.c src/duplex.c $(HDR)
+	@mkdir -p build/fake
+	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o build/fake/libasound.so.2 tests/fake_asound.c -lpthread
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxride.c src/duplex.c -ldl -lpthread -lm
+build/test_dxlog: tests/test_dxlog.c tests/fake_asound.c src/duplex.c $(HDR)
+	@mkdir -p build/fake
+	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o build/fake/libasound.so.2 tests/fake_asound.c -lpthread
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxlog.c -ldl -lpthread -lm
+build/test_bkride: tests/test_bkride.c kmod/snd-usb-audio-bk/src/bkride.h
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_bkride.c
 build/test_dxconv: tests/test_dxconv.c src/duplex.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxconv.c -ldl -lpthread -lm

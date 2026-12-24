@@ -99,6 +99,7 @@ struct snd_usb_endpoint {
 	struct list_head ready_playback_urbs; /* playback URB FIFO for implicit fb */
 
 	unsigned int nurbs;		/* # urbs */
+	bool bk_ride;			/* bk: the URB being filled goes out whatever is written (snd_usb_bk_ride) */
 	unsigned int bk_orphaned;	/* bk: URBs the host controller never gave back, left to it (the endpoint needs setting up again) */
 	unsigned long active_mask;	/* bitmask of active urbs */
 	unsigned long unlink_mask;	/* bitmask of unlinked urbs */
