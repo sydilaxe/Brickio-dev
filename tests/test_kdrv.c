@@ -224,6 +224,12 @@ int main(void)
     put("/proc/asound/card1/stream0", implicit);
     CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "implicit feedback"), "implicit feedback: off (%s)", why);
 
+    /* a transfer the newer driver never got back: its interfaces are left where they are (unbinding would wait for it) */
+    put("/sys/module/snd_usb_audio_bk/parameters/stuck_urbs", "1\n");
+    CHECK(kd_give_back() == -1 && strstr(kd_note(), "Restart the Brick"), "a transfer never back: not moved (%s)", kd_note());
+    put("/sys/module/snd_usb_audio_bk/parameters/stuck_urbs", "0\n");
+    CHECK(kd_give_back() >= 0, "...none: moved as before (%s)", kd_note());
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
     printf("\n%d checks, %d failed\n", checks, fails);

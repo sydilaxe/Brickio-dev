@@ -204,5 +204,8 @@ extern bool snd_usb_skip_validation;
 #define QUIRK_FLAG_FIXED_RATE		(1U << 21)
 
 bool snd_usb_bk_lowlatency(void);
+bool snd_usb_bk_ride_out(void);
+struct snd_pcm_runtime;
+bool snd_usb_bk_rides(struct snd_pcm_runtime *runtime);
 
 #endif /* __USBAUDIO_H */

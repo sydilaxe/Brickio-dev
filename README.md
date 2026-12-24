@@ -122,6 +122,7 @@ int main(void)
 | `<APP>_USBPM=0` | leave the USB interface's autosuspend as it is (off by default) |
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
+| `<APP>_RIDE=0` | DUPLEX: an output that runs dry stops and both directions are started again, as before 0.9.3 (by default it runs on in silence until the app has caught up) |
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 | `<APP>_TUNE=0` | no audio mode (`tune.c`, on by default from 0.4): the CPU at full speed, interrupts but USB's off the audio cores, the audio threads above PipeWire's priority (MustardOS runs it at 88), Wi-Fi off once the app calls `ua_wifi(0)` |
 | `<APP>_WIFI=1` | Wi-Fi never touched by the audio mode: for an app syncing over Wi-Fi (Columbia Street, Jaffedrone set it); `<APP>_WIFI=0`: off from the start, not after the update check |

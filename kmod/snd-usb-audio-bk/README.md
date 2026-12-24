@@ -107,7 +107,7 @@ Allwinner's Linux 4.9.191 for the A133 from Creality's Sonic Pad SDK, as
 [plastron](https://github.com/ericreinsmidt/plastron) keeps it (pinned by sha256);
 `config/trimui-brick-4.9.191.config` is the config built into TrimUI's kernels (the Brick's and the
 Brick Pro's are the same). `prebuilt/` is this build, debug information stripped:
-`sha256 784bd14083d5c90afc3f7e773d80cb250988bbf06c912fc9ef31635654434b0f`.
+`sha256 5c8f4d173559b3b4e8134c74f403e41728548f91babd800a2c1597d6471899c0`.
 
 ## brickio's additions
 
@@ -122,6 +122,15 @@ Brick Pro's are the same). `prebuilt/` is this build, debug information stripped
   full-speed interface behind a hub) no longer waits forever: after a second the URB is left to the
   controller, the endpoint refuses to start until it's set up again, and the stream's start fails
   instead of the process freezing in the kernel.
+
+- `ride_out` (read-only, on): an application that asks for its playback to run on when it's late (`writei`,
+  a stop threshold of the whole pointer range) keeps the low-latency mode, which 5.15 leaves for it, and a
+  packet of silence goes out whenever nothing is written to follow the last one. Before, the driver stopped
+  the stream there. brickio looks for this parameter before it asks.
+- `stuck_urbs` (read-only): how many URBs the host controller has never given back. While an interface has
+  one out, the driver doesn't change its setting: `usb_set_interface` waits for it in the kernel with no end,
+  which is where a process still froze after the change above. The stream's start fails, and the interface
+  can be used again after a restart. **Not seen working on a Brick yet.**
 
 ## Licence
 

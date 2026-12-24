@@ -98,6 +98,21 @@ MODULE_PARM_DESC(autoclock, "Enable auto-clock selection for UAC2 devices (defau
 module_param(lowlatency, bool, 0644);
 MODULE_PARM_DESC(lowlatency, "Enable low latency playback (default: yes; bk: writable, taken when a stream is next set up).");
 
+/*
+ * bk: an application that lets its playback run on when it's late (writei, a
+ * stop threshold of the whole pointer range) keeps the low-latency mode, and
+ * silence goes out until it has written again (pcm.c). brickio looks for this
+ * parameter before it asks for that.
+ */
+static bool ride_out = true;
+module_param(ride_out, bool, 0444);
+MODULE_PARM_DESC(ride_out, "Low-latency playback runs on in silence for an application that asks for it (bk).");
+
+bool snd_usb_bk_ride_out(void)
+{
+	return ride_out;
+}
+
 /* bk: the parameter as it is now (writable): the Probe turns low-latency playback off for a test without reloading */
 bool snd_usb_bk_lowlatency(void)
 {

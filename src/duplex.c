@@ -13,6 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+
+/* the input's buffer, in periods: how long the app can be late before the input overruns (21 ms at 64 frames) */
+#define IN_PERIODS 16
 
 /* ---------------------------------------------------------------- libasound, loaded at run time */
 typedef struct snd_pcm snd_pcm_t;
@@ -47,6 +51,10 @@ static struct {
     int (*sw_start)(snd_pcm_t *, snd_pcm_sw_params_t *, uframes);
     int (*sw_avail)(snd_pcm_t *, snd_pcm_sw_params_t *, uframes);
     int (*sw_apply)(snd_pcm_t *, snd_pcm_sw_params_t *);
+    int (*sw_boundary)(const snd_pcm_sw_params_t *, uframes *);
+    int (*sw_stop)(snd_pcm_t *, snd_pcm_sw_params_t *, uframes);
+    int (*sw_silence_thr)(snd_pcm_t *, snd_pcm_sw_params_t *, uframes);
+    int (*sw_silence)(snd_pcm_t *, snd_pcm_sw_params_t *, uframes);
     int (*prepare)(snd_pcm_t *);
     int (*start)(snd_pcm_t *);
     int (*drop)(snd_pcm_t *);
@@ -56,6 +64,7 @@ static struct {
     sframes (*writei)(snd_pcm_t *, const void *, uframes);
     sframes (*avail)(snd_pcm_t *);
     int (*delay)(snd_pcm_t *, sframes *);
+    sframes (*forward)(snd_pcm_t *, uframes);
     int (*wait)(snd_pcm_t *, int);
     const char *(*strerror)(int);
 } A;
@@ -77,10 +86,12 @@ static int load(char *err, int n)
     SYM(sw_malloc, "snd_pcm_sw_params_malloc") SYM(sw_free, "snd_pcm_sw_params_free") SYM(sw_current, "snd_pcm_sw_params_current")
     SYM(sw_start, "snd_pcm_sw_params_set_start_threshold") SYM(sw_avail, "snd_pcm_sw_params_set_avail_min")
     SYM(sw_apply, "snd_pcm_sw_params")
+    SYM(sw_boundary, "snd_pcm_sw_params_get_boundary") SYM(sw_stop, "snd_pcm_sw_params_set_stop_threshold")
+    SYM(sw_silence_thr, "snd_pcm_sw_params_set_silence_threshold") SYM(sw_silence, "snd_pcm_sw_params_set_silence_size")
     SYM(prepare, "snd_pcm_prepare") SYM(start, "snd_pcm_start") SYM(drop, "snd_pcm_drop")
     SYM(link, "snd_pcm_link") SYM(unlink, "snd_pcm_unlink")
     SYM(readi, "snd_pcm_readi") SYM(writei, "snd_pcm_writei") SYM(strerror, "snd_strerror")
-    SYM(avail, "snd_pcm_avail") SYM(delay, "snd_pcm_delay") SYM(wait, "snd_pcm_wait")
+    SYM(avail, "snd_pcm_avail") SYM(delay, "snd_pcm_delay") SYM(forward, "snd_pcm_forward") SYM(wait, "snd_pcm_wait")
 #undef SYM
     A.lib = l;
     return 0;
@@ -97,6 +108,8 @@ static atomic_int run, alive;
 static atomic_uint xruns, done;
 static atomic_int out_held = -1, in_held = -1; /* frames waiting in each direction, the driver's included */
 static uframes out_size;                     /* the output's buffer as the interface gave it */
+static int ride;                             /* the output runs on through a late moment (ride_wanted) */
+static atomic_uint rides, ride_worst;        /* ... how often it has, and the most it was behind by, in frames */
 static int prime_on;                         /* after a start: the output kept fed until the input comes */
 static int native_on, resampling;            /* hw: in the interface's format; ALSA converting the rate */
 static char devname[96], devname_in[96];
@@ -159,10 +172,11 @@ uframes dx_whole_period(uframes want, unsigned app_rate, unsigned hw_rate)
  * than the app falling back to two streams (which convert it with the same plugin, and add a cushion),
  * with a whole period each side (dx_whole_period). The buffer: mult periods (the output's kept to what it
  * queues, the input's roomier: it costs no latency, each period is read the moment it is in); an interface
- * that won't take that buffer size is asked for the number of periods instead. *fmt: what was set;
+ * that won't take that buffer size is asked for the number of periods instead. run_on (the output): it isn't
+ * stopped when it runs dry, and plays silence until it's written again (ride_out). *fmt: what was set;
  * *resampled: 1 if converting; on failure err says which direction, which step and why */
 static int setup(snd_pcm_t *p, int ch, unsigned want_rate, int native, int allow_resample, int *fmt, int *resampled, uframes *period,
-                 unsigned mult, uframes *got_buffer, char *err, int n, const char *what)
+                 unsigned mult, uframes *got_buffer, int run_on, char *err, int n, const char *what)
 {
     snd_pcm_hw_params_t *hw = NULL;
     snd_pcm_sw_params_t *sw = NULL;
@@ -201,6 +215,11 @@ static int setup(snd_pcm_t *p, int ch, unsigned want_rate, int native, int allow
     if ((e = A.sw_malloc(&sw)) < 0 || (e = A.sw_current(p, sw)) < 0) goto fail;
     A.sw_start(p, sw, (uframes)1 << 30); /* never by itself: dx starts both together */
     A.sw_avail(p, sw, *period);
+    if (run_on && !*resampled) {
+        uframes end = 0; /* a stop threshold of the whole pointer range: never; what's been played is made silence */
+        if ((e = A.sw_boundary(sw, &end)) < 0 || (e = A.sw_stop(p, sw, end)) < 0 || (e = A.sw_silence_thr(p, sw, 0)) < 0 ||
+            (e = A.sw_silence(p, sw, end)) < 0) goto fail;
+    }
     if ((e = A.sw_apply(p, sw)) < 0) goto fail;
     A.sw_free(sw);
     return 0;
@@ -358,6 +377,33 @@ static int ready(snd_pcm_t *p)
     }
 }
 
+/* The app late: the output has played all it had. Stopping there and starting both again (restart) turned a
+ * moment of a few milliseconds into a gap of 55 to 80 on a bluebox, most of it the interface's streams being
+ * stopped and started. With ride the output runs on, in silence, and so does the input: the periods that
+ * waited are read and written at once, those whose time has passed are lost, and both directions are then
+ * where they were (the same latency: neither lost its place). Called before each write; each time it happens
+ * is counted once, as a missed period. 0: write it; 1: the whole period's time has gone by, and its place in
+ * the output is passed over (written, it would be a place that's played next: old sound, once more); -EPIPE
+ * the restart after all: a quarter of a second and still behind */
+static int late;
+static uint64_t late_at;
+static int ride_out(void)
+{
+    const sframes pa = A.avail(play);
+    if (pa < 0) return (int)pa;
+    const sframes behind = pa - (sframes)out_size;
+    if (behind <= 0) { late = 0; return 0; }
+    if (!late) {
+        late = 1, late_at = mono_ms();
+        atomic_fetch_add(&xruns, 1), atomic_fetch_add(&rides, 1);
+    }
+    if ((unsigned)behind > atomic_load_explicit(&ride_worst, memory_order_relaxed)) atomic_store(&ride_worst, (unsigned)behind);
+    if (mono_ms() - late_at > 250) return -EPIPE;
+    if (behind < frames) return 0;
+    const sframes f = A.forward(play, (uframes)frames);
+    return f < 0 ? (int)f : f == frames;
+}
+
 static void *loop(void *arg)
 {
     (void)arg;
@@ -384,7 +430,8 @@ static void *loop(void *arg)
             cfg.period(cbuf, pbuf, frames, cfg.ud);
             if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
             int put = 0;
-            while (put < frames) {
+            if (ride && (e = ride_out()) > 0) e = 0, put = frames;
+            while (!e && put < frames) {
                 if ((e = ready(play)) < 0) break;
                 const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(pbuf + (size_t)put * (size_t)cfg.ch_out);
                 sframes w = A.writei(play, at, (uframes)(frames - put));
@@ -395,7 +442,8 @@ static void *loop(void *arg)
         if (e == -EINTR || e == -EAGAIN) continue;
         if (e) {
             if (gone(e) || !atomic_load(&run)) break;
-            atomic_fetch_add(&xruns, 1); /* -EPIPE / -ESTRPIPE: a period missed */
+            if (!late) atomic_fetch_add(&xruns, 1); /* -EPIPE / -ESTRPIPE: a period missed */
+            late = 0;
             if (restart() < 0) break;
             continue;
         }
@@ -438,13 +486,34 @@ static int open_streams(const char *dev, const char *dev_in, int native, unsigne
     }
     int rs_out = 0, rs_in = 0;
     out_size = 0, fmt_in = fmt_out = FORMAT_FLOAT_LE;
-    if (setup(play, cfg.ch_out, rate, native, cfg.resample, &fmt_out, &rs_out, pp, (unsigned)periods, &out_size, err, n, "output") < 0 ||
-        (cap && setup(cap, cfg.ch_in, rate, native, cfg.resample, &fmt_in, &rs_in, cp, 8, NULL, err, n, "input") < 0)) {
+    if (setup(play, cfg.ch_out, rate, native, cfg.resample, &fmt_out, &rs_out, pp, (unsigned)periods, &out_size, ride, err, n, "output") < 0 ||
+        (cap && setup(cap, cfg.ch_in, rate, native, cfg.resample, &fmt_in, &rs_in, cp, IN_PERIODS, NULL, 0, err, n, "input") < 0)) {
         close_streams();
         return -1;
     }
     resampling = rs_out || rs_in;
+    if (rs_out) ride = 0;
     return 0;
+}
+
+/* whether the output may run on through a late moment. On the built-in driver and ALSA's own devices, yes. The
+ * newer driver has to know of it (its ride_out parameter, brickio 0.9.3): an older one still loaded would
+ * leave its low-latency playback for it, ~6 ms more. Not with ALSA converting the rate: its pointers are
+ * the converter's, not the interface's */
+static int ride_wanted(const DxConfig *c)
+{
+    char p[128], l[256];
+    if (c->stop_dry) return 0;
+    if (!strncmp(c->card, "pcm:", 4)) return 1;
+    snprintf(p, sizeof p, "/proc/asound/%s", c->card); /* -> cardN */
+    ssize_t k = readlink(p, l, sizeof l - 1);
+    if (k <= 0) return 0;
+    l[k] = 0;
+    snprintf(p, sizeof p, "/sys/class/sound/%.32s/device/driver", l);
+    if ((k = readlink(p, l, sizeof l - 1)) <= 0) return 0;
+    l[k] = 0;
+    const char *d = strrchr(l, '/');
+    return strcmp(d ? d + 1 : l, "snd-usb-audio-bk") != 0 || access("/sys/module/snd_usb_audio_bk/parameters/ride_out", F_OK) == 0;
 }
 
 /* a card whose native way (hw:) got as far as starting and failed there: not tried again on it in this
@@ -481,6 +550,7 @@ static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, 
     if (!cbuf || !pbuf || !silence || (native && (!craw || !praw))) { snprintf(err, (size_t)n, "out of memory"); close_all(); native_on = 0; return -1; }
     linked = want_link && cap && A.link(cap, play) == 0;
     atomic_store(&xruns, 0), atomic_store(&done, 0), atomic_store(&out_held, -1), atomic_store(&in_held, -1);
+    atomic_store(&rides, 0), atomic_store(&ride_worst, 0), late = 0;
     int e = restart();
     if (e < 0) {
         snprintf(err, (size_t)n, "%s: %s", step, A.strerror(e));
@@ -543,6 +613,7 @@ int dx_start(const DxConfig *c, char *err, int n)
     cfg = *c;
     periods = c->periods >= 3 ? 3 : 2;
     unsigned rate = c->rate > 0 ? (unsigned)c->rate : 48000u;
+    ride = ride_wanted(c);
     const int real = strncmp(c->card, "pcm:", 4) != 0;
     if (real && !c->any_period && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
         if (cfg.log) cfg.log("AUDIO", "DUPLEX: %s is a full-speed USB interface (a packet a millisecond): %d frames a period, not %d",
@@ -623,6 +694,12 @@ const char *dx_way_name(int way)
     }
 }
 unsigned dx_xruns(void) { return atomic_load(&xruns); }
+int dx_rides_out(void) { return ride; }
+unsigned dx_rides(unsigned *worst)
+{
+    if (worst) *worst = atomic_load(&ride_worst);
+    return atomic_load(&rides);
+}
 unsigned dx_periods_done(void) { return atomic_load_explicit(&done, memory_order_relaxed); }
 int dx_held(int *out, int *in)
 {
