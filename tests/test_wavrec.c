@@ -31,6 +31,20 @@ static void push(int blocks, int rate)
     }
 }
 
+/* and three tracks, of four lanes: the count, half of it, over full scale (and no number, once) */
+static void push_tracks(int blocks)
+{
+    static float lane[4 * 480];
+    for (; blocks > 0; blocks--) {
+        for (int i = 0; i < 480; i++, at++) {
+            int n = (int)(at % 30000);
+            pcm[2 * i] = (int16_t)n, pcm[2 * i + 1] = (int16_t)-n;
+            lane[4 * i] = n / 32768.f, lane[4 * i + 1] = -n / 32768.f, lane[4 * i + 2] = at & 1 ? 3.f : -3.f, lane[4 * i + 3] = 0.5f;
+        }
+        wr_push_tracks(pcm, lane, 4, 480, 48000, at * per_frame, per_frame);
+    }
+}
+
 static void finish(char *msg, int n)
 {
     wr_stop();
@@ -56,6 +70,25 @@ static long check(const char *path, long from, unsigned rate)
     for (; fread(f, 4, 1, w) == 1; n++) assert(f[0] == (from + n) % 30000 && f[1] == -f[0]);
     fclose(w);
     assert(n * 4 == (long)rd(h + 40));
+    return n;
+}
+
+/* a mono one: frame n of the recording is want(from + n) */
+static long count_up(long n) { return n % 30000; }
+static long count_down(long n) { return -(n % 30000); }
+static long clipped(long n) { return n & 1 ? 32767 : -32768; }
+static long silent(long n) { return n * 0; }
+static long check_mono(const char *path, long from, long (*is)(long))
+{
+    unsigned char h[44];
+    int16_t f;
+    FILE *w = fopen(path, "rb");
+    assert(w && fread(h, 1, 44, w) == 44 && !memcmp(h + 8, "WAVEfmt ", 8));
+    assert(h[22] == 1 && h[32] == 2 && rd(h + 24) == 48000 && rd(h + 28) == 96000 && rd(h + 4) == rd(h + 40) + 36);
+    long n = 0;
+    for (; fread(&f, 2, 1, w) == 1; n++) assert(f == is(from + n));
+    fclose(w);
+    assert(n * 2 == (long)rd(h + 40));
     return n;
 }
 
@@ -114,6 +147,43 @@ int main(void)
     for (int i = 0; i < 500 && !(ended = wr_poll(msg, sizeof msg)); i++) usleep(10000);
     assert(ended && wr_state() == WR_OFF && strstr(msg, "COULD NOT WRITE"));
     bad_card = 0;
+
+    /* tracks: a file each beside the mix, begun on the same frame and as long; round the ring's end too */
+    static const char *const names[] = {"KICK", "SNARE", "HAT"};
+    assert(!wr_track_count());
+    wr_tracks(names, 3);
+    snprintf(p, sizeof p, "%s/TRK_001_SNARE.wav", dir); /* one is there from before: its number isn't used at all */
+    FILE *old = fopen(p, "wb");
+    assert(old && fputs("old", old) >= 0 && !fclose(old));
+    per_frame = 16. / 7001.;
+    assert(wr_start(dir, "TRK", 16) && wr_track_count() == 3);
+    line = (long)ceil(at / 7001.) * 7001;
+    for (int i = 0; i < 70; i++) push_tracks(10), usleep(10000);
+    finish(msg, sizeof msg);
+    assert(!wr_track_count() && strstr(msg, "TRK_002.wav + 3 TRACKS"));
+    long len = at - line;
+    assert(len > 1 << 18);
+    snprintf(p, sizeof p, "%s/TRK_002.wav", dir), assert(check(p, line, 48000) == len);
+    snprintf(p, sizeof p, "%s/TRK_002_KICK.wav", dir), assert(check_mono(p, line, count_up) == len);
+    snprintf(p, sizeof p, "%s/TRK_002_SNARE.wav", dir), assert(check_mono(p, line, count_down) == len);
+    snprintf(p, sizeof p, "%s/TRK_002_HAT.wav", dir), assert(check_mono(p, line, clipped) == len);
+    snprintf(p, sizeof p, "%s/TRK_001.wav", dir), assert(access(p, F_OK));
+    snprintf(p, sizeof p, "%s/TRK_001_KICK.wav", dir), assert(access(p, F_OK));
+    snprintf(p, sizeof p, "%s/TRK_001_SNARE.wav", dir), assert(!unlink(p));
+
+    /* pushed without them they are silent; changing the list leaves the one under way alone; called off, no files */
+    from = at;
+    assert(wr_start(dir, "TRK", 0));
+    wr_tracks(NULL, 0);
+    push(10, 48000);
+    finish(msg, sizeof msg);
+    snprintf(p, sizeof p, "%s/TRK_001_HAT.wav", dir), assert(check_mono(p, from, silent) == 4800);
+    wr_tracks(names, 3);
+    assert(wr_start(dir, "OFF", 16));
+    finish(msg, sizeof msg);
+    snprintf(p, sizeof p, "%s/OFF_001.wav", dir), assert(access(p, F_OK));
+    snprintf(p, sizeof p, "%s/OFF_001_KICK.wav", dir), assert(access(p, F_OK));
+    wr_tracks(NULL, 0);
 
     /* nowhere to write */
     assert(!wr_start("/proc/none", "APP", 0) && wr_state() == WR_OFF);

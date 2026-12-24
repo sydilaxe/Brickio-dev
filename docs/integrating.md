@@ -60,6 +60,10 @@ Keep the app's `tools/update_test.sh`: it checks the app's own list of files.
 `wr_push` in the audio thread with the 16-bit mix, `wr_start("rec", "APP", bar)` and `wr_stop` from a button, `wr_poll`
 once a frame for the line to show, `wr_close` at quit. Put `rec/` in the updater's `mine()`.
 
+An app with lanes (stems, tracks, voices) can record each as well: `wr_tracks(names, n)` before `wr_start`, and in the audio
+thread `wr_push_tracks` with the lanes in float in place of `wr_push`. Each track is a mono file beside the mix, begun on the same
+frame and as long. Lanes that are only made when something is routed to them have to be made while `wr_track_count()` isn't 0 too.
+
 ## 2. The audio path
 
 Today HI5, Jaffedrone, Columbia Street and RadioScan open SDL's default device in 16-bit: on MustardOS
