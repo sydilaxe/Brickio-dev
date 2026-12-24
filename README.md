@@ -43,6 +43,9 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `samplefs.c/h` | **Sample files**: one way for every app to name, file and list the samples it records and loads (`NAME_tail.wav`, folders one deep, + NEW as SAMPLES1, SAMPLES2 ..., a taken name as NAME-2, moves that never overwrite), and the name pop-up's folders for a root ([docs/samples.md](docs/samples.md)) | new in 0.7.3 |
 | `plat.h` | **The firmware**, header only: MustardOS, NextUI or TrimUI OS (`plat_get`), its Wi-Fi script (`plat_netscript`: what the audio mode stops and starts) and its board (`plat_board`, `plat_is_pro`) | new in 0.7.5 |
 | `safefile.h` | **Files saved whole or not at all**, header only: written to a `.tmp`, every write checked, then put in the old one's place, so a full or failing SD card never costs the settings that were there; `flush` for a song (a power cut leaves the old one or the new) | new in 0.7.6 |
+| `appupdate.c/h` | **An app's own update** from its GitHub releases: the check, the download, and the package unpacked over the app's folder so that a failed one changes nothing. The app says which files are the player's. Needs `https.c` | TrimFX's (one copy for the six near-identical ones) |
+| `https.c/h` | **HTTP and HTTPS** (Mbed TLS, one pinned version for every app: `tools/app/mbedtls.mk`): the server's certificate always checked, unless a radio station's stream asks otherwise; redirects, chunked bodies, connections kept open, reads that can be called off | RadioScan's |
+| `wavrec.c/h` | **What the app plays, recorded to the card**: 16-bit stereo WAV from a bar line to the frame, written by a thread of its own, playable if the battery gives out, never over another file | HI5 |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
@@ -67,6 +70,9 @@ How low an interface goes depends on the interface and the load: test each at 12
    `uapanel.c` (0.5.0).
 3. Keep the app's old path as the default, behind a setting (`<APP>_AUDIO_PATH=brickio`), until a
    hardware test has passed; then flip the default.
+
+`tools/app/` comes along as `lib/brickio/tools/`: Mbed TLS's makefile, a stand-in for GitHub to test an app's update
+against, and the SDL stub the Brick build links to.
 
 [docs/integrating.md](docs/integrating.md) goes through it module by module, for each kind of app (a
 synth that only plays, an effect, a looper, a stream player) and for an app with MIDI code of its own.

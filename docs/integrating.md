@@ -38,6 +38,29 @@ copy, and adjust the few calls noted.
 | `midi_link_pos` and its SysEx decoding in `midi.c` | `linkpos` | `linkpos_encode(out, max, heard, bpm, playing)`; `linkpos_decode(sx, n, &heard, &bpm, &playing)` (takes the SysEx with or without F0 / F7). Same bytes |
 | `sync.c/h` (HI5S) | `sync` | RadioScan's version, which talks to the app through a `SyncClock` of callbacks (mode, bpm, position, rate, transport) rather than the app's globals. HI5, Jaffedrone and Columbia Street fill one in from their `song` / `live` / engine calls (about ten lines), and read `SyncStatus.following` where they read `have_leader`. Packets are unchanged |
 
+## 1b. The app's own update
+
+`appupdate.c` and `https.c` take the place of the app's `update.c/h` and `net.c/h`; the states, `update_status()` and
+the start calls keep their names.
+
+1. An `UpdateApp` with the app's repository, version, package, folder and program, and `mine()`: the old `keep_users()`,
+   which now also hears whether the file exists (RadioScan's `stations.txt` is replaced only when there is none).
+   `update_setup(&app)` before anything else.
+2. `net_init(path)` becomes `https_init("App/" APP_VERSION " (TrimUI Brick)", path)`. Certificates compiled in (Columbia
+   Street): `https_init_mem`.
+3. `main_update.c` is `update_setup(&app); return update_main(argc, argv);`.
+4. In the Makefile, `include lib/brickio/tools/mbedtls.mk` after the first target replaces the app's `MBED_` lines and
+   `tools/mbedtls.mk`; `tools/fake_github.py` goes too (`--asset` has to be given).
+5. RadioScan's streams: `opt.lenient = 1` and `opt.icy` on the connection, `opt.abort_flag` and `opt.abort_value`; its
+   `strict` is gone, being what every connection is.
+
+Keep the app's `tools/update_test.sh`: it checks the app's own list of files.
+
+## 1c. Recording
+
+`wr_push` in the audio thread with the 16-bit mix, `wr_start("rec", "APP", bar)` and `wr_stop` from a button, `wr_poll`
+once a frame for the line to show, `wr_close` at quit. Put `rec/` in the updater's `mine()`.
+
 ## 2. The audio path
 
 Today HI5, Jaffedrone, Columbia Street and RadioScan open SDL's default device in 16-bit: on MustardOS

@@ -15,14 +15,24 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_safefile
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxconv test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_safefile test_wavrec
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
 
 .PHONY: test check cross tools version probe app app-nextui ipad-sd
-test: $(addprefix build/,$(TESTS))
+test: $(addprefix build/,$(TESTS)) build/test_appupdate
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
+	@echo "== test_appupdate"; sh tests/test_appupdate.sh
+
+include tools/app/mbedtls.mk
+build/host/libmbedtls.a: $(MBED_SRC)
+	$(MAKE) -f $(MBED_MK) MBED_OUT=build/host CC="$(HOST_CC)" AR=ar
+build/test_appupdate: tests/test_appupdate.c src/appupdate.c src/https.c $(HDR) build/host/libmbedtls.a
+	$(HOST_CC) $(TFLAGS) $(MBED_INC) -o $@ tests/test_appupdate.c src/appupdate.c src/https.c build/host/libmbedtls.a -lpthread
+build/test_wavrec: tests/test_wavrec.c src/wavrec.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_wavrec.c src/wavrec.c -lpthread -lm
 
 build/test_aclock: tests/test_aclock.c src/aclock.c $(HDR)
 	@mkdir -p build
@@ -116,13 +126,13 @@ build/test_tune: tests/test_tune.c src/tune.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tune.c src/tune.c
 
 # every module on its own, as an app compiles it
-check:
-	@for f in $(SRC); do $(HOST_CC) -std=gnu11 $(WARN) -Werror -I$(SDL_INC) -fsyntax-only $$f || exit 1; done; echo "host: ok"
+check: $(MBED_SRC)
+	@for f in $(SRC); do $(HOST_CC) -std=gnu11 $(WARN) -Werror -I$(SDL_INC) $(MBED_INC) -fsyntax-only $$f || exit 1; done; echo "host: ok"
 	@$(MAKE) -s cross
 	@$(MAKE) -s tools
-cross:
+cross: $(MBED_SRC)
 	@mkdir -p build/aarch64
-	@for f in $(SRC); do $(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -I$(SDL_INC) \
+	@for f in $(SRC); do $(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -I$(SDL_INC) $(MBED_INC) \
 		-c -o build/aarch64/$$(basename $$f .c).o $$f || exit 1; done; echo "aarch64 (glibc 2.28): ok"
 
 tools: build/aarch64/blink-test build/aarch64/probe-iso build/aarch64/brickio-probe
