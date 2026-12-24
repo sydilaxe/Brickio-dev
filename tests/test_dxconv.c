@@ -40,6 +40,22 @@ int main(void)
         }
         CHECK(worst < 0.001f && out[0] == in[0] && fabsf(out[192] - in[190]) < 1e-6f, "a period a frame longer: %g off", worst);
     }
+    { /* an app that starts late, as Columbia Street did on a Brick Pro (late.txt, 24 ms of input waiting): the hold and
+       * the input after each read. None of it is the interface's doing: at no point is the output taken for drained,
+       * and nothing is stretched once it has caught up */
+        static const int LEFT[] = {-960, -960, -864, -768, -672, -576, -480, -384, -288, -192, -96, 0, 96, 192, 192, 192, 192, 192, 192, 192, 192, 192, 192, 192},
+                         IN[] = {1152, 1056, 1008, 912, 816, 720, 624, 528, 432, 336, 240, 192, 144, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112};
+        int drained = 0;
+        frames = 96, hold_reset();
+        for (int i = 0; i < 24; i++) drained += hold_watch(LEFT[i], IN[i] - 96) <= 0;
+        CHECK(!drained && !topping, "a late start isn't drift (%d periods taken for it, stretching %d)", drained, topping);
+        /* and the drift itself, on a hold that was even, 16 frames always waiting: seen */
+        for (int l = 192; l >= 20; l -= 4) hold_watch(l, 16);
+        CHECK(topping, "a hold going down is seen before it's gone");
+        CHECK(hold_watch(-2, 16) <= 0, "...and gone all at once");
+        for (int l = 20; l <= 60; l++) hold_watch(l, 16);
+        CHECK(!topping, "...and stops being stretched once it's back");
+    }
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
