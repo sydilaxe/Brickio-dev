@@ -1,0 +1,28 @@
+# The audio pop-up's CLOCK, USB MIDI and IPAD USB rows, for players
+
+The text between the two marks is in every app's README (and so in the manuals made from them), word for word.
+Change it here: `tools/brickio-sync.sh` puts it into an app's README, between the same two marks, along with the
+code. How the rows work is in [integrating.md](integrating.md) and [ipad.md](ipad.md).
+
+<!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
+**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+
+- **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
+  (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
+  device at the other end of the optical cable must be on and sending.
+- **USB MIDI**, when the output is an interface with MIDI of its own: OFF leaves that interface's MIDI alone, notes and
+  clock both ways. It is for one whose MIDI makes the sound stall, such as the bluebox. Other MIDI devices keep working.
+- **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
+  - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
+    app plays on through its own output too.
+  - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
+    output.
+  - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
+  - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
+    starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
+    this is OFF again.
+  - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+
+CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
+`midi@<vendor:product>=off`.
+<!-- end brickio popup-rows -->

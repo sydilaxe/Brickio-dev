@@ -297,6 +297,10 @@ SAMPLE makes the iPad the app's input. MIDI goes both ways in either, through th
 opens by itself. Nothing for the app to call: the clock link is lent to the iPad and given back, and ua_stop turns
 it off (without setting the link up again: the app is closing). Not kept between runs.
 
+**In the app's README**, put the two `brickio popup-rows` marks of [popup-rows.md](popup-rows.md) where the pop-up is
+described: `tools/brickio-sync.sh` fills in the words for players about CLOCK, USB MIDI and IPAD USB between them, so
+every app says the same.
+
 ## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
 `uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way
