@@ -45,19 +45,28 @@ void undo_note(const void *b, const void *a, int key, int tag, uint32_t ms)
         return;
     }
     if (key && key == open_key && ms - open_ms < 600 && at == count && at > 0) {
-        if (!memcmp(before(at - 1), a, size)) { /* back where it began */
-            at = --count, open_key = 0;
-            return;
+        /* on with the same change: the words this step changed. One that moved by itself since the last step (a tempo
+         * that's followed) is no part of it */
+        char *was = before(at - 1), *is = after(at - 1);
+        for (size_t k = 0; k < size; k += 4) {
+            const char *bk = (const char *)b + k, *ak = (const char *)a + k;
+            if (!memcmp(bk, ak, 4))
+                continue;
+            if (!memcmp(was + k, is + k, 4))
+                memcpy(was + k, bk, 4); /* the first time in this change */
+            memcpy(is + k, ak, 4);
         }
+        open_ms = ms;
+        if (!memcmp(was, is, size)) /* back where it began */
+            at = --count, open_key = 0;
+        return;
     }
-    else {
-        count = at; /* what was taken back is gone now */
-        if (count == depth)
-            first = slot(1), count--;
-        memcpy(before(count), b, size);
-        tags[slot(count)] = tag;
-        at = ++count;
-    }
+    count = at; /* what was taken back is gone now */
+    if (count == depth)
+        first = slot(1), count--;
+    memcpy(before(count), b, size);
+    tags[slot(count)] = tag;
+    at = ++count;
     memcpy(after(at - 1), a, size);
     open_key = key, open_ms = ms;
 }

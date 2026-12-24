@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.2
+
+**Taking it into an app:** nothing to change. `undo.c` is new: compile it to use it; it isn't in `brickio.h`. An app that records with `wavrec.c` gets the same files as before unless it calls `wr_tracks`.
+
+- **Undo and redo** (`undo.c/h`, new), from TrimFX, with what HI5's had: the app gives its state before and after each press; a control turned is one change, and each change can carry the page it was made on. Coming from TrimFX's: `undo_note` takes a tag, and `undo_step` gives -1, not 0, when there is nothing.
+- **Undo leaves a followed tempo alone in the middle of a turn too.** In TrimFX's and HI5's own copies, turning a control while the tempo moved by itself made the tempo part of the change, so undoing it put the old tempo back. Now only what the hand changed is kept, at every step of the turn.
+- **The recorder can keep an app's lanes** (`wavrec.h`: `wr_tracks`, `wr_push_tracks`): up to 8, each a mono file beside the mix (`APP_001_KICK.wav`), begun on the same frame and as long, so they line up in a DAW.
+
 ## 0.9.1
 
 **Taking it into an app:** nothing has to change. New and optional: `UaConfig.brick_name`, `SyncClock.stay_stopped` / `lock` / `unlock`, `McioConfig.own`. Structs filled in by field name are unaffected.
