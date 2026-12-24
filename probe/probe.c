@@ -116,7 +116,7 @@ static int cli(PrOptions *o, int inventory_only, int forget, int apply)
     if (apply) {
         char note[600];
         int k = pr_apply(e, APPDIRS, 3, note, sizeof note);
-        printf("Applied to %d app%s%s%s\n", k, k == 1 ? "" : "s", k ? ": " : "", note);
+        printf("Applied to %d app%s%s%s\n", k, k == 1 ? "" : "s", *note ? ": " : "", note);
     }
     pr_free_engine(e);
     return 0;

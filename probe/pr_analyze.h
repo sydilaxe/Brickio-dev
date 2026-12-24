@@ -329,3 +329,6 @@ int pr_froze_driver(char keys[][160], int n, const char *card, int driver);
  * said) for it alone */
 size_t pr_apply_settings(const char *text, const char *card, const char *key, int frames, int periods, int driver, int usbcfg, char *out,
                          size_t n);
+/* the same on an app's audio.txt, saved whole or not at all: 1 saved, 0 there is none, -1 not saved (errno), the file as
+ * it was */
+int pr_apply_file(const char *path, const char *card, const char *key, int frames, int periods, int driver, int usbcfg);

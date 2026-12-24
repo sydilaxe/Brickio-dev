@@ -2,8 +2,10 @@
 /* The probe's own reasoning: see pr_analyze.h */
 #define _GNU_SOURCE
 #include "pr_analyze.h"
+#include "../src/safefile.h"
 #include "../src/uadev.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -577,6 +579,23 @@ size_t pr_apply_settings(const char *text, const char *card, const char *key, in
     if (usbcfg > 0) PUT("usbconfig@%s=%d\n", key, usbcfg);
 #undef PUT
     return w;
+}
+
+int pr_apply_file(const char *path, const char *card, const char *key, int frames, int periods, int driver, int usbcfg)
+{
+    static char in[16384], out[2 * sizeof in];
+    FILE *f = fopen(path, "r");
+    if (!f) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    errno = 0;
+    size_t n = fread(in, 1, sizeof in, f);
+    int e = ferror(f) ? errno ? errno : EIO : n == sizeof in ? EFBIG : 0; /* (part of it must not replace all of it) */
+    fclose(f);
+    if (e) return errno = e, -1;
+    in[n] = 0;
+    pr_apply_settings(in, card, key, frames, periods, driver, usbcfg, out, sizeof out);
+    SafeFile sf;
+    if ((f = safe_open(&sf, path))) fputs(out, f);
+    return safe_close(&sf, 1) ? 1 : -1;
 }
 
 /* ---------------------------------------------------------------- usbmon */

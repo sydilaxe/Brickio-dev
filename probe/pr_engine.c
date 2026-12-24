@@ -2035,7 +2035,13 @@ static void write_report(PrEngine *e)
      * <card>-fwsum-<date>.csv), and a CSV of the runs beside it */
     snprintf(e->report, sizeof e->report, "%s/%s-%s%s.txt", rd, c->id, e->o.firmware ? "fw-" : e->o.bbtune ? "tune-" : "", day);
     FILE *f = fopen(e->report, "w");
-    if (f) fwrite(b.s, 1, b.n, f), fclose(f);
+    int bad = !f;
+    if (f) bad = fwrite(b.s, 1, b.n, f) != b.n, bad |= fclose(f) != 0;
+    if (bad) { /* (a full card: said, not a path to half a report or none) */
+        const char *why = strerror(errno);
+        pr_printf(s, "THE REPORT COULDN'T BE SAVED (%s).\n", why);
+        snprintf(e->report, sizeof e->report, "not saved: %s", why);
+    }
     char csv[600];
     snprintf(csv, sizeof csv, "%s/%s-%s%s.csv", rd, c->id, e->o.firmware ? "fw-" : e->o.bbtune ? "tune-" : "", day);
     if ((f = fopen(csv, "w"))) {
@@ -2142,31 +2148,30 @@ int pr_apply(const PrEngine *e, const char *const *dirs, int ndirs, char *note, 
     int dsel = ran[0] && ran[1] ? drv : -1;
     if (pr_froze_driver((char (*)[160])e->unf, e->nunf, id, 1)) dsel = 0;
     size_t w = 0;
+    char bad[300] = "", why[64] = ""; /* the apps it couldn't be saved for */
     for (int i = 0; i < ndirs; i++) {
         DIR *d = opendir(dirs[i]);
         struct dirent *de;
         while (d && (de = readdir(d))) {
             if (de->d_name[0] == '.') continue;
-            char p[700], tmp[720];
+            char p[700];
             snprintf(p, sizeof p, "%s/%s/audio.txt", dirs[i], de->d_name);
-            static char in[16384], out[16384];
-            if (read_text(p, in, sizeof in) < 0) continue;
-            pr_apply_settings(in, id, key, fr, per, dsel, ucfg, out, sizeof out);
-            snprintf(tmp, sizeof tmp, "%s.tmp", p);
-            FILE *f = fopen(tmp, "w");
-            if (!f) continue;
-            fputs(out, f);
-            fclose(f);
-            if (rename(tmp, p) == 0) {
-                changed++;
-                if (w < (size_t)n) {
-                    int k = snprintf(note + w, (size_t)n - w, "%s%s", w ? ", " : "", de->d_name);
-                    if (k > 0) w += (size_t)k;
-                }
+            int r = pr_apply_file(p, id, key, fr, per, dsel, ucfg);
+            if (r < 0) {
+                snprintf(why, sizeof why, "%s", strerror(errno));
+                size_t l = strlen(bad);
+                snprintf(bad + l, sizeof bad - l, "%s%.40s", l ? ", " : "", de->d_name);
+            }
+            if (r <= 0) continue;
+            changed++;
+            if (w < (size_t)n) {
+                int k = snprintf(note + w, (size_t)n - w, "%s%s", w ? ", " : "", de->d_name);
+                if (k > 0) w += (size_t)k;
             }
         }
         if (d) closedir(d);
     }
+    if (*bad && w < (size_t)n) snprintf(note + w, (size_t)n - w, "%sNOT SAVED (%s), its settings as they were: %s", w ? ". " : "", why, bad);
     return changed;
 }
 

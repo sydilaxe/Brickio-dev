@@ -113,7 +113,7 @@ build/test_namepop: tests/test_namepop.c src/namepop.c $(HDR)
 build/test_samplefs: tests/test_samplefs.c src/samplefs.c src/namepop.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_samplefs.c src/samplefs.c src/namepop.c
-build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h src/uadev.h
+build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h src/uadev.h src/safefile.h
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_probe.c probe/pr_analyze.c -lm
 build/test_plat: tests/test_plat.c $(HDR)

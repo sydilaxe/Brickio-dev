@@ -126,6 +126,11 @@ then full mode. If that doesn't help, send the report.
 **"No app's audio.txt found to write to".** Open an app with the interface plugged in, choose a buffer in its audio
 pop-up, quit it, and run the Probe again.
 
+**"NOT SAVED (...), its settings as they were".** The apps named there couldn't be changed and keep the settings they had.
+"No space left on device" means the SD card is full: free some space and press **A** again.
+
+**"THE REPORT COULDN'T BE SAVED".** The SD card is full or failing. The result on the screen is still right.
+
 **The apps still crackle on the BEST setting.** An app has more to do than the Probe. Use the SAFER setting.
 
 <a id="if-the-brick-freezes"></a>
