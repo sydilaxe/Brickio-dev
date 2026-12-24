@@ -1,5 +1,11 @@
 # Changes
 
+## Next
+
+**Taking it into an app:** nothing to change.
+
+- **A guide to the Probe for players** (`docs/probe.md`, new): installing it, running a test, reading and using the result, every setting, and what to do when the Brick freezes. `make probe-guide` makes it a PDF, attached to each release as `BrickIO-Probe-guide.pdf`; `make check` fails when a setting on the Probe's screen isn't explained in it.
+
 ## 0.8.0
 
 **Taking it into an app:** nothing to change. `appupdate.c`, `https.c` and `wavrec.c` are new: compile them to use them (`https.c` needs Mbed TLS, `tools/app/mbedtls.mk`). They aren't in `brickio.h`.

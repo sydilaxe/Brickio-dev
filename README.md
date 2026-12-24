@@ -145,6 +145,8 @@ the port's limit), with MIDI both ways beside it. Works on a Brick Pro with an i
 
 ## BrickIO Probe: testing an interface
 
+**For players: [the Probe's guide](docs/probe.md)**, also a PDF in each release after 0.8.0. What follows is how it works.
+
 `probe/` is an app for MustardOS (`BrickIO-Probe.muxapp`, in each release) and NextUI
 (`BrickIO-Probe-nextui.zip`: unzip it at the card's root for `Tools/tg5040/BrickIO Probe.pak`) that tests the USB audio interface
 plugged in and finds the settings that run it best with brickio's apps. It runs the same audio path the apps

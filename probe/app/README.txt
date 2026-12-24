@@ -4,6 +4,8 @@ BrickIO Probe
 Tests the USB audio interface plugged into the Brick and finds the settings that run it best with
 the BrickIO apps (Conduit, HI5, Columbia Street, RadioScan...): the lowest latency that runs clean.
 
+A guide with pictures: https://github.com/sydilaxe/Brickio-dev/blob/main/docs/probe.md
+
 Before you start
   - Turn speakers and headphones down: test clicks are sent to outputs 1-2.
   - For measured latency, connect a cable from output 1 back to input 1 (otherwise it's estimated).

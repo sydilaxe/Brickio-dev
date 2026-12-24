@@ -4,6 +4,7 @@
 #   make tools    the device tools for the Brick (build/aarch64): blink-test, probe-iso, brickio-probe
 #   make probe    BrickIO Probe for the host (build/brickio-probe), a smoke run on ALSA's null device
 #   make app      BrickIO Probe as a MustardOS app (build/BrickIO-Probe.muxapp)
+#   make probe-guide  the Probe's guide for players as a PDF (docs/probe.md -> build/BrickIO-Probe-guide.pdf)
 #   make app-nextui  BrickIO Probe as a NextUI pak (build/BrickIO-Probe-nextui.zip: unzip at the card's root)
 #   make version
 # zig: ZIG=/path/to/zig, or `pip install ziglang==0.14.1` (used as `python3 -m ziglang`)
@@ -20,7 +21,7 @@ TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
 
-.PHONY: test check cross tools version probe app app-nextui ipad-sd
+.PHONY: test check cross tools version probe probe-guide app app-nextui ipad-sd
 test: $(addprefix build/,$(TESTS)) build/test_appupdate
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
 	@echo "== test_appupdate"; sh tests/test_appupdate.sh
@@ -130,6 +131,7 @@ check: $(MBED_SRC)
 	@for f in $(SRC); do $(HOST_CC) -std=gnu11 $(WARN) -Werror -I$(SDL_INC) $(MBED_INC) -fsyntax-only $$f || exit 1; done; echo "host: ok"
 	@$(MAKE) -s cross
 	@$(MAKE) -s tools
+	@python3 tools/probe_guide.py --check
 cross: $(MBED_SRC)
 	@mkdir -p build/aarch64
 	@for f in $(SRC); do $(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror -I$(SDL_INC) $(MBED_INC) \
@@ -152,6 +154,8 @@ probe: build/brickio-probe
 	@ls build/probe-smoke/reports/*-fwsum-*.csv >/dev/null && grep -q 'The firmware test of "test"' build/probe-smoke/fw.txt && echo "probe firmware test: ok"
 	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --bluebox-tune --dir build/probe-smoke > build/probe-smoke/tune.txt
 	@grep -q 'The bluebox tuning test of "test"' build/probe-smoke/tune.txt && ls build/probe-smoke/reports/*-tune-*.txt >/dev/null && echo "probe bluebox tuning test: ok"
+probe-guide:
+	python3 tools/probe_guide.py --out build/BrickIO-Probe-guide.pdf
 app: build/aarch64/brickio-probe
 	@rm -rf "build/app" && mkdir -p "build/app/BrickIO-Probe"
 	cp build/aarch64/brickio-probe probe/app/mux_launch.sh probe/app/README.txt "build/app/BrickIO-Probe/"
