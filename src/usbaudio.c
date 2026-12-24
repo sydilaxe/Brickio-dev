@@ -111,6 +111,7 @@ static Uint32 dx_held_at; /* when to log what DUPLEX really holds (0: done) */
 /* the system around the audio (rtsys.h), each off by a setting: <app>_MLOCK=0 (2: new mappings too),
  * <app>_NOIDLE=0, <app>_USBPM=0, <app>_IRQ=0; and the direct path's <app>_RESAMPLE=0, <app>_NATIVE=1 */
 static int mlock_mode = 1, noidle_on = 1, usbpm_on = 1, irq_on = 1, resample_on = 1, native_want;
+static int late_on;     /* <app>_LATELOG=1: late.txt beside audio.txt, where each late moment came from (dxlog.h) */
 static int ride_on = 1; /* <app>_RIDE=0: an output that runs dry stops and restarts, as before 0.9.3 */
 static unsigned dx_seen_rides;
 static int noidle_fd = -1;
@@ -800,7 +801,9 @@ static void dx_period(const float *cap, float *play, int frames, void *ud)
         }
         bt_update(&btime, woke, frames, RATE);
         memset(mc_out, 0, sizeof(float) * (size_t)frames * (size_t)och);
+        dx_mark("input");
         cfg.process_mc(cap, ich, mc_out, och, frames, on, cfg.ud);
+        dx_mark("app's end");
         lt_mc(cap, ich, mc_out, och, frames);
         brick_out(mc_out, och, frames); /* (first: out_mc may close mc_out up) */
         out_mc(mc_out, och, play, hch, frames, woke);
@@ -819,7 +822,9 @@ static void dx_period(const float *cap, float *play, int frames, void *ud)
     int on = ui_in(in, frames, woke, ch > 0), two = 2; /* (SAMPLE: the iPad's, in place of the interface's) */
     on = brick_in(in, &two, frames, on);
     bt_update(&btime, woke, frames, RATE);
+    dx_mark("input");
     cfg.process(in, out, frames, on, cfg.ud);
+    dx_mark("app's end");
     lt_step(in, out, frames);
     int och = atomic_load_explicit(&out_ch, memory_order_relaxed);
     memset(play, 0, sizeof(float) * (size_t)frames * (size_t)och);
@@ -1304,6 +1309,12 @@ static int start_duplex(const char *o, const char *i)
     DxConfig c = {.card = id, .ch_in = chi, .ch_out = cho, .frames = buffer, .periods = per, .rate = rate_hz,
                   .on_thread = dx_thread, .period = dx_period, .ud = NULL, .log = lg, .resample = resample_on, .native = native_want,
                   .dev_out = pcm_o, .dev_in = pcm_i, .stop_dry = !ride_on};
+    char late[256];
+    if (late_on) {
+        const char *set = cfg.settings ? cfg.settings : "", *sl = strrchr(set, '/');
+        snprintf(late, sizeof late, "%.*slate.txt", sl ? (int)(sl + 1 - set) : 0, set);
+        c.late_log = late;
+    }
     if (dx_start(&c, err, sizeof err) < 0) {
         lg("AUDIO", "DUPLEX not possible on %s (%s): two streams instead", id, err);
         snprintf(duplex_failed, sizeof duplex_failed, "%s", id);
@@ -1606,6 +1617,8 @@ void ua_start(const UaConfig *c)
     }
     e = app_env(cfg.app, "RIDE");
     ride_on = !(e && *e == '0');
+    e = app_env(cfg.app, "LATELOG");
+    late_on = e && *e == '1';
     e = app_env(cfg.app, "NATIVE");
     native_want = !(e && *e == '0'); /* on: no plug layer; plughw whenever the interface won't */
     if (*mem_note) lg("AUDIO", "%s (%s_MLOCK=0 turns this off)", mem_note, cfg.app);

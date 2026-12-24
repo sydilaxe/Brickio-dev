@@ -2,11 +2,12 @@
 
 ## 0.9.3
 
-**Taking it into an app:** nothing to change, but take the driver module with it (the sync does). New and optional: `DxConfig.stop_dry`, `dx_rides`, `dx_rides_out`.
+**Taking it into an app:** nothing to change, but take the driver module with it (the sync does). New and optional: `DxConfig.stop_dry`, `DxConfig.late_log`, `dx_rides`, `dx_rides_out`, `dx_mark`, `dx_waited`.
 
 - **An app a few milliseconds late no longer costs 55 to 80 ms of sound** (`duplex.c`). When the output ran dry, ALSA stopped it and brickio stopped and started both directions, and starting a USB interface's streams takes tens of ms. Now the output runs on in silence, the app catches up, and the gap is about as long as the app was late, with the latency as it was. It's still counted as a dropout, and the log says how late the app was. An app that hasn't caught up in a quarter of a second gets the restart as before. This is for any USB interface on DUPLEX, on either driver; not where ALSA converts the rate. `<APP>_RIDE=0` turns it off.
 - **The newer driver plays along** (`kmod/snd-usb-audio-bk`, `ride_out`): it stopped the stream itself when it ran dry, and left its low-latency playback for a program that asked it not to. An older module still loaded is seen, and the restart kept, until the Brick restarts.
 - **A USB transfer that never comes back no longer freezes the app as it closes or changes buffer** (`stuck_urbs`). 0.7.5 stopped waiting for it in one place, but setting the interface up again waited in the kernel all the same. The interface needs a restart of the Brick after it. The cause of the lost transfer isn't known.
+- **A record of where a late moment came from** (`dxlog.h`, with `<APP>_LATELOG=1`; off otherwise): `late.txt` says for each whether the input came late, the audio thread was woken late, the app's work took too long, or it was held up, and gives the periods around it, whether the audio's core and the USB interrupt's were awake, and the newer driver's transfers. The audio thread only takes a few clock readings a period; another thread writes the file. An app can name its steps (`dx_mark`) and a lock it waited for (`dx_waited`). `tests/test_dxlog.c` checks each cause it can bring about on the stand-in for ALSA.
 - The input's buffer is 16 periods, not 8, so it doesn't overrun first (no more latency: each period is read as it comes).
 - Tests: `test_dxride` (an app 8 ms late, on a stand-in for ALSA with a clock: 6 ms of silence, where a restart gives 60) and `test_bkride`. Both drivers were run in an emulated 4.9 kernel with a USB playback device: no restart with the app up to 22 ms late. **Not run on a Brick yet**; the emulated device has no input, and the lost transfer couldn't be made to happen there.
 

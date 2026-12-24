@@ -15,6 +15,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "dxlog.h"
+
 /* the input's buffer, in periods: how long the app can be late before the input overruns (21 ms at 64 frames) */
 #define IN_PERIODS 16
 
@@ -392,10 +394,12 @@ static int ride_out(void)
     const sframes pa = A.avail(play);
     if (pa < 0) return (int)pa;
     const sframes behind = pa - (sframes)out_size;
+    dl_left(-behind);
     if (behind <= 0) { late = 0; return 0; }
     if (!late) {
         late = 1, late_at = mono_ms();
         atomic_fetch_add(&xruns, 1), atomic_fetch_add(&rides, 1);
+        dl_moment(0);
     }
     if ((unsigned)behind > atomic_load_explicit(&ride_worst, memory_order_relaxed)) atomic_store(&ride_worst, (unsigned)behind);
     if (mono_ms() - late_at > 250) return -EPIPE;
@@ -416,19 +420,24 @@ static void *loop(void *arg)
             e = prime();
             if (e == -EINTR || e == -EAGAIN) prime_on = 1; /* again, unless stopping */
         }
+        dl_wait();
         /* a whole period in (playback only: none; the output's own pace times the loop) */
         const size_t in_fb = (size_t)cfg.ch_in * (size_t)bytes_of(fmt_in), out_fb = (size_t)cfg.ch_out * (size_t)bytes_of(fmt_out);
         while (!e && cap && got < frames) {
             if ((e = ready(cap)) < 0) break;
+            if (!got) dl_woke(dl.on ? A.avail(cap) : 0);
             void *at = native_on ? (void *)((uint8_t *)craw + (size_t)got * in_fb) : (void *)(cbuf + (size_t)got * (size_t)cfg.ch_in);
             sframes r = A.readi(cap, at, (uframes)(frames - got));
             if (r < 0) { e = (int)r; break; }
             got += (int)r;
         }
         if (!e) {
+            if (!cap) dl_woke(frames);
+            dl_work();
             if (native_on && cap) to_float(craw, fmt_in, cbuf, (size_t)frames * (size_t)cfg.ch_in);
             cfg.period(cbuf, pbuf, frames, cfg.ud);
             if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
+            dl_worked();
             int put = 0;
             if (ride && (e = ride_out()) > 0) e = 0, put = frames;
             while (!e && put < frames) {
@@ -442,11 +451,13 @@ static void *loop(void *arg)
         if (e == -EINTR || e == -EAGAIN) continue;
         if (e) {
             if (gone(e) || !atomic_load(&run)) break;
+            dl_moment(1), dl_broke();
             if (!late) atomic_fetch_add(&xruns, 1); /* -EPIPE / -ESTRPIPE: a period missed */
             late = 0;
             if (restart() < 0) break;
             continue;
         }
+        dl_wrote();
         atomic_fetch_add_explicit(&done, 1, memory_order_relaxed);
         if ((n++ & 63) == 0) { /* now and then: what each direction holds, averaged (USB's packets move each
                                 * reading by up to a millisecond; the latency it gives shouldn't move with them) */
@@ -642,11 +653,18 @@ int dx_start(const DxConfig *c, char *err, int n)
     }
     if (!ok) { snprintf(err, (size_t)n, "%s", *why ? why : "no such way"); return -1; }
     if (*why && cfg.log) cfg.log("AUDIO", "DUPLEX: before this way, %s", why);
+    if (cfg.late_log && *cfg.late_log) {
+        char what[260];
+        snprintf(what, sizeof what, "%s, %d queued out, %s", devname, periods, ride ? "a late moment ridden out" : "a late moment restarts both");
+        if (dl_begin(cfg.late_log, c->card, what, frames, (int)rate) == 0) { if (cfg.log) cfg.log("AUDIO", "late moments: written to %s", cfg.late_log); }
+        else if (cfg.log) cfg.log("AUDIO", "late moments: couldn't write %s", cfg.late_log);
+    }
     atomic_store(&run, 1), atomic_store(&alive, 1);
     if (pthread_create(&thr, NULL, loop, NULL) == 0) thr_on = 1;
     else {
         atomic_store(&run, 0), atomic_store(&alive, 0);
         snprintf(err, (size_t)n, "no thread");
+        dl_end(NULL, 0);
         close_all();
         return -1;
     }
@@ -674,8 +692,14 @@ void dx_stop(void)
     atomic_store(&run, 0);
     if (thr_on) pthread_join(thr, NULL), thr_on = 0;
     atomic_store(&alive, 0);
+    char sum[200];
+    dl_end(sum, sizeof sum);
+    if (*sum && cfg.log) cfg.log("AUDIO", "late moments: %s", sum);
     close_all();
 }
+
+void dx_mark(const char *step) { dl_step(step); }
+void dx_waited(int tid, const void *at) { dl_holder(tid, at); }
 
 int dx_alive(void) { return atomic_load(&alive); }
 int dx_native(void) { return native_on; }

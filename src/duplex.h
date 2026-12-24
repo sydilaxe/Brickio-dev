@@ -38,6 +38,7 @@ typedef struct {
     int dev_out, dev_in; /* the PCM device each way (an interface with its inputs on a second one: DEV=1) */
     /* new in brickio 0.9.3, last as well (0 keeps the default) */
     int stop_dry;      /* 1: an output that runs dry is stopped, and both streams restarted, as before 0.9.3 */
+    const char *late_log; /* a file for a record of each late moment and where it came from (dxlog.h); NULL none */
 } DxConfig;
 
 /* the ways of running both directions, for DxConfig.way */
@@ -58,6 +59,10 @@ unsigned dx_xruns(void);      /* periods missed since dx_start */
 int dx_rides_out(void);       /* a late moment is ridden out, not a restart (what the interface's driver allows) */
 unsigned dx_rides(unsigned *worst); /* how many were (in dx_xruns too); *worst: the most the app was behind, in frames */
 unsigned dx_periods_done(void);
+/* for late_log, from inside period() (they do nothing without it): a step of the app's work has ended (its name, a
+ * string that stays), and a lock was found taken: by which thread, and where in the program (NULL not known) */
+void dx_mark(const char *step);
+void dx_waited(int tid, const void *at);
 /* what each direction holds now, in frames, the driver's own queue included (snd_pcm_delay, sampled
  * every 64 periods): out, from a frame written to it being heard; in, frames come in but not yet
  * read. 0 until known. Their sum plus a period is the round trip, the interface's converters apart */

@@ -3,7 +3,7 @@
  * the kernel's ALSA core does with them: the pointers run with the clock, a stream past its stop threshold is
  * stopped with the one it's linked to (-EPIPE until it's prepared), silence filled in behind what's played. It
  * takes 50 ms to start its streams, about what a restart costs on a bluebox; the output's samples, as heard, go to fake_heard. Only
- * what duplex.c calls. */
+ * what duplex.c calls. fake_slip_ms holds the input up, for test_dxlog. */
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -33,6 +33,7 @@ int fake_starts;                 /* how many times the output was started */
 float fake_heard[HEARD];         /* the first channel, from the first start, gaps as silence */
 long fake_heard_n;
 static double heard_t0;
+volatile int fake_slip_ms;      /* set: the input stops for that long, once, then goes on */
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 #define START_S 0.05
@@ -44,9 +45,10 @@ static void stop_one(Pcm *p) { if (p && p->running) p->running = 0, p->xrun = 1;
 static void run_one(Pcm *p)
 {
     if (!p->running) return;
+    if (p->cap && fake_slip_ms) p->t0 += fake_slip_ms / 1000.0, fake_slip_ms = 0;
     double el = now() - p->t0;
     long hw = el <= 0 ? 0 : (long)(el * RATE);
-    if (p->cap) p->hw = hw;
+    if (p->cap) p->hw = hw > p->hw ? hw : p->hw;
     else {
         for (; p->hw < hw; p->hw++) {
             unsigned char *f = p->ring + (size_t)(p->hw % (long)p->buffer) * (size_t)(p->ch * p->bytes);
