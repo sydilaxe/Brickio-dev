@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.8.1** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.0** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -29,7 +29,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `aclock.c/h` | The audio clock: where the music is at the speaker, at any moment | HI5, Jaffedrone, Columbia Street, RadioScan (identical) |
 | `perflog.c/h` | The performance log: SYS, STAT, PROC, JUMP, HINT, END, with the false-dropout fix | the apps, fixed in TrimFX |
 | `uaclock.h` | **An interface's clock source**, header only: the clock selector a USB Audio 2.0 interface with more than one clock has (the MCHStreamer: its own, or its ADAT input's), read and set through ALSA's controls, and whether the source in use is locked. `usbaudio.c` sets the one chosen for the interface before opening it, and the pop-up's CLOCK row chooses | new in 0.7.2 |
-| `uaipad.h` | **An iPad on the bottom port**, header only: the audio pop-up's IPAD USB row. RECORD sends a copy of the app's output to the iPad, SAMPLE makes the iPad the app's input, MIDI both ways in either; the gadget modules load from the app's folder ([docs/ipad.md](docs/ipad.md)) | new in 0.7.5 |
+| `uaipad.h` | **An iPad on the bottom port**, header only: the audio pop-up's IPAD USB row. RECORD sends a copy of the app's output to the iPad, SAMPLE makes the iPad the app's input (either one stereo, or 4 or 8 channels), MIDI both ways in either; the gadget modules load from the app's folder ([docs/ipad.md](docs/ipad.md)) | new in 0.7.5 |
 | `uadev.h` | **What an interface offers**, header only: every setting of every stream (format, channels and rates together, each PCM device), its USB identity (`0926:0206`, what `audio.txt` keys its settings by), its USB configurations and the channels each offers. So `usbaudio.c` opens the most channels the rate allows on an interface it has never seen, can run the interface's own rate, and can move one to a configuration with more channels | new in 0.7 |
 | `pwfree.h` | **PipeWire letting go of an interface**, header only: MustardOS's PipeWire can keep a USB interface open as the system's sound (a MixPre-6 II), and the direct path then can't open it. `usbaudio.c` asks it to let go (`wpctl`: the device's profile off) before opening, and gives it back when the app ends, after a crash too (a giver process) and after a freeze (`pipewire-off.txt`, at the next start). `<APP>_PIPEWIRE=keep` leaves it to PipeWire | new in 0.7 |
 | `blocktime.h` | The time each audio block stands for, header only: with `ua_block_time` and `midi_poll_block`, every MIDI note on its own frame, a fixed time after it was played | new in 0.6 |

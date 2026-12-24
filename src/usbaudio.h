@@ -161,6 +161,7 @@ typedef struct {
     /* new in brickio 0.7 */
     int multichannel;                 /* process_mc: every channel goes to the app (in_ch / out_ch) */
     char key_out[24];                 /* the output interface's identity in audio.txt ("0926:0206") */
+    int out_dev_ch;                   /* the output interface's own channels (out_ch: with the iPad's, RECORD 4 / 8 CH) */
 } UaStatus;
 void ua_status(UaStatus *s);
 
@@ -202,3 +203,11 @@ void ua_set_ipad(int mode);
 void ua_cycle_ipad(int dir);
 /* 2 the iPad has the port, 1 the port is waiting for it, 0 off */
 int ua_ipad_port(void);
+/* new in 0.9.0: 2 (stereo, as before), 4 or 8 channels to or from the iPad, for an app with process_mc. SAMPLE: they're
+ * its inputs 1-4 or 1-8, in place of the interface's; the interface's channels past them stay. RECORD: the iPad gets
+ * its outputs 1-4 or 1-8, which the app makes even for an interface with fewer (that plays its own first ones).
+ * UaStatus.in_ch and out_ch count them. 24-bit up to 4 at 48 kHz, 16-bit for 8; no more than 4 at 88.2 and 96 kHz. The
+ * pop-up's row steps through them. ua_ipad_channels: what the port has now (2 when it's off). Setting them while the
+ * iPad is on sets the port up anew */
+int ua_ipad_channels(void);
+void ua_set_ipad_channels(int ch);

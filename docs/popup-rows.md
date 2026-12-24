@@ -15,8 +15,14 @@ code. How the rows work is in [integrating.md](integrating.md) and [ipad.md](ipa
 - **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
   - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
     app plays on through its own output too.
+  - **RECORD 4 CH** and **RECORD 8 CH**, in the apps with a ROUTING page: the iPad records outputs 1-4 or 1-8, each on
+    its own, as ROUTING sends them, even with a stereo interface. That one plays outputs 1-2 only: a part sent to 3-4
+    is heard there only if ROUTING keeps it in the mix.
   - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
     output.
+  - **SAMPLE 4 CH** and **SAMPLE 8 CH**, in the apps with a ROUTING page: the iPad's channels are inputs 1-4 or 1-8,
+    each one for ROUTING to pick, in place of the interface's inputs of those numbers. In AUM, send tracks to the
+    Brick's outputs 1-2, 3-4 and so on.
   - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
   - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
     starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until

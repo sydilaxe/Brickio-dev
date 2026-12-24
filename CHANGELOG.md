@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.0
+
+**Taking it into an app:** nothing to change. An app with `process_mc` gets the new steps by itself; `ua_ipad_channels` and `ua_set_ipad_channels` are there for one that draws its own row.
+
+- **4 or 8 channels from or to the iPad.** The pop-up's IPAD USB row has **RECORD 4 CH** and **8 CH**, and **SAMPLE 4 CH** and **8 CH**, in the apps that take every channel. SAMPLE: the iPad's channels are the app's inputs 1-4 or 1-8, so its routing page gives each lane its own. They take the place of the interface's channels of the same numbers; those past them stay. 4 channels are 24-bit; 8 are 16-bit, which is what fits the port's packet at 44.1 and 48 kHz, and at 88.2 and 96 kHz there are 4 at most (16-bit). RECORD: the iPad gets the app's outputs 1-4 or 1-8, which the app makes even when the interface has only 2 (it plays those); so a lane routed only to 3-4 is heard on the iPad and not on a stereo interface, unless the lane is kept in the mix. The modules are the same. **Not run on a Brick with an iPad yet:** the test is in `docs/ipad.md`.
+- **An iPad on SAMPLE but not playing no longer silences the interface's other inputs.** An app that takes every channel was told there was no input at all until the iPad played.
+
 ## 0.8.1
 
 **Taking it into an app:** nothing to change; no code an app compiles is different.
