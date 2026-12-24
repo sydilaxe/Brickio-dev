@@ -299,6 +299,75 @@ static void from_float(const float *src, int fmt, void *dst, size_t n)
     }
 }
 
+/* The output taken faster than the input comes, by an app that is on time: an interface that asks for more than it
+ * sends (the 1010music bluebox: 20 to 100 frames a second more, seconds at a time) takes what the output holds, a
+ * frame here and there, until there is nothing left. Nothing is waiting to be caught up with, so riding it out
+ * left a hole in every period, and a restart only puts back what is taken again. So what the output holds before
+ * each write is watched: its least over 8 periods below a quarter of a period, and every two periods are played one
+ * frame longer (stretch) until it's half a period again, what a start leaves
+ * (prime). The newer driver takes what is written into its own transfers at once, up to all of them (4 to 6 ms at 96
+ * frames), so its buffer is empty before most writes and that is no danger: there it's the time until the sound
+ * ends, transfers included, that is kept above 2.5 ms (and brought to 3.5). Gone all at once, it's put back in one go, in silence: a gap of that length, once.
+ * An app that is late has the input it hasn't read yet to come: that is counted in, so lateness alone adds nothing
+ * (it would be latency, for good). Some is there after most reads anyway, by where the packets fall (a period of 64
+ * from packets of 48: none, 16 or 32), and the output holds that much less then, on time or not: the most there was
+ * over the last 8 periods is left out. A whole period waiting is an app catching up, not the packets' doing.
+ * With an input only: without one, the output's own pace is the loop's */
+#define LEAST_N 8
+static int least_n, spare_n, topping;
+static sframes least, spare, spare_now; /* the hold's least; the input there after a read on time, at most, and this window's */
+static float *sbuf;                   /* a period and a frame */
+static float *last2;                  /* the last two frames before it */
+static int half, longer;              /* the first of two is played, the second to come; this period: the first (1), the second (2) */
+static int queued;                     /* the driver's transfers count as held: the newer one's low-latency playback (queue_counts) */
+static int low, enough;                /* lengthen below the one, until the other */
+static atomic_uint added;             /* frames put in, all told */
+static void hold_reset(void)
+{
+    const int rate = cfg.rate ? (int)cfg.rate : 48000;
+    low = queued ? rate / 400 : frames / 4, enough = queued ? rate * 7 / 2000 : frames / 2;
+    least_n = 0, spare_n = 0, topping = 0, half = 0, spare = 0;
+}
+
+/* the output's hold before this write (left), with the input waiting (more): what the hold comes to, 0 or less when it's
+ * drained. topping is whether to play periods longer */
+static sframes hold_watch(sframes left, sframes more)
+{
+    const sframes held = left, was = spare;
+    if (more < frames) { /* (for the periods after these: a late one isn't measured by itself) */
+        if (!spare_n || more > spare_now) spare_now = more;
+        if (++spare_n >= LEAST_N) spare = spare_now, spare_n = 0;
+    }
+    if (left < 0) least_n = 0;
+    if (more - was >= frames) return left > 0 ? left : 1; /* a period waiting and more: catching up, judged after it */
+    left += more > was ? more - was : 0;
+    if (!least_n || left < least) least = left;
+    if (left < low) topping = 1; /* (at once: it can go in a few periods) */
+    if (held >= 0 && ++least_n >= LEAST_N) {
+        if (least >= enough) topping = 0;
+        least_n = 0;
+    }
+    return left;
+}
+
+/* two periods of n frames as 2n + 1, a little slower all through (a half of a percent at 96: 9 cents), so nothing of
+ * the periods is heard in it: the first (half 0) as n frames, the second (1) as n + 1. On a curve through the
+ * samples; before: the two frames before in, and those after its end carried on in a line */
+static void stretch(const float *in, const float *before, float *out, int n, int ch, int second)
+{
+    for (int j = 0; j < n + second; j++) {
+        const long at = (long)(j + (second ? n : 0)) * 2 * n; /* (in 1 / (2n + 1) of a frame) */
+        const int i = (int)(at / (2 * n + 1)) - (second ? n : 0);
+        const float t = (float)(at % (2 * n + 1)) / (float)(2 * n + 1);
+        for (int k = 0; k < ch; k++) {
+#define AT(x) ((x) < 0 ? before[((x) + 2) * ch + k] : in[(x) * ch + k])
+            const float a = i > -2 ? AT(i - 1) : AT(i), b = AT(i), c = i + 1 < n ? AT(i + 1) : 2.f * b - a, d = i + 2 < n ? AT(i + 2) : 2.f * c - b;
+#undef AT
+            out[j * ch + k] = b + 0.5f * t * (c - a + t * (2.f * a - 5.f * b + 4.f * c - d + t * (3.f * (b - c) + d - a)));
+        }
+    }
+}
+
 /* both from the top: the output's buffer filled with silence, then both started together.
  *
  * With an input, prime() then keeps the output full until the input's first period comes in: a USB
@@ -319,7 +388,7 @@ static int restart(void)
     step = "fill";
     for (int k = 0; k < periods; k++)
         if ((e = (int)A.writei(play, silence, (uframes)frames)) < 0) return e;
-    prime_on = cap != NULL;
+    prime_on = cap != NULL, hold_reset();
     step = "start";
     if (cap && linked) return A.start(cap);
     if ((e = A.start(play)) < 0) return e;
@@ -389,12 +458,27 @@ static int ready(snd_pcm_t *p)
  * the restart after all: a quarter of a second and still behind */
 static int late;
 static uint64_t late_at;
+static sframes held_was; /* what was held before the last write */
+
 static int ride_out(void)
 {
     const sframes pa = A.avail(play);
+    longer = 0;
     if (pa < 0) return (int)pa;
     const sframes behind = pa - (sframes)out_size;
     dl_left(-behind);
+    sframes hold = 1;
+    if (cap) {
+        const sframes ca = A.avail(cap);
+        if (ca < 0) return (int)ca;
+        sframes d = -behind;
+        if (queued && behind <= 0 && A.delay(play, &d) < 0) d = -behind;
+        const int wrong = queued && behind > 0 && ca < frames && held_was >= low; /* (gone, with that much held: it isn't held) */
+        if (wrong) queued = 0, hold_reset();
+        held_was = d;
+        hold = hold_watch(d, ca), longer = half ? 2 : topping, half = longer == 1;
+        if (wrong) hold = 0;
+    }
     if (behind <= 0) { late = 0; return 0; }
     if (!late) {
         late = 1, late_at = mono_ms();
@@ -403,6 +487,15 @@ static int ride_out(void)
     }
     if ((unsigned)behind > atomic_load_explicit(&ride_worst, memory_order_relaxed)) atomic_store(&ride_worst, (unsigned)behind);
     if (mono_ms() - late_at > 250) return -EPIPE;
+    if (hold <= 0) { /* on time, and behind: what's gone passed over, and half a period of silence before this one */
+        sframes f = A.forward(play, (uframes)behind);
+        if (f >= 0) f = A.writei(play, silence, (uframes)(frames / 2));
+        if (f < 0) return (int)f;
+        atomic_fetch_add_explicit(&added, (unsigned)behind + (unsigned)frames / 2, memory_order_relaxed);
+        late = 0, longer = 0, half = 0, least_n = 0, topping = 0;
+        return 0;
+    }
+    longer = 0, half = 0;
     if (behind < frames) return 0;
     const sframes f = A.forward(play, (uframes)frames);
     return f < 0 ? (int)f : f == frames;
@@ -436,14 +529,21 @@ static void *loop(void *arg)
             dl_work();
             if (native_on && cap) to_float(craw, fmt_in, cbuf, (size_t)frames * (size_t)cfg.ch_in);
             cfg.period(cbuf, pbuf, frames, cfg.ud);
-            if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
+            int put = 0, all = frames;
+            const float *from = pbuf;
             dl_worked();
-            int put = 0;
-            if (ride && (e = ride_out()) > 0) e = 0, put = frames;
-            while (!e && put < frames) {
+            longer = 0;
+            if (ride && (e = ride_out()) > 0) e = 0, put = all;
+            if (longer) {
+                stretch(pbuf, last2, sbuf, frames, cfg.ch_out, longer - 1), from = sbuf;
+                if (longer == 2) all++, atomic_fetch_add_explicit(&added, 1, memory_order_relaxed);
+            }
+            memcpy(last2, pbuf + (size_t)(frames - 2) * (size_t)cfg.ch_out, 2 * sizeof(float) * (size_t)cfg.ch_out);
+            if (native_on && put < all) from_float(from, fmt_out, praw, (size_t)all * (size_t)cfg.ch_out);
+            while (!e && put < all) {
                 if ((e = ready(play)) < 0) break;
-                const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(pbuf + (size_t)put * (size_t)cfg.ch_out);
-                sframes w = A.writei(play, at, (uframes)(frames - put));
+                const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(from + (size_t)put * (size_t)cfg.ch_out);
+                sframes w = A.writei(play, at, (uframes)(all - put));
                 if (w < 0) { e = (int)w; break; }
                 put += (int)w;
             }
@@ -481,8 +581,8 @@ static void close_streams(void)
 static void close_all(void)
 {
     close_streams();
-    free(cbuf), free(pbuf), free(silence), free(craw), free(praw);
-    cbuf = pbuf = silence = NULL, craw = praw = NULL;
+    free(cbuf), free(pbuf), free(sbuf), free(last2), free(silence), free(craw), free(praw);
+    cbuf = pbuf = sbuf = last2 = silence = NULL, craw = praw = NULL;
 }
 
 /* both streams opened and set up on dev; 0, or -1 with the streams closed and err set */
@@ -507,24 +607,44 @@ static int open_streams(const char *dev, const char *dev_in, int native, unsigne
     return 0;
 }
 
+/* whether the card is on the newer driver; -1 not known */
+static int on_newer(const char *card)
+{
+    char p[128], l[256];
+    snprintf(p, sizeof p, "/proc/asound/%s", card); /* -> cardN */
+    ssize_t k = readlink(p, l, sizeof l - 1);
+    if (k <= 0) return -1;
+    l[k] = 0;
+    snprintf(p, sizeof p, "/sys/class/sound/%.32s/device/driver", l);
+    if ((k = readlink(p, l, sizeof l - 1)) <= 0) return -1;
+    l[k] = 0;
+    const char *d = strrchr(l, '/');
+    return strcmp(d ? d + 1 : l, "snd-usb-audio-bk") == 0;
+}
+
 /* whether the output may run on through a late moment. On the built-in driver and ALSA's own devices, yes. The
  * newer driver has to know of it (its ride_out parameter, brickio 0.9.3): an older one still loaded would
  * leave its low-latency playback for it, ~6 ms more. Not with ALSA converting the rate: its pointers are
  * the converter's, not the interface's */
 static int ride_wanted(const DxConfig *c)
 {
-    char p[128], l[256];
     if (c->stop_dry) return 0;
     if (!strncmp(c->card, "pcm:", 4)) return 1;
-    snprintf(p, sizeof p, "/proc/asound/%s", c->card); /* -> cardN */
-    ssize_t k = readlink(p, l, sizeof l - 1);
-    if (k <= 0) return 0;
-    l[k] = 0;
-    snprintf(p, sizeof p, "/sys/class/sound/%.32s/device/driver", l);
-    if ((k = readlink(p, l, sizeof l - 1)) <= 0) return 0;
-    l[k] = 0;
-    const char *d = strrchr(l, '/');
-    return strcmp(d ? d + 1 : l, "snd-usb-audio-bk") != 0 || access("/sys/module/snd_usb_audio_bk/parameters/ride_out", F_OK) == 0;
+    const int newer = on_newer(c->card);
+    return newer == 0 || (newer > 0 && access("/sys/module/snd_usb_audio_bk/parameters/ride_out", F_OK) == 0);
+}
+
+/* whether what the driver has taken from the output's buffer is still to be heard, and enough by itself: the newer
+ * driver's low-latency playback, which waits for the next write when its buffer is empty. The built-in one sends
+ * the buffer whatever is in it. (Low latency can be off for one interface: seen when it runs dry, ride_out) */
+static int queue_counts(const DxConfig *c)
+{
+    if (!strncmp(c->card, "pcm:", 4)) return getenv("DX_QUEUED") != NULL; /* (the tests' stand-in) */
+    if (on_newer(c->card) != 1) return 0;
+    FILE *f = fopen("/sys/module/snd_usb_audio_bk/parameters/lowlatency", "r");
+    const int on = f && fgetc(f) == 'Y';
+    if (f) fclose(f);
+    return on;
 }
 
 /* a card whose native way (hw:) got as far as starting and failed there: not tried again on it in this
@@ -553,15 +673,17 @@ static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, 
     if (!out_size) out_size = pp * (uframes)periods;
     cbuf = calloc((size_t)frames * (size_t)(c->ch_in > 0 ? c->ch_in : 1), sizeof(float));
     pbuf = calloc((size_t)frames * (size_t)c->ch_out, sizeof(float));
+    sbuf = calloc((size_t)(frames + 1) * (size_t)c->ch_out, sizeof(float));
+    last2 = calloc((size_t)2 * (size_t)c->ch_out, sizeof(float));
     silence = calloc((size_t)frames * (size_t)c->ch_out, 4); /* (zero in every format; 4 bytes a sample at most) */
     if (native) {
         craw = calloc((size_t)frames * (size_t)(c->ch_in > 0 ? c->ch_in : 1), 4);
-        praw = calloc((size_t)frames * (size_t)c->ch_out, 4);
+        praw = calloc((size_t)(frames + 1) * (size_t)c->ch_out, 4);
     }
-    if (!cbuf || !pbuf || !silence || (native && (!craw || !praw))) { snprintf(err, (size_t)n, "out of memory"); close_all(); native_on = 0; return -1; }
+    if (!cbuf || !pbuf || !sbuf || !last2 || !silence || (native && (!craw || !praw))) { snprintf(err, (size_t)n, "out of memory"); close_all(); native_on = 0; return -1; }
     linked = want_link && cap && A.link(cap, play) == 0;
     atomic_store(&xruns, 0), atomic_store(&done, 0), atomic_store(&out_held, -1), atomic_store(&in_held, -1);
-    atomic_store(&rides, 0), atomic_store(&ride_worst, 0), late = 0;
+    atomic_store(&rides, 0), atomic_store(&ride_worst, 0), atomic_store(&added, 0), late = 0, held_was = 0;
     int e = restart();
     if (e < 0) {
         snprintf(err, (size_t)n, "%s: %s", step, A.strerror(e));
@@ -624,7 +746,7 @@ int dx_start(const DxConfig *c, char *err, int n)
     cfg = *c;
     periods = c->periods >= 3 ? 3 : 2;
     unsigned rate = c->rate > 0 ? (unsigned)c->rate : 48000u;
-    ride = ride_wanted(c);
+    ride = ride_wanted(c), queued = ride && queue_counts(c);
     const int real = strncmp(c->card, "pcm:", 4) != 0;
     if (real && !c->any_period && full_speed(c->card) && cfg.frames < dx_packet_frames(rate)) {
         if (cfg.log) cfg.log("AUDIO", "DUPLEX: %s is a full-speed USB interface (a packet a millisecond): %d frames a period, not %d",
@@ -724,6 +846,7 @@ unsigned dx_rides(unsigned *worst)
     if (worst) *worst = atomic_load(&ride_worst);
     return atomic_load(&rides);
 }
+unsigned dx_added(void) { return atomic_load_explicit(&added, memory_order_relaxed); }
 unsigned dx_periods_done(void) { return atomic_load_explicit(&done, memory_order_relaxed); }
 int dx_held(int *out, int *in)
 {

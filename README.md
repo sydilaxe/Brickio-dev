@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.3** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.4** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -123,7 +123,7 @@ int main(void)
 | `<APP>_USBPM=0` | leave the USB interface's autosuspend as it is (off by default) |
 | `<APP>_IRQ=0` | leave the USB controller's interrupt where it is (by default it goes to the input thread's core while audio runs) |
 | `<APP>_RESAMPLE=0` | an interface that can't run the rate uses two streams, as before (by default ALSA converts it on the direct path) |
-| `<APP>_RIDE=0` | DUPLEX: an output that runs dry stops and both directions are started again, as before 0.9.3 (by default it runs on in silence until the app has caught up) |
+| `<APP>_RIDE=0` | DUPLEX: an output that runs dry stops and both directions are started again, as before 0.9.3 (by default it runs on in silence until the app has caught up, and is kept from running dry on an interface that takes more than it sends) |
 | `<APP>_LATELOG=1` | DUPLEX: a record of each late moment in `late.txt`, beside `audio.txt` (the last run's in `late-prev.txt`): whether the input came late, the audio thread was woken late, or the app's work took too long or was held up, with the periods around it (`src/dxlog.h`) |
 | `<APP>_NATIVE=0` | the direct path through `plughw`'s conversion (by default it opens `hw:` in the interface's own integer format, converted by brickio, and uses `plughw` only when the interface won't) |
 | `<APP>_TUNE=0` | no audio mode (`tune.c`, on by default from 0.4): the CPU at full speed, interrupts but USB's off the audio cores, the audio threads above PipeWire's priority (MustardOS runs it at 88), Wi-Fi off once the app calls `ua_wifi(0)` |
