@@ -55,6 +55,18 @@ int main(void)
         CHECK(hold_watch(-2, 16) <= 0, "...and gone all at once");
         for (int l = 20; l <= 60; l++) hold_watch(l, 16);
         CHECK(!topping, "...and stops being stretched once it's back");
+        /* periods of 64 from packets of 48: 0, 32 or 16 frames waiting after a read, and as much less held. Seen before
+         * the least of the three is gone, though the input waiting makes up for it each time */
+        const int was = frames;
+        frames = 64, hold_reset();
+        int dry = 0;
+        for (int i = 0, all = 160; all > 0 && !topping; i++, all -= i % 3 == 0) {
+            const int more = (i % 3) * 32 % 48;
+            dry += all - more <= 0;
+            hold_watch(all - more, more);
+        }
+        CHECK(topping && !dry, "packets that don't fit the period: seen in time (%d periods dry, stretching %d)", dry, topping);
+        frames = was, hold_reset();
     }
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails != 0;
