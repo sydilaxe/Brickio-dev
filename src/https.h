@@ -28,9 +28,9 @@ typedef struct {
     int icy_metaint, icy_br;
     char icy_name[128];
     /* its own */
-    int chunked, eof, keep, reusable;
+    int chunked, eof, cut, keep, reusable;
     long chunk_left;         /* bytes left in the chunk, -1: its header comes next */
-    long body_left;          /* a kept request's bytes still to come, -1: to the end of the connection */
+    long body_left;          /* the body's bytes still to come, -1: to the end of the connection */
     char buf[8192];
     int buf_len, buf_pos;
 } HttpConn;
@@ -51,7 +51,8 @@ int https_ca_count(void);
 
 /* c: all 0 but for c->opt. Up to 5 redirects. 0: a 2xx answer, then http_read and http_close; -1: err says why */
 int http_open(HttpConn *c, const char *url, char *err, size_t errlen);
-/* up to n bytes of the body: how many, 0 at its end, -1 on an error, 15 s of silence or the abort */
+/* up to n bytes of the body: how many, 0 at its end, -1 on an error, 15 s of silence, the abort, or a body that ends before
+ * the server said it would (lenient: 0) */
 int http_read(HttpConn *c, void *dst, int n);
 /* the rest of the body, malloc'd, with a 0 after it: its length, or -1. *broken: it was cut short */
 long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken);
@@ -64,7 +65,7 @@ int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, char *err, size_t 
 void http_done(HttpConn *c, HttpKeep *k);
 void http_keep_close(HttpKeep *k);
 
-/* a whole small body (opt NULL: the usual), as http_read_all */
+/* a whole small body (opt NULL: the usual), as http_read_all, but one cut short is an error unless it is lenient */
 long http_fetch(const char *url, const HttpOpt *opt, char **out, long max_bytes, char *err, size_t errlen);
 void url_encode(const char *s, char *dst, size_t n);
 

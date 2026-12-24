@@ -1,5 +1,6 @@
 /* wavrec: from the bar line to the frame, at once, called off, cut short, never over another file */
 #include <assert.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,14 @@
 #include <unistd.h>
 
 #include "../src/wavrec.h"
+
+/* (in place of the C library's: a card that takes what it is given, then can't keep it) */
+static volatile int bad_card;
+int fdatasync(int fd)
+{
+    (void)fd;
+    return bad_card ? errno = EIO, -1 : 0;
+}
 
 static int16_t pcm[2 * 480];
 static long at; /* frames pushed so far */
@@ -96,6 +105,15 @@ int main(void)
     push(5, 48000), push(5, 44100);
     wr_close();
     assert(wr_state() == WR_OFF && check(p, from, 48000) == 2400);
+
+    /* the card fails as the file is brought up to date, some seconds in: it ends by itself, and says so */
+    bad_card = 1;
+    assert(wr_start(dir, "BAD", 0));
+    push(40, 48000);
+    int ended = 0;
+    for (int i = 0; i < 500 && !(ended = wr_poll(msg, sizeof msg)); i++) usleep(10000);
+    assert(ended && wr_state() == WR_OFF && strstr(msg, "COULD NOT WRITE"));
+    bad_card = 0;
 
     /* nowhere to write */
     assert(!wr_start("/proc/none", "APP", 0) && wr_state() == WR_OFF);
