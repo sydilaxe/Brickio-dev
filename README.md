@@ -45,7 +45,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `safefile.h` | **Files saved whole or not at all**, header only: written to a `.tmp`, every write checked, then put in the old one's place, so a full or failing SD card never costs the settings that were there; `flush` for a song (a power cut leaves the old one or the new) | new in 0.7.6 |
 | `appupdate.c/h` | **An app's own update** from its GitHub releases: the check, the download, and the package unpacked over the app's folder so that a failed one changes nothing. The app says which files are the player's. Needs `https.c` | TrimFX's (one copy for the six near-identical ones) |
 | `https.c/h` | **HTTP and HTTPS** (Mbed TLS, one pinned version for every app: `tools/app/mbedtls.mk`): the server's certificate always checked, unless a radio station's stream asks otherwise; redirects, chunked bodies, connections kept open, reads that can be called off | RadioScan's |
-| `wavrec.c/h` | **What the app plays, recorded to the card**: 16-bit stereo WAV from a bar line to the frame, written by a thread of its own, playable if the battery gives out, never over another file | HI5 |
+| `wavrec.c/h` | **What the app plays, recorded to the card**: 16-bit stereo WAV from a bar line to the frame, written by a thread of its own, playable if the battery gives out, never over another file; up to 8 lanes as mono files beside the mix | HI5 |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
