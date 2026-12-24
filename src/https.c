@@ -86,7 +86,8 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 {
     HttpConn *c = ctx;
     ssize_t r = send(c->fd, buf, len, MSG_NOSIGNAL);
-    if (r < 0) return (errno == EINTR || errno == EAGAIN) ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+    /* (the socket blocks: EAGAIN is its 10 s timeout, a server that takes nothing) */
+    if (r < 0) return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
     return (int)r;
 }
 
@@ -279,13 +280,22 @@ static int unbuffered_read(HttpConn *c, void *dst, int n)
     return raw_read(c, dst, n);
 }
 
+/* the server hung up before the end it had promised: an error, but for a station, whose stream just ends */
+static int cut_short(HttpConn *c)
+{
+    c->eof = 1;
+    c->cut = 1;
+    return c->opt.lenient ? 0 : -1;
+}
+
 int http_read(HttpConn *c, void *dst, int n)
 {
-    if (c->eof) return 0;
+    if (c->eof) return c->cut && !c->opt.lenient ? -1 : 0;
     if (!c->chunked) {
         if (c->body_left == 0) { c->eof = 1; return 0; }
         if (c->body_left > 0 && n > c->body_left) n = (int)c->body_left;
         int r = unbuffered_read(c, dst, n);
+        if (r == 0 && c->body_left > 0) return cut_short(c);
         if (r == 0) c->eof = 1;
         if (r > 0 && c->body_left > 0) c->body_left -= r;
         return r;
@@ -304,6 +314,7 @@ int http_read(HttpConn *c, void *dst, int n)
     }
     if (n > c->chunk_left) n = (int)c->chunk_left;
     int r = unbuffered_read(c, dst, n);
+    if (r == 0 && n > 0) return cut_short(c);
     if (r > 0) c->chunk_left -= r;
     return r;
 }
@@ -366,7 +377,8 @@ static int open_once(HttpConn *c, const char *url, char *err, size_t errlen, Htt
         else if (!strcasecmp(line, "transfer-encoding") && strstr(v, "chunked")) { c->chunked = 1; c->chunk_left = -1; }
         else if (!strcasecmp(line, "connection")) c->reusable = c->keep && !strcasecmp(v, "keep-alive");
     }
-    if (c->keep && !c->chunked) { /* a kept connection's body ends where its length says (none said: at the close) */
+    if (!c->chunked && (c->keep || !c->opt.lenient)) { /* the body ends where its length says (none said: at the close). A
+                                                        * station's stream goes on whatever length it gives */
         if (c->content_length >= 0) c->body_left = c->content_length;
         else c->reusable = 0;
     }
@@ -473,7 +485,11 @@ long http_fetch(const char *url, const HttpOpt *opt, char **out, long max_bytes,
     if (!http_open(c, url, err, errlen)) {
         len = http_read_all(c, out, max_bytes, &broken);
         http_close(c);
-        if (len < 0) snprintf(err, errlen, "read failed");
+        if (len >= 0 && broken && !c->opt.lenient) { /* half an answer is none */
+            free(*out);
+            *out = NULL, len = -1;
+        }
+        if (len < 0) snprintf(err, errlen, "the answer broke off");
     }
     free(c);
     return len;
@@ -501,7 +517,7 @@ long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken)
             if (len == 0) { free(b); return -1; }
             break;
         }
-        if (r == 0) break;
+        if (r == 0) { *broken = c->cut; break; }
         len += r;
     }
     b[len] = 0;

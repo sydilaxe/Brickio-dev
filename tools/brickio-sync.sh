@@ -30,7 +30,7 @@ if [ -d "$tmp/brickio/kmod/usb-gadget-bk/prebuilt" ]; then
 	mkdir -p "$dir/kmod"
 	cp "$tmp"/brickio/kmod/usb-gadget-bk/prebuilt/*.ko "$dir/kmod/"
 fi
-# what an app's build and its update test share (after 0.7.7): Mbed TLS for https.c, a stand-in for GitHub, the SDL stub
+# what an app's build and its update test share (0.8.0 on): Mbed TLS for https.c, a stand-in for GitHub, the SDL stub
 if [ -d "$tmp/brickio/tools/app" ]; then
 	mkdir -p "$dir/tools"
 	cp "$tmp"/brickio/tools/app/* "$dir/tools/"

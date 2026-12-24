@@ -132,7 +132,8 @@ static void *writer(void *arg)
         struct timespec t = {0, 40000000};
         nanosleep(&t, NULL);
         if (kept && ++idle % 64 == 0) /* every few seconds: what is there so far is a whole file */
-            ok = head(kept) && !fdatasync(fd);
+            if ((ok = head(kept)) && fdatasync(fd)) /* (the kernel says so once: the fsync at the end may not) */
+                ok = 0, err = errno;
     }
     atomic_store(&state, WR_ENDING);
     if (kept)

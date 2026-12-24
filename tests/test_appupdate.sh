@@ -29,6 +29,7 @@ head -c 3000 $T/rel/App.muxapp > $T/bad/App.muxapp
 
 # (into a folder without the README: a file that is the same already isn't unpacked, so damage to it doesn't matter)
 cp -r $T/old $T/dmg && rm $T/dmg/README.md && cp -r $T/dmg $T/dmg0
+build/test_appupdate --cut
 build/test_appupdate --damage $T/rel/App.muxapp $T/dmg $T/dmg0
 
 openssl req -x509 -newkey rsa:2048 -nodes -keyout $T/key.pem -out $T/cert.pem -days 2 -subj /CN=127.0.0.1 \
