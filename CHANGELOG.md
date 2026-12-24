@@ -1,5 +1,14 @@
 # Changes
 
+## 0.8.2
+
+**Taking it into an app:** nothing has to change. New and optional: `UaConfig.brick_name`, `SyncClock.stay_stopped` / `lock` / `unlock`, `McioConfig.own`. Structs filled in by field name are unaffected.
+
+- **Another Brick from the audio pop-up** (**BRICK AUDIO**: OFF / SEND / LISTEN): SEND plays the app into every Brick listening on the hub in its top port, LISTEN makes the sending Brick the app's input. An app gets the row by giving its name (`brick_name`) and compiling the `blink` files. The app's own interface and the clock link carry on. A Brick at another sample rate is named on the row and not played. `tests/test_uabrick.c` is new. **Not run on two Bricks yet.**
+- **The Wi-Fi sync can do what HI5's did** (`sync.h`): stay stopped when the leader goes away, and hold the app's lock while it reads or moves the position.
+- **MIDI and link wiring for an engine with its own clock** (`mclockio.h`, `own`): Conduit's loops follow a clock inside the audio block, so it can take everything but `mclock`.
+- **The performance log doesn't count dropouts in the first half second** after a device opens (`perflog.c`), from TrimFX: the device is starting, and nothing was lost.
+
 ## 0.8.1
 
 **Taking it into an app:** nothing to change; no code an app compiles is different.

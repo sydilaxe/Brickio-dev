@@ -71,6 +71,10 @@ typedef struct {
     /* the rate the audio runs at, decided (UA_RATE_DEVICE: each time the interface changes), called on the
      * main thread before the first process call at that rate, with the audio stopped */
     void (*rate_changed)(int hz, void *ud);
+    /* new in 0.8.2 (NULL keeps the old behaviour): the app's name ("TrimFX") as another Brick shows it, which puts the
+     * BRICK AUDIO row on the pop-up (ua_set_brick). The app compiles blink.c, blinkio.c, blinkauto.c and link.c, and
+     * doesn't use blinkauto itself */
+    const char *brick_name;
 } UaConfig;
 
 /* UaConfig.rate: the interface's own rate (48000 if it runs it, else the one it runs nearest), for an app
@@ -200,5 +204,16 @@ void ua_set_usb_midi(int on);
 int ua_ipad(void);
 void ua_set_ipad(int mode);
 void ua_cycle_ipad(int dir);
+/* new in 0.8.2: sound to and from another Brick over the clock link's cable (blinkauto.h, docs/brick-audio.md), the
+ * pop-up's BRICK AUDIO row. -1 not here (UaConfig.brick_name not set, or <app>_BRICKAUDIO=0), else 0 off, 1 SEND (a copy
+ * of the app's output to every Brick on the hub in the top port that listens), 2 LISTEN (the bottom port in the other
+ * Brick's hub: its sound is the app's input, in place of the interface's pair). LISTEN and the iPad want the same port:
+ * turning one on turns the other off. The clock link carries on beside either. Off when the app starts */
+int ua_brick(void);
+void ua_set_brick(int mode);
+void ua_cycle_brick(int dir);
+/* the Bricks at the other end now, and the first one's app ("" none). rate (may be NULL): LISTEN, the rate its sound
+ * comes at when that isn't this app's (it is then not played), else 0 */
+int ua_brick_peers(char *name, int n, int *rate);
 /* 2 the iPad has the port, 1 the port is waiting for it, 0 off */
 int ua_ipad_port(void);

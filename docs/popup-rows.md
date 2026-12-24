@@ -1,11 +1,11 @@
-# The audio pop-up's CLOCK, USB MIDI and IPAD USB rows, for players
+# The audio pop-up's CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
 
 The text between the two marks is in every app's README (and so in the manuals made from them), word for word.
 Change it here: `tools/brickio-sync.sh` puts it into an app's README, between the same two marks, along with the
-code. How the rows work is in [integrating.md](integrating.md) and [ipad.md](ipad.md).
+code. How the rows work is in [integrating.md](integrating.md), [ipad.md](ipad.md) and [brick-audio.md](brick-audio.md).
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -22,6 +22,14 @@ code. How the rows work is in [integrating.md](integrating.md) and [ipad.md](ipa
     starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
     this is OFF again.
   - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+- **BRICK AUDIO** plays one Brick into another, over the cable of the clock link: a powered USB hub in the **top** port
+  of the Brick that sends, and the **bottom** port of the Brick that listens in that hub.
+  - **SEND**: the app's output goes to every Brick listening. The app plays on through its own output too.
+  - **LISTEN**: the other Brick's sound is the app's input, in place of the interface's.
+  - The row says **link a Brick** until the other one is there, then the name of its app. Both need the same sample
+    rate; the row says so when they differ, and nothing is played until they agree.
+  - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
+  - Not yet tried on two Bricks.
 
 CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
 `midi@<vendor:product>=off`.

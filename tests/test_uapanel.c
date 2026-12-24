@@ -61,6 +61,10 @@ static int ipad = -1, ipad_port;
 int ua_ipad(void) { return ipad; }
 int ua_ipad_port(void) { return ipad > 0 ? ipad_port : 0; }
 void ua_set_ipad(int m) { if (ipad >= 0) ipad = m; }
+static int brick = -1, brick_n, brick_hz;
+int ua_brick(void) { return brick; }
+void ua_cycle_brick(int d) { if (brick >= 0) brick = ((brick + (d > 0 ? 1 : -1)) % 3 + 3) % 3; }
+int ua_brick_peers(char *name, int n, int *rate) { snprintf(name, (size_t)n, "%s", brick_n ? "TrimFX" : ""); *rate = brick_hz; return brick_n; }
 void ua_cycle_ipad(int d) { if (ipad >= 0) ipad = ((ipad + (d > 0 ? 1 : -1)) % 3 + 3) % 3; }
 
 /* ---- the drawing, checked against the area */
@@ -234,6 +238,30 @@ int main(void)
     uap_button(UAP_LEFT), uap_button(UAP_LEFT);
     CHECK(ipad == 0, "back to OFF (%d)", ipad);
     ipad = -1;
+    uap_open(0);
+    /* 0.8.2: another Brick's row, last of brickio's */
+    draw_at(1024, 768, 12, 24);
+    CHECK(!strstr(seen, "|BRICK AUDIO|"), "no BRICK AUDIO row in an app without it");
+    brick = 0;
+    uap_open(1);
+    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|BRICK AUDIO|") && strstr(seen, "|OFF|"), "the BRICK AUDIO row, off: %s", seen);
+    uap_button(UAP_RIGHT);
+    draw_at(1024, 768, 12, 24);
+    CHECK(brick == 1 && strstr(seen, "|SEND  link a Brick|"), "SEND, nobody there: %s", seen);
+    brick_n = 2;
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|SEND  TrimFX and 1 more|") != NULL, "SEND, two there: %s", seen);
+    uap_button(UAP_A), brick_n = 1;
+    draw_at(1024, 768, 12, 24);
+    CHECK(brick == 2 && strstr(seen, "|LISTEN  TrimFX|"), "LISTEN: %s", seen);
+    brick_hz = 44100;
+    draw_at(640, 480, 8, 16);
+    CHECK(!outside, "with the BRICK AUDIO row: %d outside", outside);
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "is at 44100 Hz") != NULL, "another rate is said: %s", seen);
+    brick = -1, brick_n = brick_hz = 0;
     uap_open(0);
 
     /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */
