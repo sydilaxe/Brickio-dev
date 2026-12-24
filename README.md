@@ -46,6 +46,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `appupdate.c/h` | **An app's own update** from its GitHub releases: the check, the download, and the package unpacked over the app's folder so that a failed one changes nothing. The app says which files are the player's. Needs `https.c` | TrimFX's (one copy for the six near-identical ones) |
 | `https.c/h` | **HTTP and HTTPS** (Mbed TLS, one pinned version for every app: `tools/app/mbedtls.mk`): the server's certificate always checked, unless a radio station's stream asks otherwise; redirects, chunked bodies, connections kept open, reads that can be called off | RadioScan's |
 | `wavrec.c/h` | **What the app plays, recorded to the card**: 16-bit stereo WAV from a bar line to the frame, written by a thread of its own, playable if the battery gives out, never over another file; up to 8 lanes as mono files beside the mix | HI5 |
+| `undo.c/h` | **Undo and redo**: the app gives its state before and after each press; a control turned is one change, only what the hand changed is put back, and each change can carry the page it was made on | TrimFX (HI5 had its own) |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it
