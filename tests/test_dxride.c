@@ -34,7 +34,7 @@ static void lg(const char *tag, const char *fmt, ...)
     va_end(ap);
 }
 
-static int drift_ppm, take;
+static int drift_ppm, take, queue, pad;
 typedef struct { unsigned xruns, rides, worst, added; int holes; int starts, before, after; double gap_ms; } Res;
 static Res go(int stop_dry, int late, int every, double secs)
 {
@@ -48,6 +48,10 @@ static Res go(int stop_dry, int late, int every, double secs)
     n = 0, late_ms = late, every_ms = every;
     DxConfig c = {.card = "pcm:fake", .ch_in = 2, .ch_out = 2, .frames = 64, .periods = 3, .period = period, .log = lg,
                   .rate = 48000, .native = 1, .stop_dry = stop_dry};
+    *(volatile int *)dlsym(l, "fake_queue") = queue;
+    *(volatile int *)dlsym(l, "fake_pad") = pad;
+    if (queue || pad) setenv("DX_QUEUED", "1", 1);
+    else unsetenv("DX_QUEUED");
     int e = dx_start(&c, err, sizeof err);
     CHECK(e == 0 && dx_native() && dx_linked(), "starts, hw: linked (%s)", err);
     CHECK(dx_rides_out() == !stop_dry, "rides out %d", dx_rides_out());
@@ -112,7 +116,20 @@ int main(int argc, char **argv)
         CHECK(D[k].take || d.added >= (unsigned)(D[k].ppm / 1e6 * 48000 * 0.3), "...frames put in (%u)", d.added);
         CHECK(d.after > 60 && d.after < 192 + 48, "...the hold (%d)", d.after);
     }
-    drift_ppm = take = 0;
+    /* the same drift on a driver that takes 256 frames ahead, as the newer one does: its buffer is empty before every
+     * write, and what it has taken is counted: no gap, and only as much put in as keeps 2.5 ms */
+    drift_ppm = 3000, take = 0, queue = 256;
+    Res q = go(0, 0, 0, 3.5);
+    CHECK(q.starts == 1 && q.xruns <= 2 && q.holes <= 2, "taken ahead: no gap (%d starts, %u missed, %d holes)", q.starts, q.xruns, q.holes);
+    CHECK(q.added > 100 && q.after > 100 && q.after < 300, "...%u put in, the hold %d", q.added, q.after);
+    drift_ppm = 0;
+    Res ql = go(0, 8, 0, 1.6);
+    CHECK(ql.added == 0 && ql.starts == 1, "...an app late once adds nothing (%u)", ql.added);
+    /* a driver whose count isn't to be trusted: seen at the first gap, then as without it */
+    queue = 0, pad = 400, drift_ppm = 3000;
+    Res w = go(0, 0, 0, 3.5);
+    CHECK(w.starts == 1 && w.holes <= 3 && w.gap_ms < 5 && w.added > 40, "a wrong count: found out at the first gap (%d starts, %d holes, %.1f ms, %u put in)", w.starts, w.holes, w.gap_ms, w.added);
+    pad = 0, drift_ppm = 0;
     CHECK(on.added == 0, "an app late once adds nothing (%u)", on.added);
     /* 20 ms late, ten periods and more to catch up with, as an app is while it starts */
     Res far = go(0, 20, 0, 1.6);

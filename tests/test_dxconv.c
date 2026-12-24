@@ -30,15 +30,21 @@ int main(void)
     float m = -0.25f;
     from_float(&m, FORMAT_S24_LE, raw, 1);
     CHECK(raw[3] == 0xff, "S24_LE: the sign in the top byte");
-    { /* a period played a frame longer: the ends as they were, a sine still a sine */
-        float in[96 * 2], out[97 * 2], worst = 0;
-        for (int i = 0; i < 96; i++) in[2 * i] = sinf((float)i * 0.1309f), in[2 * i + 1] = 0.25f; /* (1 kHz) */
-        stretch(in, out, 96, 2);
-        for (int j = 0; j < 97; j++) {
-            const float d = fabsf(out[2 * j] - sinf((float)j * 95.f / 96.f * 0.1309f)), e = fabsf(out[2 * j + 1] - 0.25f);
-            worst = fmaxf(worst, fmaxf(d, e));
+    { /* pairs of periods played a frame longer: one even sine, a little lower, nothing at the periods' edges */
+        enum { P = 96, PAIRS = 50 };
+        static float in[2 * PAIRS * P * 2 + 4], out[PAIRS * (2 * P + 1) * 2];
+        for (int i = 0; i < 2 * PAIRS * P + 2; i++) in[2 * i] = sinf((float)(2 * M_PI * 1000 / 48000 * (i - 2))), in[2 * i + 1] = 0.5f; /* (two frames before) */
+        for (int k = 0; k < PAIRS; k++)
+            for (int h = 0; h < 2; h++) {
+                const float *at = in + 4 + (size_t)(2 * k + h) * P * 2;
+                stretch(at, at - 4, out + (size_t)(k * (2 * P + 1) + h * P) * 2, P, 2, h);
+            }
+        float worst = 0, level = 0;
+        for (int i = 0; i < PAIRS * (2 * P + 1); i++) {
+            const float e = fabsf(out[2 * i] - (float)sin(2 * M_PI * 1000 / 48000 * i * 2 * P / (2 * P + 1))), l = fabsf(out[2 * i + 1] - 0.5f);
+            worst = e > worst ? e : worst, level = l > level ? l : level;
         }
-        CHECK(worst < 0.001f && out[0] == in[0] && fabsf(out[192] - in[190]) < 1e-6f, "a period a frame longer: %g off", worst);
+        CHECK(worst < 0.002f && level < 1e-6f, "two periods a frame longer, over and over: %g off an even sine, %g off a level", worst, level);
     }
     { /* an app that starts late, as Columbia Street did on a Brick Pro (late.txt, 24 ms of input waiting): the hold and
        * the input after each read. None of it is the interface's doing: at no point is the output taken for drained,

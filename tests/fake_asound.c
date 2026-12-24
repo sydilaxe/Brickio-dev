@@ -20,6 +20,7 @@ typedef struct Pcm {
     int ch, bytes;
     unsigned long period, buffer, stop, silence;
     long appl, hw;    /* frames since prepare */
+    long clock;       /* what's been heard (hw, and less with fake_queue) */
     double t0;
     struct Pcm *link;
     unsigned char *ring;
@@ -34,6 +35,8 @@ float fake_heard[HEARD];         /* the first channel, from the first start, gap
 long fake_heard_n;
 static double heard_t0;
 volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
+volatile int fake_queue;        /* the newer driver's low-latency playback: up to that many frames taken from the buffer ahead of their time */
+volatile int fake_pad;          /* a delay that says that much more than is there */
 static long took;
 volatile int fake_slip_ms;      /* set: the input stops for that long, once, then goes on */
 
@@ -51,6 +54,8 @@ static void run_one(Pcm *p)
     double el = now() - p->t0;
     if (!p->cap && el > 0 && fake_take) took += fake_take, fake_take = 0;
     long hw = el <= 0 ? 0 : (long)(el * RATE * (p->cap ? 1 : 1 + fake_ppm / 1e6)) + (p->cap ? 0 : took);
+    p->clock = hw;
+    if (!p->cap && fake_queue) { const long a = p->appl < hw + fake_queue ? p->appl : hw + fake_queue; hw = a > hw ? a : hw; }
     if (p->cap) p->hw = hw > p->hw ? hw : p->hw;
     else {
         for (; p->hw < hw; p->hw++) {
@@ -105,7 +110,7 @@ int snd_pcm_sw_params_set_silence_threshold(Pcm *p, Sw *s, unsigned long n) { (v
 int snd_pcm_sw_params_set_silence_size(Pcm *p, Sw *s, unsigned long n) { (void)p, s->silence = n; return 0; }
 int snd_pcm_sw_params(Pcm *p, Sw *s) { p->stop = s->stop, p->silence = s->silence; return 0; }
 
-static void prep(Pcm *p) { p->appl = p->hw = 0, p->running = p->xrun = 0; memset(p->ring, 0, p->buffer * (size_t)(p->ch * p->bytes)); }
+static void prep(Pcm *p) { p->appl = p->hw = p->clock = 0, p->running = p->xrun = 0; memset(p->ring, 0, p->buffer * (size_t)(p->ch * p->bytes)); }
 int snd_pcm_prepare(Pcm *p) { pthread_mutex_lock(&m); prep(p); pthread_mutex_unlock(&m); return 0; }
 static void go(Pcm *p)
 {
@@ -129,7 +134,7 @@ int snd_pcm_delay(Pcm *p, long *d)
 {
     pthread_mutex_lock(&m);
     int r = upd(p);
-    *d = p->cap ? p->hw - p->appl : p->appl - p->hw;
+    *d = p->cap ? p->hw - p->appl : p->appl - p->clock + fake_pad;
     pthread_mutex_unlock(&m);
     return r;
 }
