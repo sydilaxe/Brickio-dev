@@ -219,6 +219,15 @@ static void test_draw(void)
             CHECK(strstr(seen, "STEPS|") && strstr(seen, "A stutter|") && strstr(seen, m == 1 ? "turn it" : "START+Y"), "words: %s", seen);
             if (!m && k < 4) CHECK(strstr(seen, "|+1|"), "the lock in its box: %s", seen);
         }
+    /* an app's own names for the buttons, in both hints */
+    ed.down = "Y", ed.hold = "B", ed.dice = "SEL";
+    for (int m = 0; m < 2; m++) {
+        seen[0] = 0;
+        const UapDraw d = {fill, text, 10, 18, 0x010101, 0, 0x404040, 0xffffff, 0xe0e0e0, 0x808080, 0x304030, 0x80ff80, 0xff4040, NULL};
+        ste_draw(&ed, &d, 0, 0, 640, 456, m);
+        CHECK(m ? strstr(seen, "SEL dice") != NULL : strstr(seen, "X/Y change") && strstr(seen, "hold B:") && !strstr(seen, "Y dice"), "own names: %s", seen);
+    }
+    ed.down = ed.hold = ed.dice = NULL;
     clock_at = -1, ed.max_len = 16;
 }
 
