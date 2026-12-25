@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 #define SQ_STEPS 32
-#define SQ_LOCKS 6
+#define SQ_LOCKS 8
 
 typedef struct {
     uint32_t on;                         /* bit i: step i plays (bits past len are kept, for when it's longer again) */
@@ -45,6 +45,6 @@ const char *sq_cond_name(int cond);      /* "1:2", "FIRST", "NOT 1ST"; "" for no
 /* A lane as a line of text, for a settings file: "own on(hex) step:lock,lock,.. step:.." (len is the app's to keep, or
  * not). sq_write: its length, 0 when it doesn't fit; SQ_TEXT always does. sq_read: 0 for a line that isn't one (the
  * lane is then left as it was); len and off are left alone; a number out of range is brought in */
-#define SQ_TEXT 1200
+#define SQ_TEXT 1500
 int sq_write(const SqLane *l, char *buf, int n);
 int sq_read(SqLane *l, const char *s);

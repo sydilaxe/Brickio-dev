@@ -22,7 +22,7 @@ the beat as it was, so there is no mode to switch first.
 
 ## In an app
 
-`stepseq` is the lane (`SqLane`): plain memory, up to 32 steps, 6 locks each. All zeros is "the app's own pattern, no
+`stepseq` is the lane (`SqLane`): plain memory, up to 32 steps, 8 locks each. All zeros is "the app's own pattern, no
 locks". The engine reads it, the song keeps it.
 
 ```c
