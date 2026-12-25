@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.6** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.7** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -182,6 +182,14 @@ and skipped next time.
   against the Brick's (ppm), a timeline of stalls (and their period, if regular), usbmon's view of the packets
   and the USB controller's schedule (where the kernel has them), and the fixed delay (latency less the host's
   buffers). A summary (`<card>-fwsum-<date>.csv`) is compared with the previous one.
+
+**The tools** (0.9.7; `probe/pr_tools.h`), for any interface, each in a process of its own like the runs: input meters for
+every interface at once, test tones (the channel's number in beeps, sine, pink noise, sweep), a loopback check (which output
+comes back on which input, level, polarity, round trip, noise and distortion), a clock check and a long run (dropouts,
+clicks and slips with their times, the clock's rate and lock), a recorder of every input, a MIDI monitor. An iPad on the
+bottom port (`uaipad.h`) can be given tones, or metered and recorded, one direction at a time. The bluebox's own tests, the
+clock source, the other USB configuration and the MIDI settings show only while an interface that has them is plugged in.
+Over SSH: `./brickio-probe --tool meters|tone|loop|watch|record|midi` (`--help`).
 
 The report goes to `reports/<card>-<date>.txt` (and a `.csv` of the runs) in the app's folder. Over SSH:
 `./brickio-probe --cli` (`--full`, `--firmware`, `--risky`, `--quiet`, `--card <id>`, `--inventory`; see `probe/probe.c`).

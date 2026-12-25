@@ -751,6 +751,8 @@ int pr_inventory(PrEngine *e)
         snprintf(c->id, sizeof c->id, "%s", e->o.card), snprintf(c->name, sizeof c->name, "a stand-in PCM");
         c->num = -1, c->has_play = 1, c->has_cap = 1, c->ch_out = 2, c->ch_in = 2, c->driver = -1;
         for (int i = 0; i < 6; i++) c->rate_ok[i] = RATES[i] == 48000 || RATES[i] == 44100;
+        const char *st = getenv("PROBE_STANDIN"); /* ("8x6 368e:0018": other channels, an identity: tests/test_tools.sh) */
+        if (st && sscanf(st, "%dx%d %23s", &c->ch_out, &c->ch_in, c->key) >= 2) c->has_cap = c->ch_in > 0, c->has_play = c->ch_out > 0, c->full_speed = !strcmp(c->key, "368e:0018");
         e->ncards = 1;
     }
     for (int i = 0; i < e->ncards; i++) {

@@ -1,5 +1,21 @@
 # Changes
 
+## 0.9.7
+
+**Taking it into an app:** nothing to change: only the Probe is new.
+
+- **The Probe has tools for any interface**, beside its test. Its first screen is now a list of what it can do:
+  - **Input meters**: every input of every interface at once, with peaks, clipping, and the rate each really runs at.
+  - **Test tones**: to one output, each in turn or all: the output's number in beeps, a sine, pink noise or a sweep. They start at -40 dB, and never go over -6.
+  - **Loopback check**: each output in turn, listened for on every input: where it's patched, swapped pairs, level, polarity, round trip, noise and distortion. Saved in `reports/`.
+  - **Clock check** (minutes) and **Long run** (30 or 60): dropouts, clicks and slipped samples with their times, the clock's rate and drift against the Brick's, and whether its source stays locked. The report is written as it goes. The buffer can be an app's own.
+  - **Record the inputs**: all of them in one 24-bit WAV, in `recordings/`.
+  - **MIDI monitor**: every port's messages in words and its clock's tempo; a test note and a clock out.
+  - **Interface info**: the channels at each rate, formats and clock sources in short, then everything the Brick reads.
+- **An iPad on the bottom port** can be given the tones, or metered and recorded, with 2, 4 or 8 channels. One direction at a time, as the port allows, so there is no loopback or clock check for it. The port is given back after; one that an app's clock link has is left alone.
+- **What only some interfaces have shows only with one plugged in**: the bluebox's tests, More channels, the clock source, the MIDI settings, Risky settings (USB 1.1). An interface plugged in or pulled out on the first screen is seen by itself.
+- Tests: `test_tone` (the signals, the loopback and clock sums against made-up patches, slips and clicks) and `test_tools.sh` (each tool whole, on the stand-in for ALSA with cables between its outputs and inputs). **Not run on a Brick yet**, nor with an iPad.
+
 ## 0.9.6
 
 **Taking it into an app:** nothing to change. HI5 takes this one, not 0.9.5, and its `gfx_line` calls become `gfx_stroke`; its picture is then the same to the pixel.
