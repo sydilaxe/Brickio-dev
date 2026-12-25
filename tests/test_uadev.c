@@ -138,6 +138,21 @@ int main(void)
     snprintf(cmd, sizeof cmd, "rm -rf %s", R);
     if (system(cmd)) {}
 
+    /* an output clocked by its input, Roland's way: the E-4's descriptors, as the Probe read them (2026-12-25) */
+    static const uint8_t e4[] = {
+        18, 1, 0, 2, 255, 0, 0, 64, 0x82, 0x05, 0xa4, 0x02, 0, 1, 1, 2, 0, 1, 9, 2, 106, 0, 4, 1, 0, 0x80, 240,
+        9, 4, 0, 0, 0, 255, 255, 0, 0,
+        9, 4, 1, 0, 0, 255, 2, 2, 0, 9, 4, 1, 1, 1, 255, 2, 2, 0, 7, 5, 0x0d, 0x05, 64, 0, 1,
+        9, 4, 2, 0, 0, 255, 2, 1, 0, 9, 4, 2, 1, 1, 255, 2, 1, 0, 7, 5, 0x8e, 0x25, 64, 0, 1,
+        9, 4, 3, 0, 2, 255, 3, 0, 0, 7, 5, 0x03, 0x02, 0, 2, 1, 7, 5, 0x84, 0x02, 0, 2, 0};
+    uint8_t plain[sizeof e4];
+    memcpy(plain, e4, sizeof e4);
+    for (size_t k = 0; k + 1 < sizeof plain; k++) if (plain[k] == 0x8e && plain[k + 1] == 0x25) plain[k + 1] = 0x05;
+    CHECK(uad_roland_clock_raw(e4, sizeof e4, 0x0582), "the E-4: its output is clocked by its input");
+    CHECK(!uad_roland_clock_raw(plain, sizeof plain, 0x0582), "the same without implicit feedback: not");
+    CHECK(!uad_roland_clock_raw(e4, sizeof e4, 0x0926), "another maker's: not said");
+    CHECK(!uad_roland_clock_raw(e4, 60, 0x0582) && !uad_roland_clock_raw(NULL, 0, 0x0582), "cut short, or none: not");
+
     /* USB configurations */
     static uint8_t raw[1024];
     size_t n = descriptors(raw);

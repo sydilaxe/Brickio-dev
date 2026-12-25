@@ -70,6 +70,8 @@ int main(void)
               dx_packet_frames(32000) == 32, "a packet's frames: 64 at 48 / 44.1 kHz, 128 at 96, 32 at 32");
     }
     CHECK(dx_whole_period(64, 48000, 96000) == 64, "48 on 96 kHz: 64 stays (%lu)", dx_whole_period(64, 48000, 96000));
+    CHECK(dx_whole_period(64, 48000, 44100) == 160 && dx_whole_period(256, 48000, 44100) == 320, "48 on 44.1 kHz (the E-4): 160 (147 there), 320 (%lu)",
+          dx_whole_period(64, 48000, 44100));
     CHECK(dx_whole_period(128, 48000, 48000) == 128, "the same rate: as asked (%lu)", dx_whole_period(128, 48000, 48000));
     CHECK(dx_whole_period(128, 44100, 44099) == 128, "no whole period near: as asked (%lu)", dx_whole_period(128, 44100, 44099));
     /* an interface like the bluebox (48 kHz only, S24_3LE): ALSA's plug over the null device, from a

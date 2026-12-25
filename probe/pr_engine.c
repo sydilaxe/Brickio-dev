@@ -1936,7 +1936,11 @@ static void write_report(PrEngine *e)
     if (e->notes.s) pr_printf(s, "%s", e->notes.s);
     int w = e->app_way[e->drv_app];
     if (e->o.firmware || e->o.bbtune) w = -1; /* (no search for the apps' way in the firmware or tuning test) */
-    if (!w && c->has_play) pr_printf(s, "No way of running it as one duplex stream started: the apps use two streams (a cushion more).\n");
+    int other_ran = 0; /* (the other driver ran it: this one is what's in the way, not the interface) */
+    for (int i = e->first; i < e->nruns; i++)
+        other_ran |= !strcmp(e->runs[i].card, c->id) && e->runs[i].driver != e->drv_app && e->runs[i].state == PR_DONE;
+    if (!w && c->has_play && other_ran) pr_printf(s, "It didn't start on the %s driver, the one it's on; it ran on the %s one.\n", e->drv_app ? "newer" : "built-in", e->drv_app ? "built-in" : "newer");
+    else if (!w && c->has_play) pr_printf(s, "No way of running it as one duplex stream started: the apps use two streams (a cushion more).\n");
     else if (w > 0) pr_printf(s, "The apps run it as %s on the %s driver.\n", dx_way_name(w), e->drv_app ? "newer" : "built-in");
     /* hw: (linked or not) that never started on the newer driver: a failure at one size (32 x 3 below what the
      * interface takes, on either driver) isn't "won't start" */
