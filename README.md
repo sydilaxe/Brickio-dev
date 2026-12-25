@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.5** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.6** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -48,7 +48,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `https.c/h` | **HTTP and HTTPS** (Mbed TLS, one pinned version for every app: `tools/app/mbedtls.mk`): the server's certificate always checked, unless a radio station's stream asks otherwise; redirects, chunked bodies, connections kept open, reads that can be called off | RadioScan's |
 | `wavrec.c/h` | **What the app plays, recorded to the card**: 16-bit stereo WAV from a bar line to the frame, written by a thread of its own, playable if the battery gives out, never over another file; up to 8 lanes as mono files beside the mix | HI5 |
 | `undo.c/h` | **Undo and redo**: the app gives its state before and after each press; a control turned is one change, only what the hand changed is put back, and each change can carry the page it was made on | TrimFX (HI5 had its own) |
-| `gfx.c/h`, `gfx_font.h` | **Drawing**, for an app that draws its own 640 x 480 framebuffer: fills, discs, rings, lines, filled shapes and text in two sizes, all clipped to the screen. No SDL. The font is Noto Sans Mono Bold (SIL OFL 1.1), made into `gfx_font.h` by `tools/mkfont.py` | Jaffedrone's (HI5, Columbia Street and Jaffedrone each had a copy) |
+| `gfx.c/h`, `gfx_font.h` | **Drawing**, for an app that draws its own 640 x 480 framebuffer: fills, discs, rings, lines (round or flat ends), filled shapes and text in two sizes, all clipped to the screen. No SDL. The font is Noto Sans Mono Bold (SIL OFL 1.1), made into `gfx_font.h` by `tools/mkfont.py` | Jaffedrone's (HI5, Columbia Street and Jaffedrone each had a copy) |
 | `brickio.h` | One include for all of it, and `BRICKIO_VERSION` | |
 
 ## Why an app would take it

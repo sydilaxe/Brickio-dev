@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.6
+
+**Taking it into an app:** nothing to change. HI5 takes this one, not 0.9.5, and its `gfx_line` calls become `gfx_stroke`; its picture is then the same to the pixel.
+
+- **A line with flat ends** (`gfx.h`: `gfx_stroke`), HI5's own. 0.9.5 said HI5's lines would only be shaded a little differently; in fact its stems, a dim glow under a bright wire drawn in short pieces, came out dotted, as each piece's round ends lay over the one before. `gfx_line` is as it was.
+- Tests: `test_gfx` draws a wire over its glow in short pieces, which must not break up, and compares `gfx_stroke` with a plain version.
+
 ## 0.9.5
 
 **Taking it into an app:** nothing to change. `gfx.c` is new: compile it to use it; it isn't in `brickio.h`. An app that has its own `src/gfx.c`, `src/gfx.h` and `src/font_data.h` (HI5, Columbia Street, Jaffedrone) can delete them and compile this one: the functions are the same, and so is the picture, except HI5's slanted lines, whose edges are shaded a little differently.

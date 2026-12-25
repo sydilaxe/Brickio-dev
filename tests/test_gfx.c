@@ -63,6 +63,25 @@ static void ref_line(float x0, float y0, float x1, float y1, float t, uint32_t c
             cover(x, y, c, r + .5f - sqrtf(ex * ex + ey * ey));
         }
 }
+/* flat ends: each column (row, when steep) the line passes, covered by t across it */
+static void ref_stroke(float x0, float y0, float x1, float y1, float t, uint32_t c)
+{
+    int steep = fabsf(y1 - y0) > fabsf(x1 - x0);
+    float a0 = steep ? y0 : x0, b0 = steep ? x0 : y0, a1 = steep ? y1 : x1, b1 = steep ? x1 : y1;
+    if (a0 > a1) {
+        float s = a0;
+        a0 = a1, a1 = s, s = b0, b0 = b1, b1 = s;
+    }
+    float d = a1 - a0, k = d > 1e-6f ? (b1 - b0) / d : 0.f, half = t * 0.5f * sqrtf(1.f + k * k);
+    for (int y = 0; y < SCREEN_H; y++)
+        for (int x = 0; x < SCREEN_W; x++) {
+            int a = steep ? y : x, b = steep ? x : y;
+            if (a < (int)floorf(a0) || a > (int)floorf(a1))
+                continue;
+            float at = fmaxf(a0, fminf(a1, a + .5f)), m = b0 + (at - a0) * k;
+            cover(x, y, c, fminf(m + half, b + 1.f) - fmaxf(m - half, (float)b));
+        }
+}
 static void ref_ring(float cx, float cy, float ro, float ri, uint32_t c)
 {
     for (int y = 0; y < SCREEN_H; y++)
@@ -121,6 +140,23 @@ int main(void)
         gfx_line(x0, y0, x1, y1, t, c);
         ref_line(x0, y0, x1, y1, t, c);
         same("line", i);
+        begin();
+        gfx_stroke(x0, y0, x1, y1, t, c);
+        ref_stroke(x0, y0, x1, y1, t, c);
+        same("stroke", i);
+    }
+    /* a bright wire over its glow, in short pieces, upright and level: no piece dims the one before */
+    for (int up = 0; up < 2; up++) {
+        memset(got, 0, sizeof bg);
+        for (float p = 100; p < 200; p += 3.3f)
+            for (int wire = 0; wire < 2; wire++)
+                gfx_stroke(up ? 300.5f : p, up ? p : 300.5f, up ? 300.5f : p + 3.3f, up ? p + 3.3f : 300.5f, wire ? 1.8f : 5.f, wire ? 0xffffff : 0x303030);
+        int low = 255;
+        for (int p = 101; p < 199; p++) {
+            int g = (int)(got[(up ? p : 300) * SCREEN_W + (up ? 300 : p)] & 255);
+            low = g < low ? g : low;
+        }
+        CHECK(low > 240, "a wire in pieces breaks up: down to %d", low);
     }
     for (int i = 0; i < 100; i++) {
         float x = rnd(-60, 700), y = rnd(-60, 540), r = i % 4 ? rnd(.3f, 60) : rnd(60, 300), t = rnd(.5f, 12);
