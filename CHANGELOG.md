@@ -1,5 +1,15 @@
 # Changes
 
+## 0.10.0
+
+**Taking it into an app:** nothing to change. To give an app the step editor, compile `stepseq.c` and `stepedit.c` and follow [docs/steps.md](docs/steps.md).
+
+- **A step editor every app can share** (`stepedit.c/h`, new), from the step pop-ups HI5 and Columbia Street each have. Every lane is on one page, and the buttons are `padnav`'s: the D-pad moves, X / B change, Y is the dice, hold L2 for what's done to a whole lane.
+- **No EUCLID / STEPS switch to find first.** A lane shows the pattern it plays; the first step changed makes its steps the player's and leaves the rest of the beat alone. L2 + A makes it even again.
+- The step picked shows all its locks at once, under the lanes.
+- `stepseq.c/h`, new: the lane itself, for the engine and the save. A lane of zeros is the app as it was, so old saves load as they were.
+- Tests: `test_stepedit`. RadioScan is the first app to take it. HI5 and Columbia Street keep their own for now. **Not run on a Brick yet.**
+
 ## 0.9.11
 
 **Taking it into an app:** nothing to change. `uap_set_title` and `uap_set_rows` with the same words give a thin line in place of the heading; `UAP_ROW_GAP` is new, to group the app's rows. An app whose help says where LATENCY, AUDIO MODE, DRIVER, WI-FI, USB MIDI, IPAD USB or BRICK AUDIO are should say "under MORE".
