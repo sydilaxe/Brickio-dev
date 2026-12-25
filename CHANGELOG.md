@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.1
+
+**Taking it into an app:** nothing to change. An app that uses the step editor with buttons of its own can now name them in its hints; the others see the hints they had.
+
+- **The step editor's hints can use an app's own button names.** `StepEdit` has `down`, `hold` and `dice`, for an app whose buttons follow another grammar. Columbia Street, where Y changes a value down, B is the shift and B + SELECT is the dice, uses them. See [docs/steps.md](docs/steps.md).
+- Tests: `test_stepedit` checks the hints with and without them. **Not run on a Brick yet.**
+
 ## 0.10.0
 
 **Taking it into an app:** nothing to change. To give an app the step editor, compile `stepseq.c` and `stepedit.c` and follow [docs/steps.md](docs/steps.md).
@@ -7,9 +14,8 @@
 - **A step editor every app can share** (`stepedit.c/h`, new), from the step pop-ups HI5 and Columbia Street each have. Every lane is on one page, and the buttons are `padnav`'s: the D-pad moves, X / B change, Y is the dice, hold L2 for what's done to a whole lane.
 - **No EUCLID / STEPS switch to find first.** A lane shows the pattern it plays; the first step changed makes its steps the player's and leaves the rest of the beat alone. L2 + A makes it even again.
 - The step picked shows all its locks at once, under the lanes.
-- An app whose buttons follow another grammar passes its own and says so in the hints (`down`, `hold`, `dice`).
 - `stepseq.c/h`, new: the lane itself, for the engine and the save. A lane of zeros is the app as it was, so old saves load as they were.
-- Tests: `test_stepedit`. RadioScan and Columbia Street take it first. HI5 keeps its own for now. **Not run on a Brick yet.**
+- Tests: `test_stepedit`. RadioScan is the first app to take it. HI5 and Columbia Street keep their own for now. **Not run on a Brick yet.**
 
 ## 0.9.11
 
