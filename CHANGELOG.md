@@ -1,6 +1,6 @@
 # Changes
 
-## 0.9.9
+## 0.9.10
 
 **Taking it into an app:** nothing to change. `boundcall.h` is new (header only, used by `usbaudio.c`).
 
@@ -9,7 +9,19 @@ From a Roland E-4's first session (Conduit 1.7 on a Brick Pro: silent, then froz
 - **The E-4 goes to the newer driver by itself.** Its output takes its clock from its input, Roland's way, with 125 us packets. On the built-in driver neither starts: the output waits for the input, the input for the output, and the kernel says `Unable to change format on ep #8e: already in use`. 0.7.2's rule for packets under a millisecond kept it there. Now a Roland interface whose USB descriptors say this (`uadev.h`: `uad_roland_clock`) is moved, unless `driver@0582:02a4=builtin` says otherwise. The Probe ran it clean there at every size from 48 x 2 to 128 x 3, the 48 x 2 for 30 s (8.3 ms, estimated, at its own 44.1 kHz). Other interfaces with such packets (the MCHStreamer, the MixPre-6 II's USB 2 mode) stay where they were.
 - **An interface that stops answering no longer freezes the app.** Closing its stream waited for it for ever. The close is now waited for a second; then the interface is taken off the USB bus and put back, which ends the wait as unplugging it does. One that never played at all is then left alone, and the sound goes to the default device, until a device is chosen on the pop-up. The log has an ISSUE for it.
 - The Probe says when the driver an interface is on is what's in the way ("It didn't start on the built-in driver, the one it's on; it ran on the newer one"), not that it can't run as one stream.
-- Tests: `test_boundcall`; the E-4's descriptors in `test_uadev`; 48 kHz on a 44.1 kHz interface in `test_duplex`. **Not run on a Brick yet**: the USB reset, the E-4 under an app at 48 kHz (ALSA converts, 160 frames a period), and the E-4 as the input alone with the sound out of the Brick.
+- Tests: `test_boundcall`; the E-4's descriptors in `test_uadev`; 48 kHz on a 44.1 kHz interface in `test_duplex`. On a Brick Pro (Conduit 1.7, with `driver@0582:02a4=new` in `audio.txt`) the E-4 worked as the input alone, with the sound out of the Brick. **Not run on a Brick yet**: the move to the newer driver by itself, the USB reset, and both directions at once under an app at 48 kHz (ALSA converts, 160 frames a period).
+
+## 0.9.9
+
+**Taking it into an app:** where `perf_audio_output` gets the sound before the routing's dip (`uar_follow`'s g0 .. g1), call `perf_audio_gain(g0, g1, frames)` before it. The rest needs no change.
+
+From logs of the apps on a Brick Pro, with a bluebox and an MCHStreamer:
+
+- **AUTO's buffer no longer grows because an interface was unplugged.** The dropouts of one pulled out and put back counted as the buffer's: an MCHStreamer went from 64 to 128 frames, and that was kept for the next start. The count now starts over 3 s after an output opens. An `auto@` line in `audio.txt` that came from this stays until it's deleted.
+- **DUPLEX keeps more in hand where the interface's clock drifts and its sound goes 1 ms at a time** (the built-in driver at 32 and 64 frames). The quarter of a period that was kept is less than one such transfer, so the output could go dry in one step. Where the hold has been seen to fall, 1 ms is kept. An interface that holds steady gets no more latency.
+- **The log names the driver the interface is really on.** One kept on the built-in driver was logged as on `snd-usb-audio-bk` if that was loaded.
+- **A change of routing is no longer logged as a click** (`perf_audio_gain`, new): the check was made on the sound before the fade that hides the change.
+- New: `kd_card_driver`. Tests: `test_dxride` with 1 ms transfers and a slow drift, `test_uabrick` with an interface pulled out and put back, `test_perflog` with a cut in and out of a fade. **The drift fix has only run against the stand-in for ALSA**, not on an MCHStreamer.
 
 ## 0.9.8
 

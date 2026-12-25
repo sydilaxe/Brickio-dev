@@ -295,7 +295,7 @@ static inline int uad_usbdir(int card, char *dir, size_t n)
 /* 1 if raw descriptors are of an interface whose output takes its clock from its input, Roland's way: a vendor-specific
  * streaming interface with an isochronous input marked implicit feedback. Linux 4.9's own driver starts the output
  * only once the input sends, and these send only once the output plays: neither ever starts, and the input can't be
- * set up beside the output (EBUSY). 5.15's driver sends first (playback_first). vendor: the USB vendor. New in 0.9.9 */
+ * set up beside the output (EBUSY). 5.15's driver sends first (playback_first). vendor: the USB vendor. New in 0.9.10 */
 static inline int uad_roland_clock_raw(const uint8_t *raw, size_t len, unsigned vendor)
 {
     if (!raw || vendor != 0x0582) return 0;

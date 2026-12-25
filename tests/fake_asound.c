@@ -38,6 +38,7 @@ long fake_heard_n;
 static double heard_t0;
 volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
 volatile int fake_queue;        /* the newer driver's low-latency playback: up to that many frames taken from the buffer ahead of their time */
+volatile int fake_burst;        /* both ways move that many frames at once, as USB transfers do: the input's when they are all in, the output's ahead */
 volatile int fake_pad;          /* a delay that says that much more than is there */
 static long took;
 volatile int fake_slip_ms;      /* set: the input stops for that long, once, then goes on */
@@ -80,6 +81,7 @@ static void run_one(Pcm *p)
     double el = now() - p->t0;
     if (!p->cap && el > 0 && fake_take) took += fake_take, fake_take = 0;
     long hw = el <= 0 ? 0 : (long)(el * RATE * (p->cap ? 1 : 1 + fake_ppm / 1e6)) + (p->cap ? 0 : took);
+    if (fake_burst && el > 0) hw = p->cap ? hw / fake_burst * fake_burst : (hw / fake_burst + 1) * fake_burst;
     p->clock = hw;
     if (!p->cap && fake_queue) { const long a = p->appl < hw + fake_queue ? p->appl : hw + fake_queue; hw = a > hw ? a : hw; }
     if (p->cap) p->hw = hw > p->hw ? hw : p->hw;

@@ -10,7 +10,7 @@
  *   bc_end(c);                             let go of it: a call still running goes on by itself
  *
  * With no memory or no thread for it, bc_start makes the call itself and returns NULL: bc_wait(NULL) is 1.
- * New in 0.9.9 */
+ * New in 0.9.10 */
 #ifndef BRICKIO_BOUNDCALL_H
 #define BRICKIO_BOUNDCALL_H
 
