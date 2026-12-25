@@ -16,7 +16,7 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxride test_dxlog test_dxconv test_bkride test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxride test_dxlog test_dxconv test_bkride test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo test_gfx
 
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
@@ -38,6 +38,10 @@ build/test_wavrec: tests/test_wavrec.c src/wavrec.c $(HDR)
 build/test_undo: tests/test_undo.c src/undo.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_undo.c src/undo.c
+
+build/test_gfx: tests/test_gfx.c src/gfx.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_gfx.c src/gfx.c -lm
 
 build/test_aclock: tests/test_aclock.c src/aclock.c $(HDR)
 	@mkdir -p build

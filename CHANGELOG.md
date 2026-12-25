@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.5
+
+**Taking it into an app:** nothing to change. `gfx.c` is new: compile it to use it; it isn't in `brickio.h`. An app that has its own `src/gfx.c`, `src/gfx.h` and `src/font_data.h` (HI5, Columbia Street, Jaffedrone) can delete them and compile this one: the functions are the same, and so is the picture, except HI5's slanted lines, whose edges are shaded a little differently.
+
+- **The drawing three apps each had a copy of** (`gfx.c/h`, `gfx_font.h`, new), from Jaffedrone, which had every function and the fastest of each: fills, discs, rings, lines, shapes and text into a 640 x 480 buffer.
+- **A slanted line costs its length, not its box.** Only the pixels near the line are worked out: a line across the screen takes 32 us on a computer, where Jaffedrone's took 1,060, for the same picture.
+- Tests: `test_gfx` compares every shape with a plain version that works out every pixel, on random input on and off the screen, and checks that nothing is written outside the buffer.
+
 ## 0.9.4
 
 **Taking it into an app:** nothing to change. New and optional: `dx_added`. An app shouldn't take 0.9.3: on a bluebox its fix makes the sound buzz before each restart.
