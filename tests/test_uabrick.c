@@ -155,6 +155,27 @@ int main(void)
     ua_stop(), link_follow_stop();
     CHECK(ua_brick() == 0 && !up && stopped == s0 + 1, "closing, the audio first");
 
+    /* AUTO's buffer. An interface pulled out and put back (an MCHStreamer): dropouts as it goes, on what stands in for it
+     * and as it opens again, spread over 20 s. They aren't the buffer's, and it stays; later ones are, and it grows */
+    brick_mode = 0, buf_user = 0, buffer = 64, grow_at = 0;
+    Uint32 t = 1000;
+#define FOR_S(s) for (const Uint32 end = t + (s) * 1000; t < end; t += 100) auto_grow(t)
+#define DROPS(n) atomic_fetch_add(&dropouts, n)
+    just_opened = 1;
+    FOR_S(30);
+    CHECK(buffer == 64, "AUTO, nothing missed: 64 (%d)", buffer);
+    DROPS(1), just_opened = 1; FOR_S(1);  /* gone: the output stands in */
+    DROPS(2); FOR_S(15);
+    DROPS(1), just_opened = 1; FOR_S(1);  /* back */
+    DROPS(2); FOR_S(40);
+    CHECK(buffer == 64, "AUTO, the interface pulled out and put back: still 64 (%d)", buffer);
+    DROPS(2); FOR_S(21);
+    CHECK(buffer == 64, "AUTO, two dropouts: still 64 (%d)", buffer);
+    DROPS(3); FOR_S(21);
+    CHECK(buffer == 256, "AUTO, three dropouts of its own: it grows, to the least on two streams (%d)", buffer);
+    buf_user = 256, DROPS(5); FOR_S(30);
+    CHECK(buffer == 256, "a buffer that was chosen stays (%d)", buffer);
+
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "ok", checks, fails);
     return fails != 0;
 }

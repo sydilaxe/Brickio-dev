@@ -34,7 +34,7 @@ static void lg(const char *tag, const char *fmt, ...)
     va_end(ap);
 }
 
-static int drift_ppm, take, queue, pad;
+static int drift_ppm, take, queue, pad, burst, periods = 3, size = 64;
 typedef struct { unsigned xruns, rides, worst, added; int holes; int starts, before, after; double gap_ms; } Res;
 static Res go(int stop_dry, int late, int every, double secs)
 {
@@ -46,10 +46,11 @@ static Res go(int stop_dry, int late, int every, double secs)
     long *hn = dlsym(l, "fake_heard_n");
     *starts = 0, *hn = 0, memset(heard, 0, 48000 * 6 * sizeof *heard);
     n = 0, late_ms = late, every_ms = every;
-    DxConfig c = {.card = "pcm:fake", .ch_in = 2, .ch_out = 2, .frames = 64, .periods = 3, .period = period, .log = lg,
+    DxConfig c = {.card = "pcm:fake", .ch_in = 2, .ch_out = 2, .frames = size, .periods = periods, .period = period, .log = lg,
                   .rate = 48000, .native = 1, .stop_dry = stop_dry};
     *(volatile int *)dlsym(l, "fake_queue") = queue;
     *(volatile int *)dlsym(l, "fake_pad") = pad;
+    *(volatile int *)dlsym(l, "fake_burst") = burst;
     if (queue || pad) setenv("DX_QUEUED", "1", 1);
     else unsetenv("DX_QUEUED");
     int e = dx_start(&c, err, sizeof err);
@@ -130,6 +131,20 @@ int main(int argc, char **argv)
     Res w = go(0, 0, 0, 3.5);
     CHECK(w.starts == 1 && w.holes <= 3 && w.gap_ms < 5 && w.added > 40, "a wrong count: found out at the first gap (%d starts, %d holes, %.1f ms, %u put in)", w.starts, w.holes, w.gap_ms, w.added);
     pad = 0, drift_ppm = 0;
+    /* the MCHStreamer on the built-in driver, sped up: a slow drift, and 1 ms of frames (48) taken at once, more than the
+     * quarter of a period that was kept. It ran dry when a transfer came just before a write rather than after it */
+    drift_ppm = 400, burst = 48;
+    Res b = go(0, 0, 0, 5.5);
+    CHECK(b.starts == 1 && b.rides == 0 && b.holes == 0, "a slow drift, 1 ms at a time: never dry (%u, the worst %u frames, %d holes)", b.rides, b.worst, b.holes);
+    CHECK(b.added > 0 && b.added < 200, "...%u put in", b.added);
+    /* the same transfers and no drift: nothing put in, whatever is held, so no more latency than before */
+    drift_ppm = 0;
+    for (int k = 0; k < 4; k++) {
+        size = k & 1 ? 128 : 64, periods = k & 2 ? 3 : 2;
+        Res s = go(0, 0, 0, 1.6);
+        CHECK(s.added == 0 || periods == 2, "%d x %d, 1 ms at a time: nothing put in (%u)", size, periods, s.added);
+    }
+    size = 64, periods = 3, burst = 0;
     CHECK(on.added == 0, "an app late once adds nothing (%u)", on.added);
     /* 20 ms late, ten periods and more to catch up with, as an app is while it starts */
     Res far = go(0, 20, 0, 1.6);

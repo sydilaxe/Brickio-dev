@@ -193,9 +193,11 @@ int main(void)
     char lp[512], tg[256];
     snprintf(lp, sizeof lp, "%s/sys/class/sound/card1/device/driver", R);
     CHECK(kd_lowlat(1, why, sizeof why) == -1, "no driver link: not known");
+    CHECK(!kd_card_driver(1, why, sizeof why) && !*why && !kd_card_driver(-1, why, sizeof why), "...and no driver's name");
     snprintf(tg, sizeof tg, "../../../../bus/usb/drivers/snd-usb-audio");
     if (symlink(tg, lp)) {}
     CHECK(kd_lowlat(1, why, sizeof why) == 0 && strstr(why, "on snd-usb-audio: no low-latency"), "the built-in driver: off (%s)", why);
+    CHECK(kd_card_driver(1, why, sizeof why) && !strcmp(why, "snd-usb-audio"), "a card kept on the built-in driver is named so (%s)", why);
     unlink(lp);
     snprintf(tg, sizeof tg, "../../../../bus/usb/drivers/snd-usb-audio-bk");
     if (symlink(tg, lp)) {}

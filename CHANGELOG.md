@@ -1,5 +1,17 @@
 # Changes
 
+## 0.9.9
+
+**Taking it into an app:** where `perf_audio_output` gets the sound before the routing's dip (`uar_follow`'s g0 .. g1), call `perf_audio_gain(g0, g1, frames)` before it. The rest needs no change.
+
+From logs of the apps on a Brick Pro, with a bluebox and an MCHStreamer:
+
+- **AUTO's buffer no longer grows because an interface was unplugged.** The dropouts of one pulled out and put back counted as the buffer's: an MCHStreamer went from 64 to 128 frames, and that was kept for the next start. The count now starts over 3 s after an output opens. An `auto@` line in `audio.txt` that came from this stays until it's deleted.
+- **DUPLEX keeps more in hand where the interface's clock drifts and its sound goes 1 ms at a time** (the built-in driver at 32 and 64 frames). The quarter of a period that was kept is less than one such transfer, so the output could go dry in one step. Where the hold has been seen to fall, 1 ms is kept. An interface that holds steady gets no more latency.
+- **The log names the driver the interface is really on.** One kept on the built-in driver was logged as on `snd-usb-audio-bk` if that was loaded.
+- **A change of routing is no longer logged as a click** (`perf_audio_gain`, new): the check was made on the sound before the fade that hides the change.
+- New: `kd_card_driver`. Tests: `test_dxride` with 1 ms transfers and a slow drift, `test_uabrick` with an interface pulled out and put back, `test_perflog` with a cut in and out of a fade. **The drift fix has only run against the stand-in for ALSA**, not on an MCHStreamer.
+
 ## 0.9.8
 
 **Taking it into an app:** nothing to change: the code is 0.9.7's. An app on 0.9.7 can stay on it.
