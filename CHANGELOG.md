@@ -1,5 +1,16 @@
 # Changes
 
+## 0.9.9
+
+**Taking it into an app:** nothing to change. `boundcall.h` is new (header only, used by `usbaudio.c`).
+
+From a Roland E-4's first session (Conduit 1.7 on a Brick Pro: silent, then frozen until it was unplugged) and its Probe report:
+
+- **The E-4 goes to the newer driver by itself.** Its output takes its clock from its input, Roland's way, with 125 us packets. On the built-in driver neither starts: the output waits for the input, the input for the output, and the kernel says `Unable to change format on ep #8e: already in use`. 0.7.2's rule for packets under a millisecond kept it there. Now a Roland interface whose USB descriptors say this (`uadev.h`: `uad_roland_clock`) is moved, unless `driver@0582:02a4=builtin` says otherwise. The Probe ran it clean there at every size from 48 x 2 to 128 x 3, the 48 x 2 for 30 s (8.3 ms, estimated, at its own 44.1 kHz). Other interfaces with such packets (the MCHStreamer, the MixPre-6 II's USB 2 mode) stay where they were.
+- **An interface that stops answering no longer freezes the app.** Closing its stream waited for it for ever. The close is now waited for a second; then the interface is taken off the USB bus and put back, which ends the wait as unplugging it does. One that never played at all is then left alone, and the sound goes to the default device, until a device is chosen on the pop-up. The log has an ISSUE for it.
+- The Probe says when the driver an interface is on is what's in the way ("It didn't start on the built-in driver, the one it's on; it ran on the newer one"), not that it can't run as one stream.
+- Tests: `test_boundcall`; the E-4's descriptors in `test_uadev`; 48 kHz on a 44.1 kHz interface in `test_duplex`. **Not run on a Brick yet**: the USB reset, the E-4 under an app at 48 kHz (ALSA converts, 160 frames a period), and the E-4 as the input alone with the sound out of the Brick.
+
 ## 0.9.8
 
 **Taking it into an app:** nothing to change: the code is 0.9.7's. An app on 0.9.7 can stay on it.

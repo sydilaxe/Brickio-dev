@@ -27,6 +27,7 @@
 #include "pwfree.h"
 #include "blocktime.h"
 #include "uadev.h"
+#include "boundcall.h"
 #include "uaclock.h"
 #include "midi.h"
 #include "uaipad.h"
@@ -278,6 +279,18 @@ static int sub_ms_packets(const char *key)
     return 0;
 }
 
+/* 1 if the interface (its key) can only run on the newer driver: its output takes its clock from its input, Roland's
+ * way (uadev.h: uad_roland_clock). The E-4, 125 us packets too, ran clean on it on a Brick Pro at every size from 48 x 2,
+ * and never started on the built-in one (BrickIO Probe, 2026-12-25) */
+static int needs_new_driver(const char *key)
+{
+    for (int card = 0; card < 32; card++) {
+        char k[24];
+        if (uad_key(card, k, sizeof k) && !strcmp(k, key) && uad_roland_clock(card)) return 1;
+    }
+    return 0;
+}
+
 static void load_choices(void)
 {
     FILE *f = fopen(pin_settings, "r");
@@ -316,7 +329,7 @@ static int want_new_driver(const char *key)
 {
     int k = devset_slot(key, 0);
     if (k >= 0 && devset[k].driver >= 0) return devset[k].driver;
-    if (driver_general && !NEW_DRIVER_SUBMS && sub_ms_packets(key)) {
+    if (driver_general && !NEW_DRIVER_SUBMS && sub_ms_packets(key) && !needs_new_driver(key)) {
         snprintf(drv_note, sizeof drv_note, "%s stays on the built-in driver: its packets come more often than every millisecond, "
                  "which the newer driver hasn't been run with on a Brick yet (driver@%s=new to try it)", key, key);
         return 0;
@@ -1044,6 +1057,62 @@ static int rmul(void) { return rate_hz > 96000 ? 4 : rate_hz > 48000 ? 2 : 1; }
 static int sdl_start(void) { return 256 * rmul(); }
 static int max_buffer(void) { int m = 2048 * rmul(); return m > MAXFR ? MAXFR : m; }
 
+/* ---------------------------------------------------------------- closing (0.9.9)
+ * SDL_CloseAudioDevice waits for the device's thread, and that one for the interface: one that has stopped for good
+ * held the app's main thread until it was unplugged. So the close is waited for a second; then the interface is
+ * taken off the USB bus and put back (its "authorized" file), which ends the thread's wait as unplugging it does.
+ * An interface that never played at all is left alone after that (stalled), each way by itself: opened again it would only
+ * stop again. Until the app ends, or a device or a driver is chosen */
+static char stalled[2][24];         /* by key: 0 the output, 1 the input */
+static unsigned open_calls, open_w; /* out_calls and the ring's w as each was opened */
+
+static int is_stalled(const char *dev, int capture)
+{
+    if (!stalled[capture][0]) return 0;
+    int usb, card = card_of(dev, &usb);
+    char key[24];
+    return card >= 0 && usb && uad_key(card, key, sizeof key) && !strcmp(key, stalled[capture]);
+}
+
+static void close_call(void *a) { SDL_CloseAudioDevice((SDL_AudioDeviceID)(uintptr_t)a); }
+static char usb_path[PATH_MAX + 16]; /* (static: a write that never comes back still has it) */
+static void usb_off(void *a) { rts_write_file(a, "0"); }
+static void usb_on(void *a) { rts_write_file(a, "1"); }
+
+/* closes *dev; 1 if the interface had to be reset for it (its card has gone and come back: choose again) */
+static int close_dev(SDL_AudioDeviceID *dev, const char *name, int capture)
+{
+    static int jammed; /* a reset that never came back: no other */
+    if (!*dev) return 0;
+    char dir[PATH_MAX] = "", key[24] = "";
+    int usb, card = card_of(name, &usb), reset = 0;
+    if (card >= 0 && usb && uad_usbdir(card, dir, sizeof dir)) uad_key(card, key, sizeof key);
+    BcCall *c = bc_start(close_call, (void *)(uintptr_t)*dev);
+    *dev = 0;
+    if (!bc_wait(c, 1000)) {
+        const int never = capture ? atomic_load(&ring.w) == open_w : atomic_load(&out_calls) - open_calls < 16;
+        if (never && *key) {
+            snprintf(stalled[capture], sizeof stalled[capture], "%s", key);
+            if (!capture) snprintf(stalled[1], sizeof stalled[1], "%s", key); /* (nor is its input any use as the clock) */
+        }
+        lg("ISSUE", "the %s's stream doesn't end: %s has stopped answering%s", capture ? "input" : "output", *name ? name : "the default device",
+           never && *key ? ". It never ran: left alone from now on (choosing a device tries it again)" : "");
+        if (*dir && !jammed) {
+            snprintf(usb_path, sizeof usb_path, "%s/authorized", dir);
+            BcCall *u = bc_start(usb_off, usb_path);
+            const int off = bc_wait(u, 2000);
+            bc_end(u);
+            const int freed = off && bc_wait(c, 2000);
+            if (off) u = bc_start(usb_on, usb_path), jammed = !bc_wait(u, 3000), bc_end(u);
+            else jammed = 1;
+            lg("AUDIO", "%s taken off the USB bus and put back: %s", key, freed ? "the stream ended" : "the stream still hasn't ended (restart the Brick)");
+            tuned_card = -1, reset = 1;
+        }
+    }
+    bc_end(c);
+    return reset;
+}
+
 /* ---------------------------------------------------------------- choosing and opening */
 static const char *pick(int capture)
 {
@@ -1053,14 +1122,14 @@ static const char *pick(int capture)
         if (!strcasecmp(want, "internal")) return NULL;
         for (int i = 0; i < n; i++) {
             const char *d = SDL_GetAudioDeviceName(i, capture);
-            if (d && !strcmp(d, want)) return d;
+            if (d && !strcmp(d, want) && !is_stalled(d, capture)) return d;
         }
     }
     const char *env = app_env(cfg.app, capture ? "INPUT" : "AUDIO");
     if (env && !strcasecmp(env, "internal")) return NULL;
     for (int i = 0; i < n; i++) {
         const char *d = SDL_GetAudioDeviceName(i, capture);
-        if (!d) continue;
+        if (!d || is_stalled(d, capture)) continue;
         if (env && *env && strcasecmp(env, "auto") ? strcasestr(d, env) != NULL : is_usb(d)) return d;
     }
     return NULL;
@@ -1130,7 +1199,7 @@ static void open_out(const char *name)
     char keep[128];
     snprintf(keep, sizeof keep, "%s", name ? name : "");
     name = *keep ? keep : NULL;
-    if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
+    if (close_dev(&out_dev, out_name, 0)) snprintf(keep, sizeof keep, "%s", (name = pick(0)) ? name : ""), name = *keep ? keep : NULL;
     atomic_store(&rt_out, 0);
     clock_apply(name);
     char rates[96];
@@ -1156,6 +1225,7 @@ static void open_out(const char *name)
     lg("AUDIO", "out: %s, %d ch (pair %d), %d Hz, %d frames (%.1f ms), SDL %s%s%s%s", name ? name : "default", ch, atomic_load(&out_pair) + 1,
        have.freq, have.samples, have.samples * 1000.0 / RATE, SDL_GetCurrentAudioDriver(), *rates ? ", rates " : "", rates,
        g ? " | no USB output: the speaker stays silent" : "");
+    open_calls = atomic_load(&out_calls);
     hw_at = SDL_GetTicks() + 1200;
     if (cfg.opened) cfg.opened(have.samples, name ? name : "default");
     if (direct_out) tune_card(name);
@@ -1167,7 +1237,7 @@ static void open_in(const char *name)
     char keep[128];
     snprintf(keep, sizeof keep, "%s", name ? name : "");
     name = *keep ? keep : NULL;
-    if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
+    if (close_dev(&in_dev, in_name, 1)) snprintf(keep, sizeof keep, "%s", (name = pick(1)) ? name : ""), name = *keep ? keep : NULL;
     atomic_store_explicit(&have_in, 0, memory_order_release);
     atomic_store(&rt_in, 0);
     char rates[96];
@@ -1189,7 +1259,7 @@ static void open_in(const char *name)
     atomic_store(&in_block, have.samples > 0 ? have.samples : buffer);
     lg("AUDIO", "in: %s, %d ch (pair %d), %d Hz, %d frames%s%s", name ? name : "default", ch, atomic_load(&in_pair) + 1, have.freq, have.samples,
        *rates ? ", rates " : "", rates);
-    seen_w = atomic_load(&ring.w);
+    seen_w = open_w = atomic_load(&ring.w);
     last_in_check = SDL_GetTicks();
     atomic_store_explicit(&have_in, 1, memory_order_release);
     hw_at = SDL_GetTicks() + 1200;
@@ -1280,11 +1350,11 @@ static int start_duplex(const char *o, const char *i)
 {
     char keep_o[128], keep_i[128], id[48], key[24], rates[96], err[400];
     snprintf(keep_o, sizeof keep_o, "%s", o), snprintf(keep_i, sizeof keep_i, "%s", i ? i : "");
-    if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0; /* the card is one stream each way: SDL's go first */
-    if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
+    const int was_reset = close_dev(&out_dev, out_name, 0) | close_dev(&in_dev, in_name, 1); /* the card is one stream each way: SDL's go first */
     atomic_store_explicit(&have_in, 0, memory_order_release);
     dx_stop();
     duplex_on = 0;
+    if (was_reset && (is_stalled(keep_o, 0) || (*keep_i && is_stalled(keep_i, 1)))) return 0; /* (follow chooses again) */
     dev_ids(keep_o, key, id);
     int kn = known(key);
     if (!buf_user) { /* AUTO: where this card settled, else where the Probe's reports put it, else the lowest */
@@ -1351,8 +1421,8 @@ static int start_duplex(const char *o, const char *i)
 static void close_all(void)
 {
     dx_stop(), duplex_on = 0;
-    if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
-    if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
+    close_dev(&out_dev, out_name, 0);
+    close_dev(&in_dev, in_name, 1);
     atomic_store_explicit(&have_in, 0, memory_order_release);
     out_name[0] = in_name[0] = 0;
 }
@@ -1399,7 +1469,7 @@ static void follow(int force)
     if (out_changes && !force) buffer_for(o), matched_period = 0;
     if (out_changes) open_out(o);
     if (cfg.no_input) { /* playback only: no input opened at all */
-        if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
+        close_dev(&in_dev, in_name, 1);
         atomic_store_explicit(&have_in, 0, memory_order_release);
         in_name[0] = 0;
     } else if (force || out_changes || !in_dev || strcmp(i ? i : "", in_name))
@@ -1826,8 +1896,8 @@ void ua_stop(void)
     }
     if (kdrv_on) kd_guard_clear(); /* a clean end: the newer driver stays on for the next start */
     dx_stop(), duplex_on = 0;
-    if (out_dev) SDL_CloseAudioDevice(out_dev), out_dev = 0;
-    if (in_dev) SDL_CloseAudioDevice(in_dev), in_dev = 0;
+    close_dev(&out_dev, out_name, 0);
+    close_dev(&in_dev, in_name, 1);
     rts_irq_restore(&irq_saved), restore_pm(), tuned_card = -1;
     rts_noidle_close(&noidle_fd);
     started = 0;
@@ -1840,6 +1910,7 @@ void ua_stop(void)
 
 void ua_cycle_device(int capture, int dir)
 {
+    stalled[0][0] = stalled[1][0] = 0; /* (one that stopped may be tried again) */
     int n = SDL_GetNumAudioDevices(capture), idx = -1;
     char *want = capture ? in_want : out_want;
     for (int i = 0; i < n; i++)

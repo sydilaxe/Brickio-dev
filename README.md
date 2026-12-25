@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.8** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.9.9** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -34,6 +34,7 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `uadev.h` | **What an interface offers**, header only: every setting of every stream (format, channels and rates together, each PCM device), its USB identity (`0926:0206`, what `audio.txt` keys its settings by), its USB configurations and the channels each offers. So `usbaudio.c` opens the most channels the rate allows on an interface it has never seen, can run the interface's own rate, and can move one to a configuration with more channels | new in 0.7 |
 | `pwfree.h` | **PipeWire letting go of an interface**, header only: MustardOS's PipeWire can keep a USB interface open as the system's sound (a MixPre-6 II), and the direct path then can't open it. `usbaudio.c` asks it to let go (`wpctl`: the device's profile off) before opening, and gives it back when the app ends, after a crash too (a giver process) and after a freeze (`pipewire-off.txt`, at the next start). `<APP>_PIPEWIRE=keep` leaves it to PipeWire | new in 0.7 |
 | `blocktime.h` | The time each audio block stands for, header only: with `ua_block_time` and `midi_poll_block`, every MIDI note on its own frame, a fixed time after it was played | new in 0.6 |
+| `boundcall.h` | A call that may never come back, waited for so long and no longer, header only: `usbaudio.c` closes a stream with it, so an interface that has stopped answering can't freeze the app | new in 0.9.9 |
 | `rtsys.h` | The system around the audio, header only: memory locked, the cores out of deep idle, USB autosuspend off, the USB interrupt on an audio core | new |
 | `tune.c/h` | **The audio mode** (on by default from 0.4): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off once the app is done with the network (unless it syncs over Wi-Fi), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
 | `kdrv.c/h` | **The newer USB audio driver, for the app** (on by default from 0.4): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before. A run with it that doesn't end cleanly turns it off for that app (`driver-off.txt`) | new |
