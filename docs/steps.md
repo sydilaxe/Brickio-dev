@@ -52,7 +52,7 @@ static StepEdit steps = {.title = "STEPS", .close = "START+Y", .info = info, .la
 - **On the audio thread**: `sq_hit(&lane, step)`, then the step's locks, and `sq_cond(lock, pass)` with
   `pass = step / len`. The app says what each lock does.
 - **Buttons**: `ste_button(&steps, PN_X, mods, repeat)` with `padnav`'s buttons, `ste_tick` every frame with whether L1 is
-  held. START, MENU and closing (`ste_close`) are the app's. An app whose Y changes values down and B closes passes its Y as
-  `PN_B` and keeps B.
+  held. START, MENU and closing (`ste_close`) are the app's. An app whose Y changes values down and B is the shift passes its
+  Y as `PN_B`, B held as `PN_L2` and another button as `PN_Y`, and says so in `down`, `hold` and `dice` for the hints.
 - **Drawing**: `ste_draw` takes the audio pop-up's `UapDraw`.
 - **Saving**: `sq_write` and `sq_read`, one line a lane.
