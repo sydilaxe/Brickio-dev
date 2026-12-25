@@ -100,7 +100,7 @@ Send the outputs, and for steps 5 to 8 whether the audio was clean. Then the sam
 
 ## Inside the apps (brickio 0.7.5): the IPAD USB row
 
-Hold MENU for the audio pop-up: **IPAD USB** is the last of brickio's rows, shown when the app ships the two
+Hold MENU for the audio pop-up and press A on **MORE**: **IPAD USB** is one of its rows, shown when the app ships the two
 modules. Left / right (or A) steps OFF → RECORD → RECORD 4 CH → RECORD 8 CH → SAMPLE → SAMPLE 4 CH → SAMPLE 8 CH:
 
 - **RECORD**: the iPad records the app. A copy of the app's output goes to the iPad, while the app keeps

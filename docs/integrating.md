@@ -296,7 +296,11 @@ if (uap_is_open()) uap_draw(&my_draw, 0, 0, screen_w, screen_h);
 
 `UapDraw` is two functions, `fill(x, y, w, h, rgb)` and `text(x, y, s, rgb)` in the app's own font, its
 character width and row height, and its colours (`shade` darkens the page behind; 0 leaves it). The box is
-centred in the area it's given and scrolls when the rows don't fit. Put `UAP_HINT` ("hold MENU: audio") in
+centred in the area it's given. **One page (0.9.11):** the devices, channels, clock and buffer, the app's rows and one
+line of status; LATENCY, AUDIO MODE, DRIVER, WI-FI, USB MIDI, IPAD USB, BRICK AUDIO and the status in full are on the page
+MORE opens (B: back). It draws the rows a little closer when that makes them fit, and scrolls only past that: some 14 rows
+at 640 x 480 with a 22-pixel font, 6 of them brickio's at most and MORE one, so keep the app's to 7. A heading that is only
+the app's name (`uap_set_title`) is a thin line instead; `UAP_ROW_GAP` puts one above a row, to group them. Put `UAP_HINT` ("hold MENU: audio") in
 the footer.
 
 **Keeping it short (0.7.3).** When the app's rows are many (an output for each voice, an input for each track),
