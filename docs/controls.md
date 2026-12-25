@@ -15,6 +15,8 @@ Every app is played from the front panel. The shoulders only modify.
 
 The page you were on, and the row and column on every page, come back at the next start.
 
+The step editor (`stepedit`, [steps.md](steps.md)) keeps to the same scheme.
+
 ## In an app
 
 ```c

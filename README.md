@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.9.11** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.10.0** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -39,6 +39,8 @@ apps' own code. Anything new is opt-in, but for 0.4's audio mode and newer drive
 | `tune.c/h` | **The audio mode** (on by default from 0.4): the processor at full speed, every interrupt but USB's kept off the audio cores, Wi-Fi off once the app is done with the network (unless it syncs over Wi-Fi), the audio threads above PipeWire. All put back when the app ends, a crash included, by a keeper process | new |
 | `kdrv.c/h` | **The newer USB audio driver, for the app** (on by default from 0.4): `kmod/snd-usb-audio-bk` loaded from the app's folder and every USB audio interface moved to it, at start and after a hot-plug; refused, the built-in driver as before. A run with it that doesn't end cleanly turns it off for that app (`driver-off.txt`) | new |
 | `padnav.c/h` | **The control scheme every app shares** (from 0.7.5): the D-pad moves, X / B change (held, they repeat, speed up and take bigger steps), hold L2 for fine steps, a lone L2 or START tap is the app's, A presses, Y rolls the dice; the page and the row on each page kept for the next start. The app passes its buttons in and gets back MOVE, CHANGE, PRESS, DICE, TAP; it decides what a page is. No drawing, no allocation | RadioScan, TrimFX and Jaffedrone (each had its own copy); [docs/controls.md](docs/controls.md) |
+| `stepseq.c/h` | **Steps set by hand**: a lane of up to 32 steps, each with its own locks (chance, pitch ...: the app's) and a condition (1:2, FIRST ...); even patterns, dice, a line of text for the save. Plain memory, safe on the audio thread | HI5's and Columbia Street's, made general in 0.10 |
+| `stepedit.c/h` | **The step editor**: a pop-up with every lane on one page. The first step changed takes over from the Euclidean pattern, the beat as it was; steps tapped in and erased as it plays, locks copied and pasted ([docs/steps.md](docs/steps.md)) | the same |
 | `uapanel.c/h` | **The audio pop-up every app shares** (from 0.5): hold MENU over any page for the output and input, channels, buffer (and A: keep the one that works), latency test, audio mode, driver and Wi-Fi, with the app's own rows; drawn with the app's own font and colours; every choice kept for the next start | new |
 | `namepop.c/h` | **The name pop-up**: name a sample on an on-screen keyboard (A-Z, 0-9, '-') and choose the folder it goes in, or name a new one; drawn like the audio pop-up, with the app's font and colours. The app does the renaming and moving with the answer (Columbia Street's recordings, Conduit's takes) | new in 0.7.3 |
 | `uaroute.c/h` | **The routing page**: what each of the app's lanes (modules, voices, tracks) hears and where it goes on a multichannel interface, with presets, a row for the audio pop-up and `routing.txt`; the plan and copies for the audio thread. TrimFX's ROUTING page, made general | new in 0.7.4 |
