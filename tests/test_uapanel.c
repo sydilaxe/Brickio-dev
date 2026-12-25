@@ -16,13 +16,13 @@ static int fails;
     } while (0)
 
 /* ---- the stand-in usbaudio */
-static int no_input = 1, out_ch = 2, tune_now = 1, tune_next = 1, drv_now = 1, drv_next = 1, wifi = -1, lt;
+static int no_input = 1, out_ch = 2, in_ch = 2, tune_now = 1, tune_next = 1, drv_now = 1, drv_next = 1, wifi = -1, lt;
 static int cyc_dev[2], cyc_pair[2], cyc_buf, lt_runs;
 void ua_status(UaStatus *s)
 {
     memset(s, 0, sizeof *s);
     snprintf(s->out_name, sizeof s->out_name, "USB Audio Interface With A Rather Long Name Indeed");
-    s->out_auto = 1, s->out_ch = out_ch, s->in_ch = 2, s->buffer = 64, s->buffer_auto = 1, s->rate = 48000;
+    s->out_auto = 1, s->out_ch = out_ch, s->in_ch = in_ch, s->buffer = 64, s->buffer_auto = 1, s->rate = 48000;
     s->duplex = 1, s->have_input = !no_input, s->latency_ms = 2.7f, s->rt = 1, s->native = 1;
     snprintf(s->hw_out, sizeof s->hw_out, "S24_3LE 48000 Hz 2 ch, period 64");
     if (!no_input) snprintf(s->in_name, sizeof s->in_name, "USB Audio");
@@ -71,10 +71,13 @@ void ua_cycle_ipad(int d) { if (ipad >= 0) ipad = ((ipad + (d > 0 ? 1 : -1)) % 3
 
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
+static int at_next;
+static char at[64]; /* the label of the row picked */
 static void fill(int x, int y, int w, int h, unsigned rgb, void *ud)
 {
-    (void)rgb, (void)ud;
+    (void)ud;
     if (x < ax || y < ay || x + w > ax + aw || y + h > ay + ah) outside++;
+    if (rgb == 0x304030 && h > 1) at_next = 1; /* the row picked: its label comes next */
 }
 static int cw = 8;
 static char seen[8192]; /* every text drawn, '|' after each */
@@ -83,6 +86,7 @@ static void text(int x, int y, const char *s, unsigned rgb, void *ud)
     (void)rgb, (void)ud;
     int n = (int)strlen(s);
     texts++;
+    if (at_next) snprintf(at, sizeof at, "%s", s), at_next = 0;
     if (strlen(seen) + (size_t)n + 2 < sizeof seen) strcat(seen, s), strcat(seen, "|");
     if (n > longest) longest = n;
     if (x < ax || y < ay || x + n * cw > ax + aw || y + 16 > ay + ah) outside++;
@@ -131,6 +135,25 @@ static void draw_at(int w, int h, int c, int lh)
     uap_draw(&d, 0, 0, w, h);
 }
 
+/* down to the row called this, on the page shown; 0 when it isn't there */
+static int go(const char *label)
+{
+    for (int i = 0; i < 40; i++) {
+        draw_at(1024, 768, 12, 24);
+        if (!strcmp(at, label)) return 1;
+        uap_button(UAP_DOWN);
+    }
+    printf("FAIL no row %s: %s\n", label, seen);
+    fails++;
+    return 0;
+}
+static int go_more(const char *label) /* on MORE's page */
+{
+    if (!go("MORE")) return 0;
+    uap_button(UAP_A);
+    return go(label);
+}
+
 int main(void)
 {
     /* MENU: a tap quits on release; a hold opens once, and its release doesn't quit; a combo is neither */
@@ -153,19 +176,28 @@ int main(void)
 
     /* a synth (no input, two channels, Wi-Fi kept): output, buffer, audio mode, driver */
     uap_open(1);
-    for (int i = 0; i < 4; i++) uap_button(UAP_DOWN); /* four rows: round to the top */
+    for (int i = 0; i < 3; i++) uap_button(UAP_DOWN); /* output, buffer, MORE: round to the top */
     uap_button(UAP_RIGHT);
     CHECK(cyc_dev[0] == 1, "the output cycled (%d)", cyc_dev[0]);
     uap_button(UAP_DOWN), uap_button(UAP_Y);
     CHECK(cyc_buf == -1, "the buffer (%d)", cyc_buf);
     uap_button(UAP_A);
     CHECK(kept == 1 && cyc_buf == -1, "A keeps the buffer running now");
-    uap_button(UAP_DOWN), uap_button(UAP_A);
+    go_more("AUDIO MODE"), uap_button(UAP_A);
     CHECK(tune_next == 0 && tune_now == 0, "the audio mode off now");
     uap_button(UAP_RIGHT);
     CHECK(tune_next == 1 && tune_now == 0, "on from the next start");
     uap_button(UAP_DOWN), uap_button(UAP_LEFT);
     CHECK(drv_next == 0 && drv_now == 1, "the built-in driver from the next start");
+    CHECK(uap_button(UAP_B) && uap_is_open(), "B on MORE's page: back");
+    draw_at(1024, 768, 12, 24);
+    CHECK(!strcmp(at, "MORE") && !strstr(seen, "|DRIVER|") && strstr(seen, "|OK   2.7 ms out   48 kHz   0 dropouts|"), "on the MORE row, one line of status: %s", seen);
+    uap_button(UAP_RIGHT), draw_at(1024, 768, 12, 24);
+    CHECK(!strcmp(at, "MORE"), "left / right don't open it");
+    uap_button(UAP_A), uap_button(UAP_MENU);
+    CHECK(!uap_is_open(), "MENU closes it from MORE's page");
+    uap_open(1), draw_at(1024, 768, 12, 24);
+    CHECK(!strcmp(at, "OUTPUT"), "and it opens at the top again (%s)", at);
     for (int s = 0; s < 3; s++) {
         static const int sz[3][4] = {{640, 480, 8, 16}, {1024, 768, 12, 24}, {640, 480, 8, 18}};
         draw_at(sz[s][0], sz[s][1], sz[s][2], sz[s][3]);
@@ -177,19 +209,19 @@ int main(void)
     uap_set_rows("LIVE INPUT", app_rows, 2);
     uap_set_title("RadioScan");
     uap_open(1);
-    for (int i = 0; i < 3; i++) uap_button(UAP_UP); /* from the top, up: the app's last rows */
-    /* rows: out, in, outpair, buffer, latency, mode, driver, wifi, gain, hum (in 2 ch: no in pair) */
-    uap_button(UAP_A);
+    /* rows: out, in, outpair, buffer, gain, hum, MORE (in 2 ch: no in pair) */
+    go_more("WI-FI"), uap_button(UAP_A);
     CHECK(wifi == 0, "Wi-Fi off (%d)", wifi);
-    uap_button(UAP_DOWN), uap_button(UAP_X), uap_button(UAP_A);
+    uap_button(UAP_B), go("In Gain"), uap_button(UAP_X), uap_button(UAP_A);
     CHECK(gain == 6, "the app's row adjusted (%d)", gain);
     uap_button(UAP_DOWN), uap_button(UAP_A);
     CHECK(hum_presses == 1, "the app's row pressed");
-    uap_button(UAP_DOWN); /* wraps */
+    uap_button(UAP_DOWN), uap_button(UAP_DOWN); /* MORE, and round */
     uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_RIGHT);
     CHECK(cyc_pair[0] == 1, "the output pair (%d)", cyc_pair[0]);
-    uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_A);
+    go_more("LATENCY"), uap_button(UAP_A);
     CHECK(lt_runs == 1, "the latency test");
+    uap_button(UAP_B);
     lt = 2;
     for (int s = 0; s < 2; s++) {
         draw_at(s ? 1024 : 640, s ? 768 : 480, s ? 12 : 8, s ? 24 : 16);
@@ -211,7 +243,7 @@ int main(void)
     /* 0.7.5: an interface with its own USB MIDI (the bluebox): the USB MIDI row, last of brickio's */
     clocks = 0, usb_midi = 1;
     uap_open(1);
-    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN); /* out, in, outpair, buffer, latency, mode, driver, wifi: USB MIDI the 9th */
+    go_more("USB MIDI");
     uap_button(UAP_A);
     CHECK(usb_midi == 0, "USB MIDI off (%d)", usb_midi);
     uap_button(UAP_RIGHT);
@@ -223,7 +255,7 @@ int main(void)
     /* 0.7.5: the iPad's row (the app ships the gadget modules), last of brickio's */
     ipad = 0;
     uap_open(1);
-    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN); /* out, in, outpair, buffer, latency, mode, driver, wifi: IPAD USB the 9th */
+    go_more("IPAD USB");
     draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|IPAD USB|") && strstr(seen, "|OFF|"), "the IPAD USB row, off: %s", seen);
     uap_button(UAP_RIGHT);
@@ -253,7 +285,7 @@ int main(void)
     CHECK(!strstr(seen, "|BRICK AUDIO|"), "no BRICK AUDIO row in an app without it");
     brick = 0;
     uap_open(1);
-    for (int i = 0; i < 8; i++) uap_button(UAP_DOWN);
+    go_more("BRICK AUDIO");
     draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|BRICK AUDIO|") && strstr(seen, "|OFF|"), "the BRICK AUDIO row, off: %s", seen);
     uap_button(UAP_RIGHT);
@@ -274,10 +306,10 @@ int main(void)
     uap_open(0);
 
     /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */
-    clocks = 0, no_input = 1, out_ch = 2, wifi = -1; /* rows: out, buffer, mode, driver, then the app's */
+    clocks = 0, no_input = 1, out_ch = 2, wifi = -1; /* rows: out, buffer, then the app's */
     uap_set_rows("OUTS", fold_rows, 5);
     uap_open(1);
-    for (int i = 0; i < 4; i++) uap_button(UAP_DOWN);
+    go("MULTICHANNEL");
     draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|OFF  (A: show 3)|") && !strstr(seen, "BREAK"), "the fold row folded: %s", seen);
     uap_button(UAP_DOWN); /* folded: the plain row after the details */
@@ -308,6 +340,23 @@ int main(void)
     uap_button(UAP_A);
     uap_button(UAP_DOWN), uap_button(UAP_RIGHT);
     CHECK(gain == 12, "folded again: the next row is the plain one (%d)", gain);
+    uap_open(0);
+
+    /* 0.9.11: everything that can show, on HI5's 640 x 480 with its font (22 high): all on the first page */
+    static const UapRow many[] = {
+        {"SUB", hum_v, NULL, NULL, NULL, 0}, {"KICK", hum_v, NULL, NULL, NULL, 0}, {"SNARE", hum_v, NULL, NULL, NULL, 0},
+        {"PERC", hum_v, NULL, NULL, NULL, 0}, {"INPUT GAIN", gain_v, gain_a, NULL, NULL, 0},
+        {"ROUTING", hum_v, NULL, NULL, NULL, UAP_ROW_GAP}, {"RECORD", hum_v, NULL, NULL, NULL, 0}};
+    no_input = 0, out_ch = 8, in_ch = 8, clocks = 2, wifi = 1, usb_midi = 1, ipad = 0, brick = 0;
+    uap_set_title("HI5"), uap_set_rows("HI5", many, 7);
+    uap_open(1);
+    draw_at(624, 464, 9, 26);
+    CHECK(!outside && strstr(seen, "|OUTPUT|") && strstr(seen, "|IN CH|") && strstr(seen, "|CLOCK|") && strstr(seen, "|SUB|") &&
+          strstr(seen, "|RECORD|") && strstr(seen, "|MORE|A: latency, driver, Wi-Fi, MIDI, iPad, Brick|") &&
+          !strstr(seen, "|v|") && !strstr(seen, "|HI5|"), "all on one page (%d outside): %s", outside, seen);
+    go_more("BRICK AUDIO");
+    draw_at(624, 464, 9, 26);
+    CHECK(!outside && strstr(seen, "|LATENCY|") && !strstr(seen, "|v|") && strstr(seen, "S24_3LE"), "MORE on one page: %s", seen);
     uap_open(0);
 
     printf("test_uapanel: %s\n", fails ? "FAILED" : "all good");

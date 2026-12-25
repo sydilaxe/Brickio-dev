@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.11
+
+**Taking it into an app:** nothing to change. `uap_set_title` and `uap_set_rows` with the same words give a thin line in place of the heading; `UAP_ROW_GAP` is new, to group the app's rows. An app whose help says where LATENCY, AUDIO MODE, DRIVER, WI-FI, USB MIDI, IPAD USB or BRICK AUDIO are should say "under MORE".
+
+- **The audio pop-up is one page.** It had grown to more rows than the screen holds, and the app's own were below the fold. The first page is now the devices, channels, clock and buffer, the app's rows, and one line that says how it runs (OK or CHECK, the delay, the rate, the dropouts). The rows set once and left are on the page **MORE** opens, with the status in full; B goes back.
+- The rows are drawn a little closer when that makes them all fit; it still scrolls when nothing else helps.
+- Tests: `test_uapanel` finds its rows by name, and checks that everything that can show fits HI5's screen. **Not run on a Brick yet.**
+
 ## 0.9.10
 
 **Taking it into an app:** nothing to change. `boundcall.h` is new (header only, used by `usbaudio.c`).
