@@ -3,6 +3,8 @@ BrickIO Probe
 
 Tests the USB audio interface plugged into the Brick and finds the settings that run it best with
 the BrickIO apps (Conduit, HI5, Columbia Street, RadioScan...): the lowest latency that runs clean.
+It also has tools for any interface: input meters, test tones, a loopback check, a clock check, a
+long run, a recorder of every input and a MIDI monitor.
 
 A guide with pictures: https://github.com/sydilaxe/Brickio-dev/blob/main/docs/probe.md
 
@@ -11,9 +13,20 @@ Before you start
   - For measured latency, connect a cable from output 1 back to input 1 (otherwise it's estimated).
   - Quit every other audio app.
 
-On screen
+The first screen: up / down choose, A open, B quit. What only one interface has (the bluebox's tests,
+a clock source, more channels) shows while that interface is plugged in.
+
+The tools (they start quiet; turn speakers down before you raise the level)
+  Input meters     every input of every interface; "iPad" on: what an iPad on the bottom port plays
+  Test tones       each output's number in beeps (high: units, low: tens), sine, noise, sweep
+  Loopback check   which output comes back on which input, swaps, level, polarity, delay
+  Clock check      an output cabled to an input: clicks, slips, drift; Long run: 30 or 60 minutes
+  Record           every input into one WAV, in recordings/
+  MIDI monitor     what every port sends; A sends a test note
+
+Find the best settings, on screen
   up / down     choose a setting        left / right   change it
-  A             start                   B              stop (the report is still written) / quit
+  A             start                   B              stop (the report is still written) / back
   Y             forget runs that froze the Brick last time (they're skipped otherwise)
   When done, A writes the best setting into every app's audio.txt, under the interface's USB
   identity (auto@<vendor:product>=<frames>, e.g. auto@0926:0206=64), with the better driver
@@ -26,7 +39,7 @@ Settings
                    Brick. On: tried last, after the report is written; a freeze is remembered and
                    that setting skipped next time.
   Clicks           off: nothing is sent out (latency estimated only)
-  Firmware test    for tuning an interface's firmware: a fixed set of runs (30 s each in quick mode,
+  Firmware test    (the first screen, with a bluebox plugged in) for tuning an interface's firmware: a fixed set of runs (30 s each in quick mode,
                    about 5 minutes; 90 s in full), the same every time, so firmware versions compare.
                    Write the firmware's name in firmware.txt in this folder (e.g. "1.5.3") first.
                    Use the same cable and port each time (hub or direct) with the loop cable in.
@@ -42,7 +55,7 @@ Settings
                    for each dropout whether the bluebox lost packets just before it or only after, and
                    writes the run's timeline (every read, every dropout) beside the report.
 
-  Bluebox tuning   for a bluebox with the metrics add-on: 6 stream starts, a long hold (3 minutes;
+  Bluebox tuning   (the first screen, too) for a bluebox with the metrics add-on: 6 stream starts, a long hold (3 minutes;
                    10 in full mode) and 3 host buffer sizes, about 8 minutes (20 in full). Each run
                    keeps the bluebox's 1.6 s windows: where its loop holds the playback ring, how a
                    start gets there, how low it runs, its integrator and clock, the capture ring and
@@ -66,6 +79,8 @@ What it writes (in this folder)
   reports/<card>-tune-<date>.*  the same for the bluebox tuning test; <card>-tunesum-<date>.csv
                               its runs, one a line, and <card>-windows-<date>-<n>.csv each
                               run's 1.6 s windows
+  reports/<card>-loopback-, -clock-, -longrun-<date>.txt   what the tools found
+  recordings/<card>-in-<date>.wav   what Record saved
   reports/<card>-timeline-<date>-<n>.csv   a bluebox's counters every 0.1 s through run n, with
                               the dropouts in time order
   probe-journal.txt           which run is going (so a freeze is known next time)
@@ -78,4 +93,5 @@ Over SSH (no screen needed)
   ./brickio-probe --cli --bluebox-tune --full   the bluebox tuning test, 10-minute hold
   ./brickio-probe --inventory         only what's plugged in
   ./brickio-probe --cli --more-channels   tested in its configuration with the most channels
+  ./brickio-probe --tool loop         a tool: meters, tone, loop, watch (the clock check), record, midi
   ./brickio-probe --help              every option

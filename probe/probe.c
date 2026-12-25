@@ -21,12 +21,17 @@
  *       --forget       clear the journal of runs a probe before never ended
  *       --apply        write the choice into every app's audio.txt
  *       --inventory    only what's there, no runs
- *   brickio-probe --run <file>    one run (the probe starts these itself)
+ *       --tool <what>  one of the app's tools (pr_tools.h), for --secs seconds: meters, tone, loop, watch, record, midi;
+ *                      with --card, --rate <Hz>, --level <dB below full scale>, --out <n|all|walk>,
+ *                      --signal <id|sine|pink|sweep>, --hz <n>, --ipad <2|4|8> (tone, meters, record: the bottom port)
+ *   brickio-probe --run <file>, --tool-run <file>    one run, one tool (the probe starts these itself)
  *
- * The app's buttons: up / down a setting, left / right change it, A start, B stop or quit; when done, A
- * writes the choice into the apps' audio.txt, up / down scroll the runs. */
+ * The app: the first screen lists the interfaces and what can be done with them (find the best settings: the test
+ * above; and the tools). What only one interface has (the bluebox's tests, a clock source, another USB
+ * configuration) shows only while it's plugged in. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -40,6 +45,7 @@
 
 #include "font5x7.h"
 #include "pr_engine.h"
+#include "pr_tools.h"
 #include "../src/duplex.h"
 #include "../src/plat.h"
 
@@ -122,6 +128,72 @@ static int cli(PrOptions *o, int inventory_only, int forget, int apply)
     return 0;
 }
 
+/* one tool, until --secs or Ctrl-C */
+static volatile sig_atomic_t int_now;
+static void interrupted(int sig) { (void)sig; int_now = 1; }
+
+static int cli_tool(const PrOptions *o, const char *what, const char *sig, const char *out, int rate, int level, int hz, int ipad)
+{
+    static const char *N[] = {"meters", "tone", "loop", "watch", "record", "midi"};
+    static const char *G[] = {"id", "sine", "pink", "sweep"};
+    int mode = 0, n = 0;
+    while (mode < 6 && strcmp(what, N[mode])) mode++;
+    if (mode == 6) { fprintf(stderr, "--tool: meters, tone, loop, watch, record or midi\n"); return 2; }
+    if (ipad && (mode == PT_PATCH || mode == PT_WATCH || mode == PT_MIDI)) { fprintf(stderr, "the iPad's port carries sound one way at a time: tone, meters or record\n"); return 2; }
+    PrEngine *e = pr_new(o);
+    static PtShm w;
+    PtTool t;
+    if (!e) return 1;
+    pr_inventory(e);
+    const PrCard *c = pr_cards(e, &n);
+    if (!n && !ipad && mode != PT_MIDI) { printf("No USB audio interface found.\n"); pr_free_engine(e); return 1; }
+    if (rate <= 0) rate = 48000;
+    if (ipad) w.ipad = ipad, w.rate = rate, snprintf(w.card, sizeof w.card, "iPad");
+    else if (n) pt_setup(&w, mode, c, rate);
+    w.mode = mode, w.level = level > 0 ? -level : level, w.hz = hz, w.on = 1, w.keep_wifi = 1, w.secs = o->secs > 0 ? o->secs : mode == PT_WATCH ? 180 : 10;
+    if (w.level < PT_LEVEL_MIN) w.level = PT_LEVEL_MIN;
+    if (w.level > PT_LEVEL_MAX) w.level = PT_LEVEL_MAX;
+    for (int i = 0; i < PT_NSIG; i++) if (!strcmp(sig, G[i])) w.sig = i;
+    w.where = !strcmp(out, "all") ? PT_ALL : atoi(out);
+    if (mode == PT_WATCH) pt_file(w.file, sizeof w.file, o->dir, "reports", w.card, "clock", "txt");
+    if (mode == PT_RECORD) pt_file(w.file, sizeof w.file, o->dir, "recordings", w.card, "in", "wav");
+    signal(SIGINT, interrupted), signal(SIGTERM, interrupted);
+    int r = 1;
+    if (pt_start(&t, &w) < 0) printf("%s\n", t.s ? t.s->err : w.err);
+    else {
+        unsigned seen = 0;
+        for (int k = 0; pt_poll(&t) && !int_now; k++) {
+            usleep(100000);
+            const PtShm *s = t.s;
+            if (mode == PT_MIDI) for (; seen != s->nlines; seen++) printf("%s\n", s->line[seen % PT_LINES]);
+            if (mode == PT_WATCH) for (; seen != s->nev; seen++) printf("%s\n", s->ev[seen % PT_EVS]);
+            if ((mode == PT_METERS || mode == PT_TONE) && k % 10 == 9 && s->state == PT_GOING) {
+                if (s->out_now != -2) printf("out %d  ", s->out_now);
+                if (s->ipad) printf("%s  ", s->port == 2 ? "iPad connected" : "waiting for the iPad");
+                for (int i = 0; i < s->ch_in; i++) printf("%d:%.0f ", i + 1, pt_db(s->in[i].peak));
+                printf(" dB peak\n");
+            }
+            if ((mode == PT_METERS || mode == PT_TONE || mode == PT_MIDI) && k >= w.secs * 10) break;
+        }
+        pt_stop(&t);
+        const PtShm *s = t.s;
+        if (*s->note) printf("NOTE: %s\n", s->note);
+        if (s->state == PT_FAILED) printf("FAILED: %s\n", s->err);
+        else r = 0;
+        if (mode == PT_PATCH && s->done) {
+            PrBuf b = {0};
+            char p[400];
+            pt_patch_text(s, &b), printf("%s", b.s), pr_free(&b);
+            pt_patch_save(s, o->dir, p, sizeof p), printf("%s\n", *p ? p : "THE REPORT COULDN'T BE SAVED");
+        }
+        if (mode == PT_WATCH) printf("dropouts %u, clicks and slips %u, %.2f Hz\n%s\n", s->xruns, s->faults, s->hz_now, s->file);
+        if (mode == PT_RECORD && r == 0) printf("%.1f s in %s\n", s->elapsed, s->file);
+    }
+    pt_free(&t);
+    pr_free_engine(e);
+    return r;
+}
+
 /* ---------------------------------------------------------------- SDL, loaded at run time */
 #define F(n) __typeof__(SDL_##n) *n;
 static struct {
@@ -198,84 +270,7 @@ static int wrapped(int col, int row, int width, uint32_t c, const char *s, int m
     return used;
 }
 
-/* ---------------------------------------------------------------- the app */
-enum { HOME, RUN, DONE };
-typedef struct {
-    int screen, sel, scroll, quit;
-    char note[400];
-} Ui;
-
-static void title(const char *what)
-{
-    fill(0, 0, W, CH + SC * 2, C_BAR);
-    text(1, 0, C_HI, "BrickIO Probe %s", PR_VERSION);
-    text(COLS - (int)strlen(what) - 1, 0, C_DIM, "%s", what);
-}
-
-static void footer(const char *s)
-{
-    fill(0, (ROWS - 1) * CH, W, CH + SC * 2, C_BAR);
-    text(1, ROWS - 1, C_FG, "%s", s);
-}
-
-static void draw_home(PrEngine *e, const PrOptions *o, const Ui *u)
-{
-    title("USB audio, tested");
-    int row = 2, n;
-    const PrCard *c = pr_cards(e, &n);
-    text(1, row++, C_HI, "Interfaces found");
-    if (!n) text(3, row++, C_BAD, "none: plug a USB audio interface in (through a hub in the top port)");
-    for (int i = 0; i < n; i++) {
-        text(3, row++, C_FG, "%s: %s", c[i].id, c[i].name);
-        text(5, row++, C_DIM, "%s, %s driver, %d out / %d in, %s%s", c[i].full_speed ? "USB full speed (1.1)" : "USB high speed", c[i].driver == 1 ? "newer" : "built-in",
-             c[i].ch_out, c[i].ch_in, c[i].sum.uac ? (c[i].sum.uac == 2 ? "UAC 2" : "UAC 1") : "",
-             c[i].sum.out_sync == 1 ? ", own clock (async)" : c[i].sum.out_sync == 2 ? ", follows the Brick (adaptive)" : "");
-        for (int d = 0; d < 2; d++)
-            if (c[i].busy[d][0]) text(5, row++, C_BAD, "its %s is in use by %.60s: it can't be tested", d ? "input" : "output", c[i].busy[d]);
-        if (c[i].cfg_switched) text(5, row++, C_HI, "in its USB configuration %d, with the most channels, for this test", c[i].cfg_active);
-        else if (c[i].cfg_more)
-            text(5, row++, C_HI, "its USB configuration %d has %d out / %d in (UAC %d): More channels tests it", c[i].cfg_more, c[i].cfg_more_out,
-                 c[i].cfg_more_in, c[i].cfg_more_uac);
-    }
-    char unf[4][160];
-    int nu = pr_unfinished(e, unf, 4);
-    if (nu) {
-        row++;
-        text(1, row++, C_BAD, "A probe before this one never finished %d run%s (the Brick froze?):", nu, nu == 1 ? "" : "s");
-        for (int i = 0; i < nu && i < 3; i++) text(3, row++, C_BAD, "%s", unf[i]);
-        text(3, row++, C_DIM, "they're skipped, and a driver they froze isn't tried (Y forgets them)");
-    }
-    row++;
-    text(1, row++, C_HI, "Settings");
-    const char *lab[10] = {"Mode", "Compare drivers", "Risky settings", "Clicks", "Firmware test", "More channels", "Bluebox tuning", "MIDI clock", "MIDI in URBs",
-                           "Low latency"};
-    char val[10][120];
-    snprintf(val[0], 120, o->quick ? "quick (about 5 minutes)" : "full (about 15 minutes)");
-    snprintf(val[1], 120, o->drivers ? "on: the built-in and the newer driver" : "off");
-    snprintf(val[2], 120, o->risky ? "ON: 32 frames on full-speed USB too, last (may freeze)" : "off: nothing that may freeze the Brick");
-    snprintf(val[3], 120, o->quiet ? "off: latency estimated, nothing sent out" : "on: a cable from output 1 to input 1 measures latency");
-    snprintf(val[4], 120, o->firmware ? "ON: 8 runs that matter, both drivers, %s each; feedback, clock, stalls, USB" : "off: the full search for the best setting",
-             o->quick ? "30 s" : "90 s");
-    snprintf(val[5], 120, o->more_channels ? "ON: an interface with a USB configuration with more channels is tested in it" : "off: as the interface starts");
-    snprintf(val[6], 120, o->bbtune ? "ON: 6 starts, a %s hold, 3 buffer sizes; its ring, loop, clock, engine" : "off (a bluebox with the metrics add-on)",
-             o->quick ? "3 min" : "10 min");
-    static const char *MC[] = {"off: nothing on the MIDI port", "READ: the clock the interface sends, counted", "SEND: clock to the interface, 120 BPM",
-                               "BOTH: read its clock and send one (synced both ways)"};
-    snprintf(val[7], 120, "%s", MC[o->midi & 3]);
-    if (o->midi_urbs > 0) snprintf(val[8], 120, "%d: the newer driver queues %d MIDI input transfers (restart the Brick after installing)", o->midi_urbs, o->midi_urbs);
-    else snprintf(val[8], 120, "as it is (7, Linux 5.15's)");
-    snprintf(val[9], 120, o->lowlat_off ? "OFF: the newer driver on its usual path (a fuller queue, a little more latency)" : "on: the newer driver's low-latency playback");
-    for (int i = 0; i < 10; i++) {
-        if (i == u->sel) fill(0, row * CH, W, CH, C_SEL);
-        text(3, row, i == u->sel ? C_HI : C_FG, "%-16s %s", lab[i], val[i]);
-        row++;
-    }
-    row++;
-    if (o->bbtune) row += wrapped(1, row, COLS - 2, C_DIM, "Bluebox tuning: about 8 minutes (20 in full mode). Name the firmware in firmware.txt; the report says what its prefill, gain, ring target and integrator could be.", 2) + 1;
-    if (o->firmware) row += wrapped(1, row, COLS - 2, C_DIM, "The firmware test: name the firmware in firmware.txt beside the app; the report compares it with the last test.", 2) + 1;
-    if (!o->quiet) wrapped(1, row, COLS - 2, C_DIM, "Clicks are sent to outputs 1-2: turn speakers and headphones down. With a cable from output 1 back to input 1, each run measures the real round trip.", 3);
-    footer("A start   B quit   up/down choose   left/right change   Y forget past runs");
-}
+#include "tools_ui.h"
 
 static void draw_runs(PrEngine *e, int row, int last_row, int scroll)
 {
@@ -320,7 +315,7 @@ static void draw_done(PrEngine *e, const Ui *u)
     if (*u->note) row += wrapped(1, row, COLS - 2, C_HI, u->note, 2);
     row++;
     draw_runs(e, row, ROWS - 1, u->scroll);
-    footer("A apply the best to the apps (audio.txt)   B quit   up/down scroll");
+    footer("A apply the best to the apps (audio.txt)   B back   up/down scroll");
 }
 
 static int app(PrOptions *o)
@@ -377,7 +372,9 @@ static int app(PrOptions *o)
     PrEngine *e = pr_new(o);
     pr_inventory(e);
     step("the home screen");
-    Ui u = {0};
+    static Ui u;
+    tl_reset();
+    cards_text(u.cards, sizeof u.cards);
     while (!u.quit) {
         SDL_Event ev;
         while (S.PollEvent(&ev)) {
@@ -416,27 +413,41 @@ static int app(PrOptions *o)
             }
             if (b < 0) continue;
             if (u.screen == HOME) {
+                home_key(e, o, &u, b);
+                if (u.screen == SETUP && (o->bbtune != (u.what == M_BBTUNE) || o->firmware != (u.what == M_BBFW))) {
+                    o->bbtune = u.what == M_BBTUNE, o->firmware = u.what == M_BBFW;
+                    pr_free_engine(e), e = pr_new(o), pr_inventory(e);
+                }
+            }
+            else if (u.screen == INFO) info_key(&u, b);
+            else if (u.screen == TOOL) tool_key(e, o, &u, b);
+            else if (u.screen == SETUP) {
+                int row[NLAB], nr = setup_rows(e, &u, row);
                 if (b == 0 && u.sel > 0) u.sel--;
-                else if (b == 1 && u.sel < 9) u.sel++;
+                else if (b == 1 && u.sel < nr - 1) u.sel++;
                 else if (b == 2 || b == 3) {
-                    if (u.sel == 0) o->quick = !o->quick;
-                    else if (u.sel == 1) o->drivers = !o->drivers;
-                    else if (u.sel == 2) o->risky = !o->risky;
-                    else if (u.sel == 3) o->quiet = !o->quiet;
-                    else if (u.sel == 4) o->firmware = !o->firmware, o->bbtune = 0;
-                    else if (u.sel == 6) o->bbtune = !o->bbtune, o->firmware = 0;
-                    else if (u.sel == 7) o->midi = (o->midi + (b == 3 ? 1 : 3)) & 3;
-                    else if (u.sel == 9) o->lowlat_off = !o->lowlat_off;
-                    else if (u.sel == 8) { static const int U[] = {0, 1, 2, 4}; int k = 0; while (k < 3 && U[k] != o->midi_urbs) k++; o->midi_urbs = U[(k + (b == 3 ? 1 : 3)) % 4]; }
-                    else o->more_channels = !o->more_channels;
+                    switch (row[u.sel]) {
+                    case 0: o->quick = !o->quick; break;
+                    case 1: o->drivers = !o->drivers; break;
+                    case 2: o->risky = !o->risky; break;
+                    case 3: o->quiet = !o->quiet; break;
+                    case 4: o->more_channels = !o->more_channels; break;
+                    case 5: o->midi = (o->midi + (b == 3 ? 1 : 3)) & 3; break;
+                    case 6: { static const int U[] = {0, 1, 2, 4}; int k = 0; while (k < 3 && U[k] != o->midi_urbs) k++; o->midi_urbs = U[(k + (b == 3 ? 1 : 3)) % 4]; break; }
+                    default: o->lowlat_off = !o->lowlat_off;
+                    }
                     /* the engine takes the options as it starts: a fresh one with them */
                     pr_free_engine(e), e = pr_new(o), pr_inventory(e);
+                    cards_text(u.cards, sizeof u.cards);
+                    nr = setup_rows(e, &u, row);
+                    if (u.sel >= nr) u.sel = nr - 1;
                 } else if (b == 6) pr_forget(e);
                 else if (b == 4) {
                     int n;
                     pr_cards(e, &n);
                     if (n) pr_start(e), u.screen = RUN;
-                } else if (b == 5 || b == 7) u.quit = 1;
+                } else if (b == 5) go_home(&u);
+                else if (b == 7) u.quit = 1;
             } else if (u.screen == RUN) {
                 if (b == 5 || b == 7) pr_stop(e);
             } else {
@@ -447,15 +458,36 @@ static int app(PrOptions *o)
                     int k = pr_apply(e, APPDIRS, 3, note, sizeof note);
                     if (k) snprintf(u.note, sizeof u.note, "Written to %d app%s: %s", k, k == 1 ? "" : "s", note);
                     else snprintf(u.note, sizeof u.note, "%s", *note ? note : "No app's audio.txt found to write to.");
-                } else if (b == 5 || b == 7) u.quit = 1;
+                } else if (b == 5) { /* the first screen again, with an engine that hasn't run */
+                    pr_free_engine(e), e = pr_new(o), pr_inventory(e);
+                    cards_text(u.cards, sizeof u.cards), u.note[0] = 0, u.scroll = 0, go_home(&u);
+                } else if (b == 7) u.quit = 1;
+            }
+        }
+        if (u.screen == HOME && !u.quit && S.GetTicks() - u.looked > 1000) { /* plugged in or out: look again */
+            char now[sizeof u.cards];
+            u.looked = S.GetTicks();
+            cards_text(now, sizeof now);
+            if (strcmp(now, u.cards)) {
+                fill(0, 0, W, H, C_BG);
+                text(1, 1, C_FG, "Looking at the USB audio interfaces...");
+                S.UpdateTexture(tex, NULL, px, W * 4), S.RenderClear(ren), S.RenderCopy(ren, tex, NULL, NULL), S.RenderPresent(ren);
+                S.Delay(700); /* (the interface sets itself up) */
+                pr_free_engine(e), e = pr_new(o), pr_inventory(e);
+                cards_text(u.cards, sizeof u.cards);
+                absent_off(e, o);
             }
         }
         if (u.screen == RUN) {
             stage = "running the tests";
             if (!pr_step(e)) u.screen = DONE, step("the tests are done");
         }
+        if (u.screen == TOOL) tool_tick(o);
         fill(0, 0, W, H, C_BG);
-        if (u.screen == HOME) draw_home(e, o, &u);
+        if (u.screen == HOME) draw_home(e, &u);
+        else if (u.screen == SETUP) draw_setup(e, o, &u);
+        else if (u.screen == INFO) draw_info(&u);
+        else if (u.screen == TOOL) draw_tool(e, &u);
         else if (u.screen == RUN) draw_run(e);
         else draw_done(e, &u);
         S.UpdateTexture(tex, NULL, px, W * 4);
@@ -464,6 +496,8 @@ static int app(PrOptions *o)
         S.RenderPresent(ren);
         S.Delay(16);
     }
+    tl_stop();
+    pr_free(&u.info);
     pr_free_engine(e);
     pr_usb_restore(); /* (an interface moved to another USB configuration: as it was) */
     S.DestroyTexture(tex), S.DestroyRenderer(ren), S.DestroyWindow(win);
@@ -475,10 +509,13 @@ static int app(PrOptions *o)
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--run")) return pr_child_main(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--tool-run")) return pt_child_main(argv[2]);
     setvbuf(stdout, NULL, _IOLBF, 0), setvbuf(stderr, NULL, _IONBF, 0); /* (a crash leaves the log whole) */
     signal(SIGSEGV, crashed), signal(SIGBUS, crashed), signal(SIGILL, crashed), signal(SIGFPE, crashed), signal(SIGABRT, crashed);
     fprintf(stderr, "probe: brickio-probe %s\n", PR_VERSION);
     PrOptions o = {.quick = 1, .drivers = 1, .dir = "."};
+    const char *tool = NULL, *sig = "id", *out = "walk";
+    int t_rate = 0, t_level = -PT_LEVEL_START, t_hz = 1000, t_ipad = 0;
     int use_cli = 0, inv = 0, forget = 0, apply = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -503,11 +540,24 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--keep-pipewire")) o.keep_pipewire = 1;
         else if (!strcmp(a, "--more-channels")) o.more_channels = 1;
         else if (!strcmp(a, "--dir") && i + 1 < argc) o.dir = argv[++i];
+        else if (!strcmp(a, "--tool") && i + 1 < argc) tool = argv[++i];
+        else if (!strcmp(a, "--signal") && i + 1 < argc) sig = argv[++i];
+        else if (!strcmp(a, "--out") && i + 1 < argc) out = argv[++i];
+        else if (!strcmp(a, "--rate") && i + 1 < argc) t_rate = atoi(argv[++i]);
+        else if (!strcmp(a, "--level") && i + 1 < argc) t_level = atoi(argv[++i]);
+        else if (!strcmp(a, "--hz") && i + 1 < argc) t_hz = atoi(argv[++i]);
+        else if (!strcmp(a, "--ipad") && i + 1 < argc) t_ipad = atoi(argv[++i]);
         else if (!strcmp(a, "--ko") && i + 1 < argc) o.ko = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--midi-clock read|send|both] [--midi-urbs 1-7] [--no-lowlatency] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory]\n", PR_VERSION);
+            fprintf(stderr, "brickio-probe %s: [--cli] [--full] [--risky] [--no-drivers] [--quiet] [--firmware] [--bluebox-tune] [--midi-clock read|send|both] [--midi-urbs 1-7] [--no-lowlatency] [--card id] [--secs n] [--keep-pipewire] [--more-channels] [--dir path] [--forget] [--apply] [--inventory] [--tool meters|tone|loop|watch|record|midi [--rate Hz] [--level dB] [--out n|all|walk] [--signal id|sine|pink|sweep] [--hz n] [--ipad 2|4|8]]\n", PR_VERSION);
             return 2;
         } else fprintf(stderr, "probe: ignoring the argument '%s' (--help for the options)\n", a); /* (the menu may pass its own) */
+    }
+    if (tool) {
+        o.keep_wifi = 1;
+        int r = cli_tool(&o, tool, sig, out, t_rate, t_level, t_hz, t_ipad);
+        pr_usb_restore();
+        return r;
     }
     if (use_cli) {
         o.keep_wifi = 1; /* (over SSH: the network stays) */

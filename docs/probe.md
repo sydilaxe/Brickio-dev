@@ -3,6 +3,9 @@
 The Probe tests the USB audio interface plugged into your Brick. It finds the smallest buffer that plays without
 dropouts, and can put that setting into your apps for you. A test takes about 5 minutes.
 
+It also has tools for any interface: meters, test tones, a check of your cables, a check of the clocks, a recorder and a
+MIDI monitor. See [The tools](#the-tools).
+
 Use it when you get a new interface, when an app crackles, or when you want the least delay between a button and its
 sound.
 
@@ -34,13 +37,13 @@ Wi-Fi may go off during the test, and comes back when it ends.
 ![The first screen](probe/home.png)
 
 1. Start the Probe. Your interface should be listed under **Interfaces found**.
-2. Leave the settings as they are for a first test.
+2. Choose **Find the best settings** and press **A**. Leave the settings as they are for a first test.
 3. Press **A** to start.
 
-| Button | First screen | During the test | When done |
+| Button | Settings | During the test | When done |
 |---|---|---|---|
 | **A** | Start | | Put the best setting into your apps |
-| **B** | Quit | Stop after the current run; the report is still written | Quit |
+| **B** | Back to the first screen | Stop after the current run; the report is still written | Back to the first screen |
 | **Up / down** | Choose a setting | | Scroll through the runs |
 | **Left / right** | Change it | | |
 | **Y** | Forget runs that froze the Brick, so they are tried again | | |
@@ -97,7 +100,8 @@ If several interfaces were plugged in, A only writes the setting for the last on
 
 ## The settings
 
-You only need the first four. The others are for looking into a problem.
+You only need the first four. The others are for looking into a problem. Only the ones that mean something for the interface
+plugged in are shown.
 
 | Setting | Starts as | What it does |
 |---|---|---|
@@ -105,17 +109,70 @@ You only need the first four. The others are for looking into a problem.
 | **Compare drivers** | on | Tests the interface on both USB audio drivers |
 | **Risky settings** | off | Also tries 32 frames on an older, full-speed (USB 1.1) interface. **This can freeze the Brick.** It is tried last, after the report is saved |
 | **Clicks** | on | The test clicks. Off: nothing is sent out, and the delay is estimated |
-| **Firmware test** | off | For people who tune an interface's firmware: the same 8 runs every time, 4 on each driver, so versions can be compared. Write the firmware's name in `firmware.txt` in the Probe's folder first |
 | **More channels** | off | Some interfaces, such as the MixPre-6 II, have a second USB mode with more channels. On: test it in that mode. The first screen tells you if yours has one |
-| **Bluebox tuning** | off | Only for a 1010music bluebox with the metrics add-on. About 8 minutes, or 20 in full mode |
 | **MIDI clock** | off | Reads or sends MIDI clock during the test, to find out whether MIDI makes the sound drop out. Run one test with it off and one with it on, and compare |
 | **MIDI in URBs** | as it is | How the newer driver queues incoming MIDI. Change it only when asked to |
 | **Low latency** | on | The newer driver's low-latency mode. Off: a little more delay. Try it if only the newer driver drops out |
 
+## The tools
+
+Choose one on the first screen and press **A** to open it. **Up / down** chooses a line, **left / right** changes it, and
+**B** goes back. With several interfaces plugged in, the first line says which one is used.
+
+**Tones and checks make sound.** They start quiet, at -40 dB. Turn speakers and headphones down before you raise the level.
+
+| Tool | What it's for |
+|---|---|
+| **Interface info** | The channels the Brick sees at each sample rate, the formats and the clock sources, then every detail |
+| **Input meters** | Whether sound arrives, on every input of every interface at once. A green number means it does. The thin line is the highest peak; **Y** clears it |
+| **Test tones** | Which output is which. **Channel number, in beeps** plays each output's own number: high beeps for units, low ones for tens. Also a sine, pink noise and a sweep |
+| **Loopback check** | Which output comes back on which input, with cables between them. It finds swapped pairs and channels that are upside down, and gives the level, the delay, and the noise and distortion |
+| **Clock check** | Clicks, slipped samples and drift over a few minutes, with an output cabled to an input. For a converter behind another box, such as one on ADAT |
+| **Long run** | The same for 30 or 60 minutes. Set the buffer you use in an app, and each dropout is listed with its time |
+| **Record the inputs** | All of them in one WAV file, in the Probe's `recordings` folder |
+| **MIDI monitor** | Notes, controllers, start, stop and the clock's tempo, as they arrive. **A** sends a test note |
+
+![The loopback check](probe/loopback.png)
+
+**Before a long run**, charge the Brick and turn off the sleep timer in its own settings: a Brick that goes to sleep stops the run.
+
+### The bluebox
+
+With a 1010music bluebox plugged in, two more tests show, for people who tune its firmware. Write the firmware's name in
+`firmware.txt` in the Probe's folder first.
+
+- **Bluebox tuning**: about 8 minutes, or 20 in full mode. It needs the metrics add-on.
+- **Bluebox firmware test**: the same 8 runs every time, 4 on each driver, so versions can be compared.
+
+### An MCHStreamer with a converter on ADAT
+
+- ADAT carries 8 channels at 44.1 and 48 kHz, and 4 at 88.2 and 96 kHz, even where USB says 8.
+- Only one box can be the clock's master. Either the converter runs on its own clock and the MCHStreamer's **Clock** line (in
+  the tools) is on ADAT, or the MCHStreamer is on Internal and the converter takes its clock from ADAT.
+- **NOT LOCKED** means nothing usable arrives on the ADAT input. **RUNS AT 44100 Hz, not 48000** means the converter is set to
+  another rate.
+- The **Clock** line changes the MCHStreamer until it is unplugged. Your apps set it from their own CLOCK row.
+
+### A MixPre-6 II
+
+It starts with 2 channels each way. For 8 in and 4 out, turn on **More channels** in **Find the best settings**, then go back:
+the tools use them too, until you quit the Probe. Which signal each USB channel carries is chosen in the MixPre's own menus.
+
+### An iPad
+
+The Brick is the iPad's interface, on its **bottom** port. Sound goes **one way at a time**, so the loopback and clock checks,
+which need both, don't offer it.
+
+- **Brick to iPad:** in **Test tones**, choose the iPad as the interface and press **A**. Record the "Brick" input on the iPad.
+- **iPad to Brick:** in **Input meters**, turn the **iPad** line on, or choose it in **Record the inputs**. Play to the "Brick"
+  output on the iPad.
+
+Quit other brickio apps first: their clock link uses the same port.
+
 ## If something goes wrong
 
 **"none: plug a USB audio interface in".** Check the cable and that the interface has power, and connect it through a hub in
-the top port. Then quit the Probe and start it again.
+the top port. The first screen sees it by itself.
 
 **"in use by ...: it can't be tested".** Quit that program, or unplug the interface and plug it in again. Then restart
 the Probe.

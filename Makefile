@@ -16,14 +16,15 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 WARN     := -Wall -Wextra -Wno-missing-field-initializers
 TFLAGS   := -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined
-TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxride test_dxlog test_dxconv test_bkride test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo test_gfx
+TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test_duplex test_dxride test_dxlog test_dxconv test_bkride test_kdrv test_link test_linkpos test_mcbeat test_mclock test_mclockio test_midi test_perflog test_rtsys test_sync test_tune test_uapanel test_uaroute test_namepop test_samplefs test_probe test_uadev test_uaclock test_padnav test_plat test_uaipad test_ipadlink test_uabrick test_safefile test_wavrec test_undo test_gfx test_tone
 
-PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c src/duplex.c src/kdrv.c src/tune.c
+PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c probe/pr_tools.c probe/pr_tone.c src/duplex.c src/kdrv.c src/tune.c src/midi.c src/linkpos.c src/aring.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
 
 .PHONY: test check cross tools version probe probe-guide app app-nextui ipad-sd
-test: $(addprefix build/,$(TESTS)) build/test_appupdate
+test: $(addprefix build/,$(TESTS)) build/test_appupdate build/brickio-probe build/fake/libasound.so.2
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
+	@echo "== test_tools"; sh tests/test_tools.sh build/brickio-probe build/fake
 	@echo "== test_appupdate"; sh tests/test_appupdate.sh
 
 include tools/app/mbedtls.mk
@@ -70,13 +71,12 @@ build/test_blocktime: tests/test_blocktime.c $(HDR)
 build/test_duplex: tests/test_duplex.c src/duplex.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread -lm
-build/test_dxride: tests/test_dxride.c tests/fake_asound.c src/duplex.c $(HDR)
+build/fake/libasound.so.2: tests/fake_asound.c
 	@mkdir -p build/fake
-	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o build/fake/libasound.so.2 tests/fake_asound.c -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o $@ tests/fake_asound.c -lpthread
+build/test_dxride: tests/test_dxride.c build/fake/libasound.so.2 src/duplex.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxride.c src/duplex.c -ldl -lpthread -lm
-build/test_dxlog: tests/test_dxlog.c tests/fake_asound.c src/duplex.c $(HDR)
-	@mkdir -p build/fake
-	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o build/fake/libasound.so.2 tests/fake_asound.c -lpthread
+build/test_dxlog: tests/test_dxlog.c build/fake/libasound.so.2 src/duplex.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxlog.c -ldl -lpthread -lm
 build/test_bkride: tests/test_bkride.c kmod/snd-usb-audio-bk/src/bkride.h
 	@mkdir -p build
@@ -138,6 +138,9 @@ build/test_samplefs: tests/test_samplefs.c src/samplefs.c src/namepop.c $(HDR)
 build/test_probe: tests/test_probe.c probe/pr_analyze.c probe/pr_analyze.h src/uadev.h src/safefile.h
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_probe.c probe/pr_analyze.c -lm
+build/test_tone: tests/test_tone.c probe/pr_tone.c probe/pr_tone.h
+	@mkdir -p build
+	$(HOST_CC) $(TFLAGS) -o $@ tests/test_tone.c probe/pr_tone.c -lm
 build/test_plat: tests/test_plat.c $(HDR)
 	@mkdir -p build
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_plat.c
@@ -163,7 +166,7 @@ tools: build/aarch64/blink-test build/aarch64/probe-iso build/aarch64/brickio-pr
 build/aarch64/brickio-probe: $(PROBE_SRC) probe/*.h $(HDR) VERSION
 	@mkdir -p build/aarch64
 	$(ZIG) cc -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53 -std=gnu11 -O2 $(WARN) -Werror $(PROBE_DEF) -o $@ $(PROBE_SRC) -ldl -lpthread -lm -s
-build/brickio-probe: $(PROBE_SRC) probe/*.h $(HDR) VERSION
+build/brickio-probe: $(PROBE_SRC) $(wildcard probe/*.h) $(HDR) VERSION
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -Werror $(PROBE_DEF) -o $@ $(PROBE_SRC) -ldl -lpthread -lm
 probe: build/brickio-probe

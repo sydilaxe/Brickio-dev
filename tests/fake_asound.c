@@ -3,7 +3,9 @@
  * the kernel's ALSA core does with them: the pointers run with the clock, a stream past its stop threshold is
  * stopped with the one it's linked to (-EPIPE until it's prepared), silence filled in behind what's played. It
  * takes 50 ms to start its streams, about what a restart costs on a bluebox; the output's samples, as heard, go to fake_heard. Only
- * what duplex.c calls. fake_slip_ms holds the input up, for test_dxlog. */
+ * what duplex.c and the Probe's tools (pr_tools.c) call. FAKE_WIRES in the environment patches outputs into inputs, 480
+ * frames later ("1>2*0.5 2>1*-1": output, input, gain; test_tools), and FAKE_SLIP=<s> loses the inputs a frame there, once.
+ * fake_slip_ms holds the input up, for test_dxlog. */
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -17,7 +19,7 @@
 
 typedef struct Pcm {
     int cap, open, running, xrun;
-    int ch, bytes;
+    int ch, bytes, fmt;
     unsigned long period, buffer, stop, silence;
     long appl, hw;    /* frames since prepare */
     long clock;       /* what's been heard (hw, and less with fake_queue) */
@@ -39,6 +41,30 @@ volatile int fake_queue;        /* the newer driver's low-latency playback: up t
 volatile int fake_pad;          /* a delay that says that much more than is there */
 static long took;
 volatile int fake_slip_ms;      /* set: the input stops for that long, once, then goes on */
+
+/* the patch: what the output was given, by frame, for the input to have */
+#define LINE 65536
+#define LCH 32
+static float *line;
+static struct { int out, in; float gain; } wire[64];
+static int nwire = -1;
+static long slip_at = -1;
+static void wires(void)
+{
+    if (nwire >= 0) return;
+    nwire = 0;
+    const char *w = getenv("FAKE_WIRES"), *sl = getenv("FAKE_SLIP");
+    if (sl) slip_at = (long)(atof(sl) * RATE);
+    for (int k; w && nwire < 64 && sscanf(w, " %d>%d*%f%n", &wire[nwire].out, &wire[nwire].in, &wire[nwire].gain, &k) == 3; w += k) nwire++;
+    if (nwire) line = calloc(LINE * LCH, sizeof *line);
+}
+static float sample(const unsigned char *b, int fmt) { int v; float f; memcpy(&v, b, 4), memcpy(&f, b, 4); return fmt == 14 ? f : (float)v / 2147483648.f; }
+static void put(unsigned char *b, int fmt, float f)
+{
+    int v = f >= 1 ? 2147483647 : f <= -1 ? -2147483647 - 1 : (int)(f * 2147483648.f);
+    if (fmt == 14) memcpy(b, &f, 4);
+    else memcpy(b, &v, 4);
+}
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 #define START_S 0.05
@@ -93,7 +119,8 @@ int snd_pcm_hw_params_set_buffer_size_near(Pcm *p, Hw *h, unsigned long *n) { (v
 int snd_pcm_hw_params_set_periods_near(Pcm *p, Hw *h, unsigned *n, int *d) { (void)p, (void)d, h->buffer = h->period * *n; return 0; }
 int snd_pcm_hw_params(Pcm *p, Hw *h)
 {
-    p->ch = h->ch, p->bytes = bytes_of(h->fmt), p->period = h->period, p->buffer = p->stop = h->buffer, p->silence = 0;
+    wires();
+    p->fmt = h->fmt, p->ch = h->ch, p->bytes = bytes_of(h->fmt), p->period = h->period, p->buffer = p->stop = h->buffer, p->silence = 0;
     free(p->ring);
     return (p->ring = calloc(p->buffer, (size_t)(p->ch * p->bytes))) ? 0 : -ENOMEM;
 }
@@ -153,14 +180,25 @@ int snd_pcm_wait(Pcm *p, int ms)
 static long move(Pcm *p, unsigned char *out, const unsigned char *in, unsigned long n)
 {
     pthread_mutex_lock(&m);
-    long r = p->xrun ? -EPIPE : 0, a = avail_of(p);
+    long r = p->xrun ? -EPIPE : upd(p), a = avail_of(p);
+    if (!r && a <= 0) r = -EAGAIN;
     if (!r) {
         r = a < (long)n ? a : (long)n;
         const size_t fb = (size_t)(p->ch * p->bytes);
         for (long i = 0; i < r; i++, p->appl++) {
             unsigned char *f = p->ring + (size_t)(p->appl % (long)p->buffer) * fb;
-            if (in) memcpy(f, in + (size_t)i * fb, fb);
-            else memset(out + (size_t)i * fb, 0, fb);
+            if (in) {
+                memcpy(f, in + (size_t)i * fb, fb);
+                for (int c = 0; line && c < p->ch && c < LCH; c++) line[p->appl % LINE * LCH + c] = sample(f + c * p->bytes, p->fmt);
+            } else {
+                memset(out + (size_t)i * fb, 0, fb);
+                const long at = p->appl - 480 + (slip_at >= 0 && p->appl > slip_at);
+                for (int w = 0; line && at >= 0 && w < nwire; w++)
+                    if (wire[w].in <= p->ch) {
+                        unsigned char *o = out + (size_t)i * fb + (size_t)((wire[w].in - 1) * p->bytes);
+                        put(o, p->fmt, sample(o, p->fmt) + wire[w].gain * line[at % LINE * LCH + wire[w].out - 1]);
+                    }
+            }
         }
     }
     pthread_mutex_unlock(&m);
@@ -177,3 +215,18 @@ long snd_pcm_forward(Pcm *p, unsigned long n)
     return r;
 }
 const char *snd_strerror(int e) { return strerror(-e); }
+/* what the tools' one-way thread calls */
+int snd_pcm_set_params(Pcm *p, int fmt, int access, unsigned ch, unsigned rate, int resample, unsigned us)
+{
+    (void)access, (void)resample;
+    Hw h = {.fmt = fmt, .ch = (int)ch, .period = 256, .buffer = (unsigned long)((double)rate * us / 1e6)};
+    snd_pcm_hw_params(p, &h);
+    pthread_mutex_lock(&m), prep(p), go(p), pthread_mutex_unlock(&m);
+    return 0;
+}
+int snd_pcm_recover(Pcm *p, int e, int quiet)
+{
+    (void)e, (void)quiet;
+    pthread_mutex_lock(&m), prep(p), go(p), pthread_mutex_unlock(&m);
+    return 0;
+}

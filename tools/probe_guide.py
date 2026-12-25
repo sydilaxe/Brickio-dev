@@ -41,12 +41,12 @@ img { display: block; width: 56%; margin: 10px auto; border-radius: 4px; break-i
 
 
 def settings():
-    """the settings' names, as probe.c puts them on the first screen"""
-    with open(os.path.join(ROOT, "probe", "probe.c"), encoding="utf-8") as f:
+    """the settings' names, as the Probe puts them on its settings screen"""
+    with open(os.path.join(ROOT, "probe", "tools_ui.h"), encoding="utf-8") as f:
         m = re.search(r"\*lab\[(\d+)\] = \{(.*?)\};", f.read(), re.S)
     names = re.findall(r'"([^"]+)"', m.group(2)) if m else []
     if not names or len(names) != int(m.group(1)):
-        sys.exit("probe guide: the settings weren't found in probe/probe.c (lab[] in draw_home)")
+        sys.exit("probe guide: the settings weren't found in probe/tools_ui.h (lab[] in draw_setup)")
     return names
 
 
