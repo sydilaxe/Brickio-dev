@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.8
+
+**Taking it into an app:** nothing to change: the code is 0.9.7's. An app on 0.9.7 can stay on it.
+
+- **The Probe's guide shows the Probe as it is**: its pictures of a test and of the result were still 0.8.0's.
+- `make probe-shots` takes the guide's four pictures again, from the Probe itself. They carry no version number, so a release
+  doesn't make them old.
+
 ## 0.9.7
 
 **Taking it into an app:** nothing to change: only the Probe is new.
