@@ -5,6 +5,7 @@
 #   make probe    BrickIO Probe for the host (build/brickio-probe), a smoke run on ALSA's null device
 #   make app      BrickIO Probe as a MustardOS app (build/BrickIO-Probe.muxapp)
 #   make probe-guide  the Probe's guide for players as a PDF (docs/probe.md -> build/BrickIO-Probe-guide.pdf)
+#   make probe-shots  the pictures in that guide, taken again
 #   make app-nextui  BrickIO Probe as a NextUI pak (build/BrickIO-Probe-nextui.zip: unzip at the card's root)
 #   make version
 # zig: ZIG=/path/to/zig, or `pip install ziglang==0.14.1` (used as `python3 -m ziglang`)
@@ -21,7 +22,7 @@ TESTS    := test_aclock test_aring test_blink test_blinkauto test_blocktime test
 PROBE_SRC := probe/probe.c probe/pr_engine.c probe/pr_analyze.c probe/pr_tools.c probe/pr_tone.c src/duplex.c src/kdrv.c src/tune.c src/midi.c src/linkpos.c src/aring.c
 PROBE_DEF := -DPR_VERSION='"$(shell cat VERSION)"' -I$(SDL_INC)
 
-.PHONY: test check cross tools version probe probe-guide app app-nextui ipad-sd
+.PHONY: test check cross tools version probe probe-guide probe-shots app app-nextui ipad-sd
 test: $(addprefix build/,$(TESTS)) build/test_appupdate build/brickio-probe build/fake/libasound.so.2
 	@for t in $(TESTS); do echo "== $$t"; build/$$t || exit 1; done
 	@echo "== test_tools"; sh tests/test_tools.sh build/brickio-probe build/fake
@@ -179,6 +180,12 @@ probe: build/brickio-probe
 	@ls build/probe-smoke/reports/*-fwsum-*.csv >/dev/null && grep -q 'The firmware test of "test"' build/probe-smoke/fw.txt && echo "probe firmware test: ok"
 	build/brickio-probe --cli --card pcm:null --secs 1 --no-drivers --bluebox-tune --dir build/probe-smoke > build/probe-smoke/tune.txt
 	@grep -q 'The bluebox tuning test of "test"' build/probe-smoke/tune.txt && ls build/probe-smoke/reports/*-tune-*.txt >/dev/null && echo "probe bluebox tuning test: ok"
+# its pictures, taken again (needs Xvfb, SDL2, ImageMagick): the Probe without its version, so they don't age with it
+build/shots/brickio-probe: $(PROBE_SRC) $(wildcard probe/*.h) $(HDR)
+	@mkdir -p build/shots
+	$(HOST_CC) -std=gnu11 -O1 $(WARN) -Werror -DPR_VERSION='""' -I$(SDL_INC) -o $@ $(PROBE_SRC) -ldl -lpthread -lm
+probe-shots: build/shots/brickio-probe build/fake/libasound.so.2
+	python3 tools/probe_shots.py build/shots/brickio-probe build/fake
 probe-guide:
 	python3 tools/probe_guide.py --out build/BrickIO-Probe-guide.pdf
 app: build/aarch64/brickio-probe
