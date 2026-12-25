@@ -388,6 +388,7 @@ if (uar_page_is_open(&page)) uar_page_draw(&page, &my_draw, 0, 0, screen_w, scre
 static UarFollow fol;
 float g0, g1;
 uar_follow(&fol, &box, frames, rate, &g0, &g1);   /* g0 .. g1: the 10 ms dip around a change */
+perf_audio_gain(g0, g1, frames);                  /* with perflog, if perf_audio_output gets the sound before that dip */
 UarPlan pl;
 uar_resolve(&pl, &fol.cur, 5, NULL, in_ch, out_ch, in_pair, out_pair);
 for (int v = 0; v < 5; v++) {

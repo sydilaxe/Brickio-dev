@@ -89,6 +89,7 @@ static atomic_ullong last_call_ns;
 static unsigned reopens, notes;
 static int started;
 static Uint32 hw_at, last_out_check, last_in_check, grow_at;
+static int just_opened; /* the output opened since AUTO last looked: its count starts over */
 static unsigned seen_out_calls, seen_w, drop_mark;
 static char hw_in[64], hw_out[64];
 static int matched_period; /* the buffer was matched to this interface's period (once a device) */
@@ -1156,7 +1157,7 @@ static void open_out(const char *name)
     lg("AUDIO", "out: %s, %d ch (pair %d), %d Hz, %d frames (%.1f ms), SDL %s%s%s%s", name ? name : "default", ch, atomic_load(&out_pair) + 1,
        have.freq, have.samples, have.samples * 1000.0 / RATE, SDL_GetCurrentAudioDriver(), *rates ? ", rates " : "", rates,
        g ? " | no USB output: the speaker stays silent" : "");
-    hw_at = SDL_GetTicks() + 1200;
+    hw_at = SDL_GetTicks() + 1200, just_opened = 1;
     if (cfg.opened) cfg.opened(have.samples, name ? name : "default");
     if (direct_out) tune_card(name);
     SDL_PauseAudioDevice(out_dev, 0);
@@ -1342,7 +1343,7 @@ static int start_duplex(const char *o, const char *i)
            rate_hz, fr, *rates ? ", rates " : "", rates);
     hw_at = SDL_GetTicks() + 1200;
     if (cfg.opened) cfg.opened(fr, keep_o);
-    last_out_check = SDL_GetTicks();
+    last_out_check = SDL_GetTicks(); just_opened = 1;
     seen_out_calls = atomic_load(&out_calls);
     return 1;
 }
@@ -1506,11 +1507,15 @@ static unsigned grew(unsigned now, unsigned *was)
 
 static void path_text(const UaStatus *s, char *b, size_t n)
 {
+    int usb;
+    char drv[64] = "", d[80] = ""; /* (the driver this card is on: one interface can be kept on the built-in one) */
+    const int card = card_of(out_name, &usb);
+    if (card >= 0 && usb && kd_card_driver(card, drv, sizeof drv)) snprintf(d, sizeof d, ", driver %s", drv);
     if (s->duplex)
         snprintf(b, n, "%s, %d frames x %d periods%s%s", s->have_input ? "DUPLEX" : "PLAYBACK", dx_frames(), dx_periods_now,
-                 kdrv_on ? ", driver " NEW_DRIVER : "", s->resampling ? ", ALSA converting the rate" : "");
+                 d, s->resampling ? ", ALSA converting the rate" : "");
     else
-        snprintf(b, n, "%s, %d frames%s", s->direct_out ? "DIRECT" : "shared (dmix)", s->buffer, kdrv_on ? ", driver " NEW_DRIVER : "");
+        snprintf(b, n, "%s, %d frames%s", s->direct_out ? "DIRECT" : "shared (dmix)", s->buffer, d);
 }
 
 static void watch(Uint32 now)
@@ -1660,6 +1665,39 @@ static void reopen(const char *why)
     follow(1);
 }
 
+/* AUTO: three dropouts within 20 s and the buffer grows a step (to 2048). Those of an interface pulled out or coming
+ * back, and of the output that stood in for it, say nothing of what the buffer can do (and where it settles is kept):
+ * the count starts over 3 s after an output opens */
+static void auto_grow(Uint32 now)
+{
+    static Uint32 settled_at;
+    if (just_opened) settled_at = now + 3000, just_opened = 0;
+    if (!grow_at || (Sint32)(now - settled_at) < 0) grow_at = now + 20000, drop_mark = atomic_load(&dropouts);
+    if ((Sint32)(now - grow_at) >= 0) {
+        unsigned d = atomic_load(&dropouts);
+        if (!buf_user && d - drop_mark >= 3 && buffer < max_buffer()) {
+            /* the next of the buffers: whole packets stay whole packets (48 -> 96 -> 192); a power of two, or one
+             * matched to an odd period, the power of two above it. The largest at most */
+            int nb = 32;
+            if (valid_buffer(buffer) && !pow2(buffer)) nb = buffer * 2;
+            else
+                while (nb <= buffer) nb *= 2;
+            buffer = nb < max_buffer() ? nb : max_buffer();
+            if (duplex_on) { /* kept for this card: the next start begins here */
+                char id[48], key[24];
+                dev_ids(out_name, key, id);
+                int k = auto_slot(key, id, 1);
+                if (k >= 0) snprintf(autobuf[k].id, sizeof autobuf[k].id, "%s", *key ? key : id), autobuf[k].frames = buffer, save();
+            }
+            notes |= UA_NOTE_BUFFER;
+            char why[64];
+            snprintf(why, sizeof why, "%u output dropouts in 20 s", d - drop_mark);
+            reopen(why);
+        }
+        drop_mark = atomic_load(&dropouts), grow_at = now + 20000;
+    }
+}
+
 int ua_tick(void)
 {
     if (brick_mode) brick_other_rate();
@@ -1773,31 +1811,7 @@ int ua_tick(void)
         if (w == seen_w && SDL_GetAudioDeviceStatus(in_dev) == SDL_AUDIO_PLAYING) { notes |= UA_NOTE_REOPEN; reopen("the input stopped"); }
         seen_w = atomic_load(&ring.w), last_in_check = now;
     }
-    /* AUTO: three dropouts within 20 s and the buffer grows a step (to 2048) */
-    if (!grow_at) grow_at = now + 20000, drop_mark = atomic_load(&dropouts);
-    if ((Sint32)(now - grow_at) >= 0) {
-        unsigned d = atomic_load(&dropouts);
-        if (!buf_user && d - drop_mark >= 3 && buffer < max_buffer()) {
-            /* the next of the buffers: whole packets stay whole packets (48 -> 96 -> 192); a power of two, or one
-             * matched to an odd period, the power of two above it. The largest at most */
-            int nb = 32;
-            if (valid_buffer(buffer) && !pow2(buffer)) nb = buffer * 2;
-            else
-                while (nb <= buffer) nb *= 2;
-            buffer = nb < max_buffer() ? nb : max_buffer();
-            if (duplex_on) { /* kept for this card: the next start begins here */
-                char id[48], key[24];
-                dev_ids(out_name, key, id);
-                int k = auto_slot(key, id, 1);
-                if (k >= 0) snprintf(autobuf[k].id, sizeof autobuf[k].id, "%s", *key ? key : id), autobuf[k].frames = buffer, save();
-            }
-            notes |= UA_NOTE_BUFFER;
-            char why[64];
-            snprintf(why, sizeof why, "%u output dropouts in 20 s", d - drop_mark);
-            reopen(why);
-        }
-        drop_mark = atomic_load(&dropouts), grow_at = now + 20000;
-    }
+    auto_grow(now);
     int n = (int)notes;
     notes = 0;
     return n;
