@@ -4,7 +4,7 @@ USB audio, MIDI and sync for the sydilaxe TrimUI apps (TrimFX, Conduit, Columbia
 Jaffedrone, RadioScan) on MustardOS, and on NextUI (from 0.7.5, not yet run on a Brick there; see `plat.h`): one shared library, so each app gets the same low latency, the
 same device handling, the same MIDI and the same sync, and a fix made once reaches every app.
 
-**Version 0.10.1** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
+**Version 0.10.2** · GPL-3.0-or-later · C on SDL2 and the kernel's ALSA files; libasound is loaded at run
 time (as SDL does), so there is nothing to ship.
 
 **The promise: nothing breaks.** Every protocol the apps already speak to one another (the USB clock
@@ -116,7 +116,7 @@ int main(void)
 | | |
 |---|---|
 | `<APP>_BUFFER` | 32-2048 frames (a power of two, or whole USB packets: 48, 96, 192 ...), for every interface (otherwise chosen in the app, per interface; AUTO starts at 64 on the direct path and remembers what each interface needed). 32 and 48 on the direct path only: 64 elsewhere |
-| `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` |
+| `<APP>_AUDIO`, `<APP>_INPUT` | part of a device's name, or `internal` (for the input: none) |
 | `<APP>_DIRECT=0` | the shared path (PipeWire) instead of `plughw` |
 | `<APP>_DUPLEX=0` | two SDL streams instead of the direct thread |
 | `<APP>_PERIODS=3` | a period more queued on the direct path, for an interface that drops out at 2 |
