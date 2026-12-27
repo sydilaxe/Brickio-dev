@@ -100,7 +100,8 @@ ua_start(&ac);
 
 **An effect or a looper (TrimFX, Conduit):** leave `no_input` at 0. One interface both ways runs full
 duplex (`DUPLEX` in the log, ~4 ms round trip at 64 frames); two interfaces run two SDL streams with
-the ring between them (drift followed).
+the ring between them (drift followed). With no interface that has an input there is none (`have_input` 0, from
+0.10.2): the system's default is never opened, as on MustardOS it can be the app's own output.
 
 **A stream player (RadioScan):** the decoder needs a deeper buffer; keep 1024 (`<APP>_BUFFER`). The
 gains are float, the log and the latency figure for sync.

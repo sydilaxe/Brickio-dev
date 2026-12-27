@@ -1,5 +1,13 @@
 # Changes
 
+## 0.10.2
+
+**Taking it into an app:** nothing to change. An app that counted on the system's default input with no interface plugged in now gets none: `have_input` is 0 and `in_name` empty.
+
+- **An app no longer hears itself when no interface is plugged in.** With no USB input, brickio opened the system's default one. On MustardOS, PipeWire can make that the monitor of its own output, so an app that plays its input fed back into itself (Columbia Street 0.13.0 on a Brick Pro, a channel's IN on). The default input is now never opened: not with no interface, not in place of a chosen one that has gone, not in place of one that won't open.
+- The input is a USB interface's, or one chosen by name on the pop-up or with `<APP>_INPUT`. The log says `in: none` when there is neither.
+- Tests: `test_input`, new. **Not run on a Brick yet.**
+
 ## 0.10.1
 
 **Taking it into an app:** nothing to change. An app that uses the step editor with buttons of its own can now name them in its hints; the others see the hints they had.
