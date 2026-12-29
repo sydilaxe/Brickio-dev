@@ -7,6 +7,7 @@
  * frames later ("1>2*0.5 2>1*-1": output, input, gain; test_tools), and FAKE_SLIP=<s> loses the inputs a frame there, once.
  * fake_slip_ms holds the input up, for test_dxlog. */
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,7 +34,7 @@ typedef struct { unsigned long stop, silence; } Sw;
 
 static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
 #define CARDS 8
-static Pcm pcm[2 + CARDS]; /* the output, the input; the outputs opened as plughw:<card> (uaout2.h), one a card */
+static Pcm pcm[2 + 2 * CARDS]; /* the output, the input; those opened as plughw:<card> (uaout2.h, uain2.h), one a card each way */
 int fake_starts;                 /* how many times the output was started */
 float fake_heard[HEARD];         /* the first channel, from the first start, gaps as silence */
 long fake_heard_n;
@@ -41,6 +42,7 @@ static double heard_t0;
 double fake_heard_at(void) { return heard_t0; } /* the moment fake_heard[0] is heard (CLOCK_MONOTONIC, s) */
 volatile int fake_gone;         /* unplugged: nothing opens, and what is open says so */
 volatile int fake_gone_card;    /* the same for the cards of these bits (plughw) */
+volatile int fake_in_ppm;       /* the plughw inputs' clocks faster by card number times that */
 volatile int fake_small;        /* the cards of these bits have no room on the bus but for 16 bits (-ENOSPC) */
 float fake_heard_card[CARDS][HEARD * 4]; /* as fake_heard, for each plughw card */
 volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
@@ -70,7 +72,9 @@ static float sample(const unsigned char *b, int fmt) { int v; float f; short h; 
 static void put(unsigned char *b, int fmt, float f)
 {
     int v = f >= 1 ? 2147483647 : f <= -1 ? -2147483647 - 1 : (int)(f * 2147483648.f);
-    if (fmt == 14) memcpy(b, &f, 4);
+    short h = (short)(v >> 16);
+    if (fmt == 2) memcpy(b, &h, 2);
+    else if (fmt == 14) memcpy(b, &f, 4);
     else memcpy(b, &v, 4);
 }
 
@@ -87,7 +91,7 @@ static void run_one(Pcm *p)
     if (p->cap && fake_slip_ms) p->t0 += fake_slip_ms / 1000.0, fake_slip_ms = 0;
     double el = now() - p->t0;
     if (!p->cap && el > 0 && fake_take) took += fake_take, fake_take = 0;
-    long hw = el <= 0 ? 0 : (long)(el * RATE * (p->cap ? 1 : 1 + fake_ppm / 1e6)) + (p->cap ? 0 : took);
+    long hw = el <= 0 ? 0 : (long)(el * RATE * (p->cap ? p->card >= 0 ? 1 + p->card * fake_in_ppm / 1e6 : 1 : 1 + fake_ppm / 1e6)) + (p->cap ? 0 : took);
     if (fake_burst && el > 0) hw = p->cap ? hw / fake_burst * fake_burst : (hw / fake_burst + 1) * fake_burst;
     p->clock = hw;
     if (!p->cap && fake_queue) { const long a = p->appl < hw + fake_queue ? p->appl : hw + fake_queue; hw = a > hw ? a : hw; }
@@ -112,9 +116,9 @@ int snd_pcm_open(Pcm **o, const char *name, int stream, int mode)
 {
     (void)mode;
     int card = -1;
-    if (stream || sscanf(name, "plughw:%d", &card) != 1 || card < 0 || card >= CARDS) card = -1;
+    if (sscanf(name, "plughw:%d", &card) != 1 || card < 0 || card >= CARDS) card = -1;
     if (fake_gone || (card >= 0 && (fake_gone_card >> card & 1))) return -ENODEV;
-    Pcm *p = &pcm[card >= 0 ? 2 + card : stream];
+    Pcm *p = &pcm[card >= 0 ? 2 + stream * CARDS + card : stream];
     if (card >= 0 && p->open) return -EBUSY;
     memset(p, 0, sizeof *p), p->card = card, p->cap = stream, p->open = 1, *o = p;
     return 0;
@@ -206,6 +210,8 @@ static long move(Pcm *p, unsigned char *out, const unsigned char *in, unsigned l
                 for (int c = 0; line && c < p->ch && c < LCH; c++) line[p->appl % LINE * LCH + c] = sample(f + c * p->bytes, p->fmt);
             } else {
                 memset(out + (size_t)i * fb, 0, fb);
+                for (int c = 0; p->card >= 0 && c < p->ch; c++) /* a card's input: 440 Hz, a tenth of full scale a card, the second side upside down */
+                    put(out + (size_t)i * fb + (size_t)(c * p->bytes), p->fmt, (c & 1 ? -0.1f : 0.1f) * (float)p->card * sinf(6.2831853f * 440.f * (float)(p->appl % (RATE)) / RATE));
                 const long at = p->appl - 480 + (slip_at >= 0 && p->appl > slip_at);
                 for (int w = 0; line && at >= 0 && w < nwire; w++)
                     if (wire[w].in <= p->ch) {

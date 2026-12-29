@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* More outputs (uaout2.h, the pop-up's OUTPUT 2, 3 and 4): two and four interfaces as one device. Which is which, with all
+/* More inputs (uain2.h) at the end. More outputs (uaout2.h, the pop-up's OUTPUT 2, 3 and 4): two and four interfaces as one device. Which is which, with all
  * of them the same too; the app's channels; all heard together, each on its clock; one pulled out from between the others
  * and put back; a bus with no room for one but in 16 bits; what's kept.
  * usbaudio.c itself is in here, on a stand-in for SDL's devices (the app's own output, its callback called here in time)
@@ -14,25 +14,25 @@ static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static const char *devs[4];
-static int ndevs;
+static int ndevs, nins; /* nins: the inputs, of the same names */
 static char opened[128]; /* the output opened last */
 static Uint32 skip_ms;   /* SDL's clock moved on by hand */
 static Uint32 real_ms(void) { return (Uint32)(mono_ns() / 1000000) + skip_ms; }
 
 void SDLCALL SDL_CloseAudioDevice(SDL_AudioDeviceID d) { (void)d; }
-const char *SDLCALL SDL_GetAudioDeviceName(int i, int cap) { return !cap && i < ndevs ? devs[i] : NULL; }
+const char *SDLCALL SDL_GetAudioDeviceName(int i, int cap) { return i < (cap ? nins : ndevs) ? devs[i] : NULL; }
 SDL_AudioStatus SDLCALL SDL_GetAudioDeviceStatus(SDL_AudioDeviceID d) { (void)d; return SDL_AUDIO_STOPPED; }
 const char *SDLCALL SDL_GetCurrentAudioDriver(void) { return "stand-in"; }
 const char *SDLCALL SDL_GetError(void) { return "refused"; }
-int SDLCALL SDL_GetNumAudioDevices(int cap) { return cap ? 0 : ndevs; }
+int SDLCALL SDL_GetNumAudioDevices(int cap) { return cap ? nins : ndevs; }
 Uint32 SDLCALL SDL_GetTicks(void) { return real_ms(); }
 void SDLCALL SDL_PauseAudioDevice(SDL_AudioDeviceID d, int p) { (void)d, (void)p; }
 SDL_AudioDeviceID SDLCALL SDL_OpenAudioDevice(const char *n, int cap, const SDL_AudioSpec *w, SDL_AudioSpec *g, int ch)
 {
-    (void)cap, (void)ch;
-    snprintf(opened, sizeof opened, "%s", n ? n : "");
+    (void)ch;
+    if (!cap) snprintf(opened, sizeof opened, "%s", n ? n : "");
     *g = *w;
-    return 2;
+    return cap ? 3 : 2;
 }
 
 /* the clock link and blinkauto: not used here */
@@ -59,6 +59,7 @@ static void put_file(const char *p, const char *t)
     FILE *f = fopen(path, "w");
     if (f) fputs(t, f), fclose(f);
 }
+static int both; /* the cards made have an input too */
 static void card(int n, const char *id, const char *usbid, int ch)
 {
     char p[96], t[400];
@@ -68,15 +69,30 @@ static void card(int n, const char *id, const char *usbid, int ch)
     snprintf(p, sizeof p, "card%d/stream0", n);
     snprintf(t, sizeof t, "X : USB Audio\n\n%s:\n  Status: Stop\n  Interface 1\n    Altset 1\n    Format: S16_LE\n    Channels: %d\n    Rates: 48000\n",
              ch ? "Playback" : "Capture", ch ? ch : 2);
+    if (both) strcat(t, "\nCapture:\n  Status: Stop\n  Interface 2\n    Altset 1\n    Format: S16_LE\n    Channels: 2\n    Rates: 48000\n");
     put_file(p, t);
 }
 
 /* the app: an impulse on outputs 1, 3, 5 and 7 (its frame 0 of each half second) */
-static volatile int app_och;
+static volatile int app_och, app_ich, app_have;
+static atomic_int listen; /* what came in, channel by channel: its power, its largest step from frame to frame */
+static double in_sum[8];
+static long in_n[8];
+static float in_step[8], in_was[8];
 static long app_at;
 static void app_mc(const float *in, int ich, float *out, int och, int n, int have, void *ud)
 {
-    (void)in, (void)ich, (void)have, (void)ud, app_och = och;
+    (void)ud, app_och = och, app_ich = ich, app_have = have;
+    for (int c = 0; c < 8; c++) {
+        double e = 0;
+        for (int i = 0; i < n && c < ich; i++) {
+            const float v = in[i * ich + c];
+            e += v * v;
+            if (atomic_load(&listen) && fabsf(v - in_was[c]) > in_step[c]) in_step[c] = fabsf(v - in_was[c]);
+            in_was[c] = v;
+        }
+        if (atomic_load(&listen)) in_sum[c] += e, in_n[c] += n;
+    }
     for (int i = 0; i < n; i++, app_at++)
         if (app_at % 12000 < 8) {
             out[i * och] = 0.5f;
@@ -99,6 +115,11 @@ static void *out_run(void *arg)
     for (long n = 0; atomic_load(&going); n++) {
         const double at = run_t0 + (double)n * FR / 48000.0;
         while ((double)mono_ns() / 1e9 < at) usleep(200);
+        if (atomic_load(&have_in)) { /* the app's own input: a steady 0.05 */
+            static float cap[2 * FR];
+            for (int i = 0; i < 2 * FR; i++) cap[i] = 0.05f;
+            in_cb(NULL, (Uint8 *)cap, (int)sizeof cap);
+        }
         out_cb(NULL, (Uint8 *)play, (int)sizeof play);
         for (int i = 0; i < FR; i++) {
             const float v = play[2 * i];
@@ -275,6 +296,49 @@ int main(void)
     CHECK(ua_outn(3) == 0 && first == 5, "OUTPUT 3 off: OUTPUT 4 is 5-6 (%d, from %d)", ua_outn(3), first);
     out_halt();
     ua_stop();
+
+    /* four inputs of the same kind, each on a clock of its own (100, 150 and 200 ppm off): the app has eight channels */
+    volatile int *ppm = dlsym(O2A.lib, "fake_in_ppm");
+    both = 1, *ppm = 50, *small = 1 << 4, nins = 4;
+    for (int i = 1; i <= 4; i++) card(i, "SP1FX", "1209:0001", 2);
+    remove("build/out2.txt"), memset(o2_key, 0, sizeof o2_key), memset(i2_key, 0, sizeof i2_key);
+    c.no_input = 0;
+    ua_start(&c);
+    out_go();
+    ua_status(&s);
+    CHECK(in_card == 1 && s.in_ch == 2 && ua_inn(2) == 0 && ua_inn(3) == -1, "the app's own input, one row (card %d, %d ch, %d, %d)", in_card, s.in_ch, ua_inn(2), ua_inn(3));
+    ua_cycle_inn(2, 1), ua_cycle_inn(3, 1), ua_cycle_inn(4, 1);
+    run_for(1.6);
+    ua_status(&s);
+    ch = ua_inn_channels(4, nm, sizeof nm, &first);
+    CHECK(app_ich == 8 && app_have && s.in_ch == 8 && ch == 2 && first == 7 && ua_inn(4) == 2, "eight inputs (%d, %d; the last %d from %d)", app_ich, s.in_ch, ch, first);
+    CHECK(atomic_load(&i2[2].s16) && !atomic_load(&i2[0].s16), "the last in 16 bits");
+    atomic_store(&listen, 1);
+    run_for(2.0);
+    atomic_store(&listen, 0);
+    for (int k = 0; k < 8; k++) {
+        const double rms = sqrt(in_sum[k] / (double)(in_n[k] ? in_n[k] : 1)), want = k < 2 ? 0.05 : 0.1 * (k / 2 + 1) / sqrt(2);
+        /* (a sine's own largest step: a skip or a gap would be more) */
+        const double step = k < 2 ? 0.001 : 0.1 * (k / 2 + 1) * 6.2832 * 440 / 48000 * 1.05;
+        CHECK(fabs(rms - want) < 0.01 && in_step[k] <= step, "input %d is its own interface's, unbroken (rms %.3f, want %.3f; step %.4f, at most %.4f)", k + 1, rms, want, in_step[k], step);
+    }
+    ua_cycle_pair(1, -1);
+    ua_status(&s);
+    CHECK(s.in_pair == 3, "IN CH reaches the last pair (%d)", s.in_pair);
+    /* one between pulled out: silence in its place */
+    *gone1 = 1 << 3;
+    run_for(0.3);
+    memset(in_sum, 0, sizeof in_sum), memset(in_n, 0, sizeof in_n), atomic_store(&listen, 1);
+    run_for(0.3);
+    atomic_store(&listen, 0);
+    CHECK(app_ich == 8 && in_sum[4] == 0 && in_sum[6] > 0 && ua_inn(3) == 1 && ua_inn(4) == 2, "3-4 on: 5-6 silent, 7-8 as it was (%d ch)", app_ich);
+    *gone1 = 0;
+    run_for(1.0);
+    CHECK(ua_inn(3) == 2, "put back");
+    out_halt();
+    ua_stop();
+    memset(i2_key, 0, sizeof i2_key), load();
+    CHECK(*i2_key[0] && *i2_key[1] && *i2_key[2] && i2[0].card == -1, "all three kept");
 
     /* the hold: silence, then the same frames late; the other way with none */
     static float lb[O2_LINE * 2], io[2 * 512];

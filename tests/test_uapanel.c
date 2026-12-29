@@ -74,6 +74,11 @@ int ua_outn(int n) { return outn[n - 2]; }
 void ua_cycle_outn(int n, int d) { if (outn[n - 2] >= 0) outn[n - 2] = d > 0 ? 2 : 0; }
 int ua_outn_channels(int n, char *name, int len, int *first) { snprintf(name, (size_t)len, "SP-1FX"), *first = 2 * n - 1; return outn[n - 2] == 2 ? 2 : 0; }
 
+static int inn[3] = {-1, -1, -1};
+int ua_inn(int n) { return inn[n - 2]; }
+void ua_cycle_inn(int n, int d) { if (inn[n - 2] >= 0) inn[n - 2] = d > 0 ? 2 : 0; }
+int ua_inn_channels(int n, char *name, int len, int *first) { snprintf(name, (size_t)len, "SP-1FX"), *first = 2 * n - 1; return inn[n - 2] == 2 ? 2 : 0; }
+
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
 static int at_next;
@@ -323,7 +328,12 @@ int main(void)
     CHECK(!strstr(seen, "OUTPUT 3"), "no third yet: %s", seen);
     outn[1] = outn[2] = 0, uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_RIGHT), draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|OUTPUT 3|OFF|") && strstr(seen, "|OUTPUT 4|OUT 7-8  SP-1FX|"), "each row its own (0.12.0): %s", seen);
-    outn[1] = outn[2] = -1;
+    outn[1] = outn[2] = -1, inn[0] = 0;
+    draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|INPUT 2|OFF|") && !strstr(seen, "INPUT 3"), "an input's row (0.13.0): %s", seen);
+    uap_open(1), go_more("INPUT 2"), uap_button(UAP_RIGHT), draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|INPUT 2|IN 3-4  SP-1FX|") != NULL, "on 3-4: %s", seen);
+    inn[0] = -1, uap_open(1), go_more("OUTPUT 2");
     outn[0] = 1, draw_at(640, 480, 8, 16);
     CHECK(!outside && strstr(seen, "|SP-1FX  not playing|"), "not there: %s", seen);
     outn[0] = -1, uap_open(0);
@@ -370,16 +380,16 @@ int main(void)
         {"SUB", hum_v, NULL, NULL, NULL, 0}, {"KICK", hum_v, NULL, NULL, NULL, 0}, {"SNARE", hum_v, NULL, NULL, NULL, 0},
         {"PERC", hum_v, NULL, NULL, NULL, 0}, {"INPUT GAIN", gain_v, gain_a, NULL, NULL, 0},
         {"ROUTING", hum_v, NULL, NULL, NULL, UAP_ROW_GAP}, {"RECORD", hum_v, NULL, NULL, NULL, 0}};
-    no_input = 0, out_ch = 8, in_ch = 8, clocks = 2, wifi = 1, usb_midi = 1, ipad = 0, brick = 0, outn[0] = outn[1] = outn[2] = 2;
+    no_input = 0, out_ch = 8, in_ch = 8, clocks = 2, wifi = 1, usb_midi = 1, ipad = 0, brick = 0, outn[0] = outn[1] = outn[2] = inn[0] = inn[1] = inn[2] = 2;
     uap_set_title("HI5"), uap_set_rows("HI5", many, 7);
     uap_open(1);
     draw_at(624, 464, 9, 26);
     CHECK(!outside && strstr(seen, "|OUTPUT|") && strstr(seen, "|IN CH|") && strstr(seen, "|CLOCK|") && strstr(seen, "|SUB|") &&
-          strstr(seen, "|RECORD|") && strstr(seen, "|MORE|A: outputs, latency, driver") &&
+          strstr(seen, "|RECORD|") && strstr(seen, "|MORE|A: outputs, inputs, latency, driver") &&
           !strstr(seen, "|v|") && !strstr(seen, "|HI5|"), "all on one page (%d outside): %s", outside, seen);
     go_more("BRICK AUDIO");
     draw_at(624, 464, 9, 26);
-    CHECK(!outside && strstr(seen, "|OUTPUT 4|") && strstr(seen, "|LATENCY|") && !strstr(seen, "|v|") && strstr(seen, "S24_3LE"), "MORE on one page: %s", seen);
+    CHECK(!outside && strstr(seen, "|OUTPUT 4|") && strstr(seen, "|INPUT 4|") && strstr(seen, "|LATENCY|") && !strstr(seen, "|v|") && strstr(seen, "S24_3LE"), "MORE on one page: %s", seen);
     uap_open(0);
 
     printf("test_uapanel: %s\n", fails ? "FAILED" : "all good");

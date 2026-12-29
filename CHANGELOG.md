@@ -1,5 +1,15 @@
 # Changes
 
+## 0.13.0
+
+**Taking it into an app:** nothing to change for an app with `process_mc` that takes an input: `in_ch` counts the added channels. New: `ua_inn`, `ua_cycle_inn`, `ua_inn_channels`; `uain2.h` (header only, used by `usbaudio.c`, beside `uaout2.h`).
+
+- **Up to four USB interfaces' inputs as one device**, as 0.12.0 does for outputs: the pop-up's MORE page has **INPUT 2**, **INPUT 3** and **INPUT 4**. Four stereo ones are inputs 1-2, 3-4, 5-6 and 7-8. IN CH steps through them all. Kept in `audio.txt` as `in2=`, `in3=`, `in4=`; off until chosen.
+- Each runs on its own clock, the drift followed. ALSA converts one that can't run at the app's rate.
+- One pulled out is silence and keeps its channels.
+- The inputs are not lined up with each other: each comes in as soon as it can, so two may differ by a few ms.
+- Tests: `test_out2` with four simulated inputs on clocks up to 200 ppm apart: each on its own channels and unbroken, one pulled out and put back, one with room for 16 bits only. **Not run on a Brick yet.**
+
 ## 0.12.0
 
 **Taking it into an app:** nothing to change for an app with `process_mc`. 0.11.0's `ua_out2`, `ua_cycle_out2` and `ua_out2_channels` are now `ua_outn(n)`, `ua_cycle_outn(n, dir)` and `ua_outn_channels(n, ...)`, n 2 to 4 (no app called them, and 0.11.0 had no tag). New: `ua_out_missing`.

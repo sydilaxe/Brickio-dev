@@ -80,7 +80,7 @@ build/test_duplex: tests/test_duplex.c src/duplex.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_duplex.c src/duplex.c -ldl -lpthread -lm
 build/fake/libasound.so.2: tests/fake_asound.c
 	@mkdir -p build/fake
-	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o $@ tests/fake_asound.c -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g $(WARN) -shared -fPIC -o $@ tests/fake_asound.c -lpthread -lm
 build/test_dxride: tests/test_dxride.c build/fake/libasound.so.2 src/duplex.c $(HDR)
 	$(HOST_CC) $(TFLAGS) -o $@ tests/test_dxride.c src/duplex.c -ldl -lpthread -lm
 build/test_dxlog: tests/test_dxlog.c build/fake/libasound.so.2 src/duplex.c $(HDR)
