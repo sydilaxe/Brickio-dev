@@ -1,12 +1,21 @@
-# The audio pop-up's CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
+# The audio pop-up's OUTPUT 2, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
 
 The text between the two marks is in every app's README (and so in the manuals made from them), word for word.
 Change it here: `tools/brickio-sync.sh` puts it into an app's README, between the same two marks, along with the
 code. How the rows work is in [integrating.md](integrating.md), [ipad.md](ipad.md) and [brick-audio.md](brick-audio.md).
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
-three on the page its **MORE** row opens (A; B goes back):
+**OUTPUT 2, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, all
+but CLOCK on the page its **MORE** row opens (A; B goes back):
+
+- **OUTPUT 2**, in the apps with a ROUTING page: a second USB interface joined to the first as one device, like an
+  aggregate device on a Mac. Put both on a USB hub in the top port and choose the second here. The first is outputs 1-2
+  (or as many as it has) and the second the ones after: the row says which, such as **OUT 3-4**. ROUTING then sends each
+  part to either.
+  - The two are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
+  - With the second unplugged its parts go back into the main mix, until it's plugged in again.
+  - Two of the same interface work. If one is pulled out and put back they may change places: start the app again.
+  - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -38,6 +47,6 @@ three on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
-`midi@<vendor:product>=off`.
+OUTPUT 2 is kept in `audio.txt` (`out2=<vendor:product>`), and CLOCK and USB MIDI there for each interface:
+`clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->

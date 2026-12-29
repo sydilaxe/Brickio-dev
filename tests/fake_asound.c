@@ -18,7 +18,7 @@
 #define HEARD (RATE * 6)
 
 typedef struct Pcm {
-    int cap, open, running, xrun;
+    int cap, open, running, xrun, autostart; /* autostart: an output that starts once it's full (set_params) */
     int ch, bytes, fmt;
     unsigned long period, buffer, stop, silence;
     long appl, hw;    /* frames since prepare */
@@ -36,6 +36,8 @@ int fake_starts;                 /* how many times the output was started */
 float fake_heard[HEARD];         /* the first channel, from the first start, gaps as silence */
 long fake_heard_n;
 static double heard_t0;
+double fake_heard_at(void) { return heard_t0; } /* the moment fake_heard[0] is heard (CLOCK_MONOTONIC, s) */
+volatile int fake_gone;         /* unplugged: nothing opens, and what is open says so */
 volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
 volatile int fake_queue;        /* the newer driver's low-latency playback: up to that many frames taken from the buffer ahead of their time */
 volatile int fake_burst;        /* both ways move that many frames at once, as USB transfers do: the input's when they are all in, the output's ahead */
@@ -89,7 +91,7 @@ static void run_one(Pcm *p)
         for (; p->hw < hw; p->hw++) {
             unsigned char *f = p->ring + (size_t)(p->hw % (long)p->buffer) * (size_t)(p->ch * p->bytes);
             long at = (long)((p->t0 - heard_t0) * RATE + 0.5) + p->hw;
-            if (at >= 0 && at < HEARD) { int v; memcpy(&v, f, 4); fake_heard[at] = (float)v / 2147483648.f; if (at >= fake_heard_n) fake_heard_n = at + 1; }
+            if (at >= 0 && at < HEARD) { fake_heard[at] = sample(f, p->fmt); if (at >= fake_heard_n) fake_heard_n = at + 1; }
             if (p->silence >= BOUNDARY) memset(f, 0, (size_t)(p->ch * p->bytes));
             if ((unsigned long)(p->hw + 1 - p->appl) + p->buffer >= p->stop && p->hw + 1 - p->appl + (long)p->buffer >= 0) { p->hw++; break; }
         }
@@ -103,6 +105,7 @@ static long avail_of(Pcm *p) { return p->cap ? p->hw - p->appl : p->hw + (long)p
 int snd_pcm_open(Pcm **o, const char *name, int stream, int mode)
 {
     (void)name, (void)mode;
+    if (fake_gone) return -ENODEV;
     Pcm *p = &pcm[stream];
     memset(p, 0, sizeof *p), p->cap = stream, p->open = 1, *o = p;
     return 0;
@@ -182,7 +185,7 @@ int snd_pcm_wait(Pcm *p, int ms)
 static long move(Pcm *p, unsigned char *out, const unsigned char *in, unsigned long n)
 {
     pthread_mutex_lock(&m);
-    long r = p->xrun ? -EPIPE : upd(p), a = avail_of(p);
+    long r = fake_gone ? -ENODEV : p->xrun ? -EPIPE : upd(p), a = avail_of(p);
     if (!r && a <= 0) r = -EAGAIN;
     if (!r) {
         r = a < (long)n ? a : (long)n;
@@ -203,6 +206,7 @@ static long move(Pcm *p, unsigned char *out, const unsigned char *in, unsigned l
             }
         }
     }
+    if (p->autostart && !p->running && !p->xrun && p->appl >= (long)(p->buffer / p->period * p->period)) go(p);
     pthread_mutex_unlock(&m);
     return r;
 }
@@ -221,14 +225,20 @@ const char *snd_strerror(int e) { return strerror(-e); }
 int snd_pcm_set_params(Pcm *p, int fmt, int access, unsigned ch, unsigned rate, int resample, unsigned us)
 {
     (void)access, (void)resample;
-    Hw h = {.fmt = fmt, .ch = (int)ch, .period = 256, .buffer = (unsigned long)((double)rate * us / 1e6)};
+    Hw h = {.fmt = fmt, .ch = (int)ch, .buffer = (unsigned long)((double)rate * us / 1e6)};
+    h.period = h.buffer >= 1024 ? 256 : h.buffer / 4;
     snd_pcm_hw_params(p, &h);
-    pthread_mutex_lock(&m), prep(p), go(p), pthread_mutex_unlock(&m);
+    p->autostart = !p->cap;
+    pthread_mutex_lock(&m), prep(p);
+    if (p->cap) go(p);
+    pthread_mutex_unlock(&m);
     return 0;
 }
 int snd_pcm_recover(Pcm *p, int e, int quiet)
 {
     (void)e, (void)quiet;
-    pthread_mutex_lock(&m), prep(p), go(p), pthread_mutex_unlock(&m);
+    pthread_mutex_lock(&m), prep(p);
+    if (!p->autostart) go(p);
+    pthread_mutex_unlock(&m);
     return 0;
 }

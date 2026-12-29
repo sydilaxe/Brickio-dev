@@ -357,6 +357,9 @@ every app says the same.
 
 ## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
+(0.11.0) The outputs can be two interfaces': the pop-up's OUTPUT 2 joins a second one to the first, its channels after
+it (`uaout2.h`). An app that reads `UaStatus.out_ch` for the page, and `out_ch` in each `process_mc` call, needs nothing more.
+
 `uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way
 and none keeps its own routing table. The app names its **lanes** (TrimFX's modules, Hi5's voices, Conduit's
 tracks, Columbia Street's breaks, Jaffedrone's strings) and says what each can do; brickio keeps the routing,

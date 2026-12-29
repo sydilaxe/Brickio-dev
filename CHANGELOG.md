@@ -1,5 +1,16 @@
 # Changes
 
+## 0.11.0
+
+**Taking it into an app:** nothing to change for an app with `process_mc`: the pop-up's OUTPUT 2 row is there when a second USB output is, and `UaStatus.out_ch` counts both. A stereo app (`process`) doesn't have it. New: `ua_out2`, `ua_cycle_out2`, `ua_out2_channels`; `uaout2.h` (header only, used by `usbaudio.c`).
+
+- **Two USB interfaces as one device**, as macOS's aggregate device: with two stereo ones on a hub, the app has outputs 1-2 on the first and 3-4 on the second, and ROUTING sends each lane to either. Chosen on the pop-up, MORE, **OUTPUT 2**; kept in `audio.txt` (`out2=<vendor:product>`). Off until it's chosen.
+- The second runs on its own clock, the drift followed. Whichever of the two would be heard first is held back by the difference, measured as it plays, so a beat split over them stays one beat. That adds to the latency (in the test 6 ms), and `latency_ms` counts it.
+- The second pulled out: its lanes go back into the main mix, the first plays on, and it comes back when it's plugged in again.
+- Two of the same interface are told apart: SDL's `<name> (2)` was taken for the first one.
+- A routing names outputs 1 to 8, so a second interface after one with 8 or more outputs can't be reached from it.
+- Tests: `test_out2`, new, on a stand-in for ALSA: the two within 1.5 ms of each other. **Not run on a Brick yet**, nor with two real interfaces on one hub.
+
 ## 0.10.2
 
 **Taking it into an app:** nothing to change. An app that counted on the system's default input with no interface plugged in now gets none: `have_input` is 0 and `in_name` empty.
