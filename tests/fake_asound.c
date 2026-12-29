@@ -18,6 +18,7 @@
 #define HEARD (RATE * 6)
 
 typedef struct Pcm {
+    int card; /* plughw: its number; -1 another */
     int cap, open, running, xrun, autostart; /* autostart: an output that starts once it's full (set_params) */
     int ch, bytes, fmt;
     unsigned long period, buffer, stop, silence;
@@ -31,13 +32,17 @@ typedef struct { int fmt, ch; unsigned long period, buffer; } Hw;
 typedef struct { unsigned long stop, silence; } Sw;
 
 static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
-static Pcm pcm[2];
+#define CARDS 8
+static Pcm pcm[2 + CARDS]; /* the output, the input; the outputs opened as plughw:<card> (uaout2.h), one a card */
 int fake_starts;                 /* how many times the output was started */
 float fake_heard[HEARD];         /* the first channel, from the first start, gaps as silence */
 long fake_heard_n;
 static double heard_t0;
 double fake_heard_at(void) { return heard_t0; } /* the moment fake_heard[0] is heard (CLOCK_MONOTONIC, s) */
 volatile int fake_gone;         /* unplugged: nothing opens, and what is open says so */
+volatile int fake_gone_card;    /* the same for the cards of these bits (plughw) */
+volatile int fake_small;        /* the cards of these bits have no room on the bus but for 16 bits (-ENOSPC) */
+float fake_heard_card[CARDS][HEARD * 4]; /* as fake_heard, for each plughw card */
 volatile int fake_ppm, fake_take; /* the output's clock faster by that, and frames it takes at once */
 volatile int fake_queue;        /* the newer driver's low-latency playback: up to that many frames taken from the buffer ahead of their time */
 volatile int fake_burst;        /* both ways move that many frames at once, as USB transfers do: the input's when they are all in, the output's ahead */
@@ -61,7 +66,7 @@ static void wires(void)
     for (int k; w && nwire < 64 && sscanf(w, " %d>%d*%f%n", &wire[nwire].out, &wire[nwire].in, &wire[nwire].gain, &k) == 3; w += k) nwire++;
     if (nwire) line = calloc(LINE * LCH, sizeof *line);
 }
-static float sample(const unsigned char *b, int fmt) { int v; float f; memcpy(&v, b, 4), memcpy(&f, b, 4); return fmt == 14 ? f : (float)v / 2147483648.f; }
+static float sample(const unsigned char *b, int fmt) { int v; float f; short h; if (fmt == 2) { memcpy(&h, b, 2); return (float)h / 32768.f; } memcpy(&v, b, 4), memcpy(&f, b, 4); return fmt == 14 ? f : (float)v / 2147483648.f; }
 static void put(unsigned char *b, int fmt, float f)
 {
     int v = f >= 1 ? 2147483647 : f <= -1 ? -2147483647 - 1 : (int)(f * 2147483648.f);
@@ -92,6 +97,7 @@ static void run_one(Pcm *p)
             unsigned char *f = p->ring + (size_t)(p->hw % (long)p->buffer) * (size_t)(p->ch * p->bytes);
             long at = (long)((p->t0 - heard_t0) * RATE + 0.5) + p->hw;
             if (at >= 0 && at < HEARD) { fake_heard[at] = sample(f, p->fmt); if (at >= fake_heard_n) fake_heard_n = at + 1; }
+            if (p->card >= 0 && at >= 0 && at < HEARD * 4) fake_heard_card[p->card][at] = sample(f, p->fmt);
             if (p->silence >= BOUNDARY) memset(f, 0, (size_t)(p->ch * p->bytes));
             if ((unsigned long)(p->hw + 1 - p->appl) + p->buffer >= p->stop && p->hw + 1 - p->appl + (long)p->buffer >= 0) { p->hw++; break; }
         }
@@ -104,10 +110,13 @@ static long avail_of(Pcm *p) { return p->cap ? p->hw - p->appl : p->hw + (long)p
 
 int snd_pcm_open(Pcm **o, const char *name, int stream, int mode)
 {
-    (void)name, (void)mode;
-    if (fake_gone) return -ENODEV;
-    Pcm *p = &pcm[stream];
-    memset(p, 0, sizeof *p), p->cap = stream, p->open = 1, *o = p;
+    (void)mode;
+    int card = -1;
+    if (stream || sscanf(name, "plughw:%d", &card) != 1 || card < 0 || card >= CARDS) card = -1;
+    if (fake_gone || (card >= 0 && (fake_gone_card >> card & 1))) return -ENODEV;
+    Pcm *p = &pcm[card >= 0 ? 2 + card : stream];
+    if (card >= 0 && p->open) return -EBUSY;
+    memset(p, 0, sizeof *p), p->card = card, p->cap = stream, p->open = 1, *o = p;
     return 0;
 }
 int snd_pcm_close(Pcm *p) { free(p->ring), p->ring = NULL, p->open = 0; return 0; }
@@ -185,7 +194,7 @@ int snd_pcm_wait(Pcm *p, int ms)
 static long move(Pcm *p, unsigned char *out, const unsigned char *in, unsigned long n)
 {
     pthread_mutex_lock(&m);
-    long r = fake_gone ? -ENODEV : p->xrun ? -EPIPE : upd(p), a = avail_of(p);
+    long r = fake_gone || (p->card >= 0 && (fake_gone_card >> p->card & 1)) ? -ENODEV : p->xrun ? -EPIPE : upd(p), a = avail_of(p);
     if (!r && a <= 0) r = -EAGAIN;
     if (!r) {
         r = a < (long)n ? a : (long)n;
@@ -225,6 +234,7 @@ const char *snd_strerror(int e) { return strerror(-e); }
 int snd_pcm_set_params(Pcm *p, int fmt, int access, unsigned ch, unsigned rate, int resample, unsigned us)
 {
     (void)access, (void)resample;
+    if (p->card >= 0 && (fake_small >> p->card & 1) && fmt != 2) return -ENOSPC;
     Hw h = {.fmt = fmt, .ch = (int)ch, .buffer = (unsigned long)((double)rate * us / 1e6)};
     h.period = h.buffer >= 1024 ? 256 : h.buffer / 4;
     snd_pcm_hw_params(p, &h);

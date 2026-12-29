@@ -1,5 +1,16 @@
 # Changes
 
+## 0.12.0
+
+**Taking it into an app:** nothing to change for an app with `process_mc`. 0.11.0's `ua_out2`, `ua_cycle_out2` and `ua_out2_channels` are now `ua_outn(n)`, `ua_cycle_outn(n, dir)` and `ua_outn_channels(n, ...)`, n 2 to 4 (no app called them, and 0.11.0 had no tag). New: `ua_out_missing`.
+
+- **Up to four USB interfaces as one device**: the pop-up's MORE page has **OUTPUT 3** and **OUTPUT 4** too, each shown once the row before it is chosen and there is an interface left. Four stereo ones are outputs 1-2, 3-4, 5-6 and 7-8, for ROUTING. Kept in `audio.txt` as `out2=`, `out3=`, `out4=`.
+- Each runs on its own clock, the drift followed, and all are held back to the one heard last, so a beat split over them stays one beat.
+- One pulled out from between the others keeps its outputs: its lanes play in the main mix until it's back, and the ones after it don't move. (With 0.11.0's rule the channels would have closed up, and every later interface got another one's part.)
+- Several of the same interface: one that plays stays on its own unit when a neighbour is pulled out.
+- A USB bus with no room for one more in 24 bits: that one is opened in 16 bits. If that fails too, the log says why.
+- Tests: `test_out2` with four of the same on a stand-in for ALSA: within 2 ms of each other, one pulled out and put back, one with room for 16 bits only. **Not run on a Brick yet**, nor with real interfaces on one hub.
+
 ## 0.11.0
 
 **Taking it into an app:** nothing to change for an app with `process_mc`: the pop-up's OUTPUT 2 row is there when a second USB output is, and `UaStatus.out_ch` counts both. A stereo app (`process`) doesn't have it. New: `ua_out2`, `ua_cycle_out2`, `ua_out2_channels`; `uaout2.h` (header only, used by `usbaudio.c`).

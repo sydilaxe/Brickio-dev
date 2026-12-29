@@ -1,20 +1,24 @@
-# The audio pop-up's OUTPUT 2, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
+# The audio pop-up's OUTPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
 
 The text between the two marks is in every app's README (and so in the manuals made from them), word for word.
 Change it here: `tools/brickio-sync.sh` puts it into an app's README, between the same two marks, along with the
 code. How the rows work is in [integrating.md](integrating.md), [ipad.md](ipad.md) and [brick-audio.md](brick-audio.md).
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**OUTPUT 2, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, all
+**OUTPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, all
 but CLOCK on the page its **MORE** row opens (A; B goes back):
 
-- **OUTPUT 2**, in the apps with a ROUTING page: a second USB interface joined to the first as one device, like an
-  aggregate device on a Mac. Put both on a USB hub in the top port and choose the second here. The first is outputs 1-2
-  (or as many as it has) and the second the ones after: the row says which, such as **OUT 3-4**. ROUTING then sends each
-  part to either.
-  - The two are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
-  - With the second unplugged its parts go back into the main mix, until it's plugged in again.
-  - Two of the same interface work. If one is pulled out and put back they may change places: start the app again.
+- **OUTPUT 2**, **OUTPUT 3** and **OUTPUT 4**, in the apps with a ROUTING page: up to three more USB interfaces joined to
+  the first as one device, like an aggregate device on a Mac. Put them all on a powered USB hub in the top port and
+  choose the second here; the row for the next one then shows. The first is outputs 1-2 (or as many as it has), and each
+  of the others the ones after: its row says which, such as **OUT 3-4**. Four stereo ones are outputs 1 to 8. ROUTING
+  then sends each part to any of them.
+  - They are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
+  - With one unplugged its parts go into the main mix until it's plugged in again. The others keep their outputs.
+  - Several of the same interface work. If two or more are pulled out and put back they may change places: choose them
+    again.
+  - If the hub has no room for them all, the last ones play in 16 bits, and one that still doesn't fit says **not
+    playing**.
   - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
@@ -47,6 +51,6 @@ but CLOCK on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-OUTPUT 2 is kept in `audio.txt` (`out2=<vendor:product>`), and CLOCK and USB MIDI there for each interface:
+OUTPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `out3=`, `out4=`), and CLOCK and USB MIDI there for each interface:
 `clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
