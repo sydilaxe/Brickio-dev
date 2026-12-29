@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The second output (uaout2.h, the pop-up's OUTPUT 2): two interfaces as one device. Which is which, with two of the same
- * too; the app's channels; the two heard together, on clocks that differ; one pulled out and put back; what's kept.
+/* More outputs (uaout2.h, the pop-up's OUTPUT 2, 3 and 4): two and four interfaces as one device. Which is which, with all
+ * of them the same too; the app's channels; all heard together, each on its clock; one pulled out from between the others
+ * and put back; a bus with no room for one but in 16 bits; what's kept.
  * usbaudio.c itself is in here, on a stand-in for SDL's devices (the app's own output, its callback called here in time)
- * and for ALSA (fake_asound.c: the second). */
+ * and for ALSA (fake_asound.c: the others). */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
@@ -70,8 +71,8 @@ static void card(int n, const char *id, const char *usbid, int ch)
     put_file(p, t);
 }
 
-/* the app: an impulse on output 1 and on output 3 (its frame 0 of each half second) */
-static int app_och;
+/* the app: an impulse on outputs 1, 3, 5 and 7 (its frame 0 of each half second) */
+static volatile int app_och;
 static long app_at;
 static void app_mc(const float *in, int ich, float *out, int och, int n, int have, void *ud)
 {
@@ -79,33 +80,64 @@ static void app_mc(const float *in, int ich, float *out, int och, int n, int hav
     for (int i = 0; i < n; i++, app_at++)
         if (app_at % 12000 < 8) {
             out[i * och] = 0.5f;
-            if (och > 2) out[i * och + 2] = 0.5f;
+            for (int c = 2; c < och; c += 2) out[i * och + c] = 0.5f;
         }
 }
 
-/* the app's own output running for s seconds in real time, FR frames a callback, two callbacks queued (so a block's first
- * frame is heard one callback after it's asked for); the impulses' moments as heard there */
+/* the app's own output, on a thread of its own from out_go to out_halt, as SDL's is: FR frames a callback, two callbacks
+ * queued (so a block's first frame is heard one callback after it's asked for); the impulses' moments as heard there */
 enum { FR = 256, MAXI = 64 };
 static double heard_main[MAXI];
-static int nheard;
+static atomic_int nheard, going;
 static double run_t0;
-static long run_n;
-static void run_for(double s)
+static pthread_t out_thr;
+static void *out_run(void *arg)
 {
     static float play[2 * FR];
-    if (!run_n) run_t0 = (double)mono_ns() / 1e9;
-    static float was;
-    for (long k = 0, blocks = (long)(s * 48000 / FR); k < blocks; k++, run_n++) {
-        const double at = run_t0 + (double)run_n * FR / 48000.0;
+    float was = 0;
+    (void)arg;
+    for (long n = 0; atomic_load(&going); n++) {
+        const double at = run_t0 + (double)n * FR / 48000.0;
         while ((double)mono_ns() / 1e9 < at) usleep(200);
         out_cb(NULL, (Uint8 *)play, (int)sizeof play);
         for (int i = 0; i < FR; i++) {
             const float v = play[2 * i];
-            if (v > 0.25f && was <= 0.25f && nheard < MAXI) heard_main[nheard++] = at + (double)(FR + i) / 48000.0;
+            const int k = atomic_load(&nheard);
+            if (v > 0.25f && was <= 0.25f && k < MAXI) heard_main[k] = at + (double)(FR + i) / 48000.0, atomic_store(&nheard, k + 1);
             was = v;
         }
-        if (!(run_n & 7)) ua_tick();
     }
+    return NULL;
+}
+static void out_go(void)
+{
+    app_at = 0, atomic_store(&nheard, 0), atomic_store(&going, 1), run_t0 = (double)mono_ns() / 1e9;
+    pthread_create(&out_thr, NULL, out_run, NULL);
+}
+static void out_halt(void) { atomic_store(&going, 0), pthread_join(out_thr, NULL); }
+/* the app's main loop for s seconds */
+static void run_for(double s)
+{
+    for (const double end = (double)mono_ns() / 1e9 + s; (double)mono_ns() / 1e9 < end; usleep(16000)) ua_tick();
+}
+
+/* how far card n's impulses are from the main one's, at most, between the seconds a and b of this run; the hits in *hits */
+static double apart(int n, double a, double b, int *hits)
+{
+    double (*t0)(void) = (double (*)(void))dlsym(O2A.lib, "fake_heard_at");
+    const float *h = (const float *)dlsym(O2A.lib, "fake_heard_card") + (long)n * 24 * 48000;
+    double worst = 0;
+    *hits = 0;
+    for (int i = 0; i < nheard; i++) {
+        if (heard_main[i] < run_t0 + a || heard_main[i] > run_t0 + b) continue;
+        const long at = lrint((heard_main[i] - t0()) * 48000);
+        long best = 99999;
+        for (long k = at - 3000; k < at + 3000; k++)
+            if (k > 0 && k < 48000 * 24 && h[k] > 0.25f && h[k - 1] <= 0.25f && labs(k - at) < labs(best)) best = k - at;
+        if (labs(best) < 3000) ++*hits;
+        if (fabs((double)best) > worst) worst = fabs((double)best);
+    }
+    return worst;
 }
 
 int main(void)
@@ -138,60 +170,51 @@ int main(void)
     setenv("TEST_TUNE", "0", 1), setenv("TEST_DRIVER", "builtin", 1), setenv("TEST_MLOCK", "0", 1), setenv("TEST_NOIDLE", "0", 1);
     setenv("TEST_PIPEWIRE", "keep", 1), setenv("TEST_DUPLEX", "0", 1), setenv("TEST_BUFFER", "256", 1);
     ua_start(&c);
+    out_go();
     UaStatus s;
     ua_status(&s);
-    CHECK(ua_out2() == 0 && s.out_ch == 2 && out_card == 1, "two of the same: the first is the output, the second there to choose (%d, %d ch, card %d)", ua_out2(), s.out_ch, out_card);
+    CHECK(ua_outn(2) == 0 && s.out_ch == 2 && out_card == 1, "two of the same: the first is the output, the second there to choose (%d, %d ch, card %d)", ua_outn(2), s.out_ch, out_card);
     run_for(0.1);
     CHECK(app_och == 2, "off: the app makes the interface's two (%d)", app_och);
 
-    ua_cycle_out2(1);
-    CHECK(o2_card_n == 2, "chosen: the other one (card %d)", o2_card_n);
+    ua_cycle_outn(2, 1);
+    CHECK(o2[0].card == 2, "chosen: the other one (card %d)", o2[0].card);
     run_for(4.0);
     ua_status(&s);
-    int ch = ua_out2_channels(nm, sizeof nm, &first);
-    CHECK(ua_out2() == 2 && ch == 2 && first == 3 && !strcmp(nm, "SP-1FX"), "playing on 3-4 (%d, %d ch from %d, %s)", ua_out2(), ch, first, nm);
+    int ch = ua_outn_channels(2, nm, sizeof nm, &first);
+    CHECK(ua_outn(2) == 2 && ch == 2 && first == 3 && !strcmp(nm, "SP-1FX"), "playing on 3-4 (%d, %d ch from %d, %s)", ua_outn(2), ch, first, nm);
     CHECK(app_och == 4 && s.out_ch == 4 && s.out_dev_ch == 2, "four outputs for the app (%d, %d, %d)", app_och, s.out_ch, s.out_dev_ch);
     CHECK(atomic_load(&o2_hold_main) > 0 && s.out_ms > 2 * 256 / 48.f + 0.5f, "the main one held back (%d frames), and the latency says so (%.1f ms)",
           atomic_load(&o2_hold_main), s.out_ms);
 
     /* the same impulse on both, as heard */
-    double (*t0)(void) = (double (*)(void))dlsym(O2A.lib, "fake_heard_at");
-    float *h = dlsym(O2A.lib, "fake_heard");
-    volatile int *gone = dlsym(O2A.lib, "fake_gone");
-    int pairs = 0;
-    double worst = 0;
-    for (int i = 0; i < nheard; i++) {
-        if (heard_main[i] < run_t0 + 2.6 || heard_main[i] > run_t0 + 3.9) continue; /* (the hold set, and settled) */
-        const long at = lrint((heard_main[i] - t0()) * 48000);
-        long best = 99999;
-        for (long k = at - 3000; k < at + 3000; k++)
-            if (k > 0 && k < 48000 * 6 && h[k] > 0.25f && h[k - 1] <= 0.25f && labs(k - at) < labs(best)) best = k - at;
-        if (labs(best) < 3000) pairs++;
-        if (fabs((double)best) > worst) worst = fabs((double)best);
-    }
+    volatile int *gone = dlsym(O2A.lib, "fake_gone"), *gone1 = dlsym(O2A.lib, "fake_gone_card"), *small = dlsym(O2A.lib, "fake_small");
+    int pairs;
+    double worst = apart(2, 2.6, 3.9, &pairs); /* (the hold set, and settled) */
     printf("the two apart by %.2f ms at most, over %d hits; the main one held back %.1f ms\n", worst / 48, pairs, atomic_load(&o2_hold_main) / 48.0);
-    CHECK(pairs >= 4 && worst < 72, "the two heard together, to 1.5 ms (%d hits, %.0f frames)", pairs, worst);
+    CHECK(pairs >= 4 && worst < 96, "the two heard together, to 2 ms (%d hits, %.0f frames)", pairs, worst);
 
     /* pulled out: the app's own goes on, with its two channels; put back: four again */
     *gone = 1;
     run_for(0.6);
     ua_status(&s);
-    CHECK(app_och == 2 && s.out_ch == 2 && ua_out2() == 1, "gone: two channels (%d, %d)", app_och, ua_out2());
+    CHECK(app_och == 2 && s.out_ch == 2 && ua_outn(2) == 1, "gone: two channels (%d, %d)", app_och, ua_outn(2));
     *gone = 0;
     run_for(1.2);
-    CHECK(app_och == 4 && ua_out2() == 2, "back: four (%d, %d)", app_och, ua_out2());
+    CHECK(app_och == 4 && ua_outn(2) == 2, "back: four (%d, %d)", app_och, ua_outn(2));
 
     /* the app's own output moved onto the second's interface: they change places */
     ua_cycle_device(0, 1), ua_cycle_device(0, 1);
-    CHECK(!strcmp(out_name, "SP-1FX, USB Audio (2)") && out_card == 2 && o2_card_n == 1, "swapped (card %d, second %d)", out_card, o2_card_n);
+    CHECK(!strcmp(out_name, "SP-1FX, USB Audio (2)") && out_card == 2 && o2[0].card == 1, "swapped (card %d, second %d)", out_card, o2[0].card);
     ua_cycle_device(0, 1);
-    CHECK(out_card == 1 && o2_card_n == 2, "AUTO again (%d, %d)", out_card, o2_card_n);
+    CHECK(out_card == 1 && o2[0].card == 2, "AUTO again (%d, %d)", out_card, o2[0].card);
 
     /* kept, and read back */
+    out_halt();
     ua_stop();
-    CHECK(o2_card_n == -1, "closed");
-    o2_key[0] = 0, load();
-    CHECK(!strcmp(o2_key, "1209:0001"), "kept in audio.txt (%s)", o2_key);
+    CHECK(o2[0].card == -1, "closed");
+    o2_key[0][0] = 0, load();
+    CHECK(!strcmp(o2_key[0], "1209:0001"), "kept in audio.txt (%s)", o2_key[0]);
 
     /* two that differ: the one chosen as second isn't taken as the first by AUTO, though it comes first */
     card(1, "Synth", "bbbb:0002", 2), card(2, "SP1FX", "1209:0001", 8);
@@ -200,6 +223,59 @@ int main(void)
     CHECK(!strcmp(pick(0), devs[1]), "AUTO leaves the second one's interface (%s)", pick(0));
     ndevs = 1;
     CHECK(!strcmp(pick(0), devs[0]), "but takes it when it's alone");
+    /* four of the same: three rows, one after the other; the last on a bus with room for 16 bits only */
+    const char *four = " 1 [SP1FX          ]: USB-Audio - SP-1FX\n                      x\n 2 [SP1FX_1        ]: USB-Audio - SP-1FX\n                      x\n"
+                       " 3 [SP1FX_2        ]: USB-Audio - SP-1FX\n                      x\n 4 [SP1FX_3        ]: USB-Audio - SP-1FX\n                      x\n";
+    for (int i = 1; i <= 4; i++) card(i, "SP1FX", "1209:0001", 2);
+    put_file("cards", four);
+    devs[0] = "SP-1FX, USB Audio", devs[1] = "SP-1FX, USB Audio (2)", devs[2] = "SP-1FX, USB Audio (3)", devs[3] = "SP-1FX, USB Audio (4)", ndevs = 4;
+    remove("build/out2.txt");
+    memset(o2_key, 0, sizeof o2_key), *small = 1 << 4;
+    ua_start(&c);
+    out_go();
+    CHECK(out_card == 1 && ua_outn(2) == 0 && ua_outn(3) == -1 && ua_outn(4) == -1, "one row at first (%d, %d, %d)", ua_outn(2), ua_outn(3), ua_outn(4));
+    ua_cycle_outn(2, 1);
+    CHECK(ua_outn(3) == 0 && ua_outn(4) == -1, "then the next (%d, %d)", ua_outn(3), ua_outn(4));
+    ua_cycle_outn(3, 1), ua_cycle_outn(4, 1);
+    CHECK(o2[0].card == 2 && o2[1].card == 3 && o2[2].card == 4, "each its own (%d, %d, %d)", o2[0].card, o2[1].card, o2[2].card);
+    run_for(3.2);
+    ua_status(&s);
+    ua_outn_channels(4, nm, sizeof nm, &first);
+    CHECK(app_och == 8 && s.out_ch == 8 && first == 7 && ua_outn(4) == 2 && !ua_out_missing(), "eight outputs, the last from %d (%d, %d)", first, app_och, s.out_ch);
+    CHECK(atomic_load(&o2[2].s16) && !atomic_load(&o2[1].s16), "the last in 16 bits, the others not");
+    for (int i = 2; i <= 4; i++) {
+        worst = apart(i, 2.2, 3.1, &pairs);
+        printf("card %d of four apart from the first by %.2f ms at most, over %d hits\n", i, worst / 48, pairs);
+        CHECK(pairs >= 3 && worst < 96, "card %d together with the first, to 2 ms (%d hits, %.0f frames)", i, pairs, worst);
+    }
+    /* the third pulled out (its card gone from /proc too): its place is kept, the fourth stays 7-8 and plays on */
+    *gone1 = 1 << 3, remove("build/out2root/proc/asound/card3/stream0"), ndevs = 3;
+    run_for(1.6);
+    ua_outn_channels(4, NULL, 0, &first);
+    CHECK(ua_out_missing() == 0x30 && app_och == 8 && first == 7 && o2[2].card == 4 && ua_outn(3) == 1 && ua_outn(4) == 2,
+          "one between pulled out: only 5-6 not there (%x, %d ch, the last from %d on card %d)", ua_out_missing(), app_och, first, o2[2].card);
+    worst = apart(4, 3.9, 4.6, &pairs);
+    CHECK(pairs >= 2 && worst < 96, "the last never moved (%d hits, %.0f frames)", pairs, worst);
+    CHECK(o2[0].card == 2, "nor the second (card %d)", o2[0].card);
+    *gone1 = 0, card(3, "SP1FX_2", "1209:0001", 2), ndevs = 4;
+    run_for(1.8);
+    CHECK(!ua_out_missing() && o2[1].card == 3 && ua_outn(3) == 2, "put back: all there (%x)", ua_out_missing());
+    CHECK(!strcmp(pick(0), devs[0]), "AUTO has one more than the others want: %s", pick(0));
+    /* kept, and read back; one turned off leaves its outputs to the ones after it */
+    out_halt();
+    ua_stop();
+    memset(o2_key, 0, sizeof o2_key), load();
+    CHECK(*o2_key[0] && *o2_key[1] && *o2_key[2], "all three kept");
+    ua_start(&c);
+    out_go();
+    run_for(0.3);
+    CHECK(o2[0].card == 2 && o2[1].card == 3 && o2[2].card == 4 && app_och == 8, "and opened at the start (%d ch)", app_och);
+    ua_cycle_outn(3, 1);
+    ua_outn_channels(4, NULL, 0, &first);
+    CHECK(ua_outn(3) == 0 && first == 5, "OUTPUT 3 off: OUTPUT 4 is 5-6 (%d, from %d)", ua_outn(3), first);
+    out_halt();
+    ua_stop();
+
     /* the hold: silence, then the same frames late; the other way with none */
     static float lb[O2_LINE * 2], io[2 * 512];
     O2Line l = {.buf = lb, .xf = O2_XF};

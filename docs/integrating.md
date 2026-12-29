@@ -352,13 +352,15 @@ out, or moves to the row and drops its own calls: there is one set of sessions. 
 moment while the port is set up again. `<APP>_BRICKAUDIO=0` leaves the row out.
 
 **In the app's README**, put the two `brickio popup-rows` marks of [popup-rows.md](popup-rows.md) where the pop-up is
-described: `tools/brickio-sync.sh` fills in the words for players about CLOCK, USB MIDI, IPAD USB and BRICK AUDIO between them, so
+described: `tools/brickio-sync.sh` fills in the words for players about OUTPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO between them, so
 every app says the same.
 
 ## 4e. The routing page: what each lane hears and where it goes (0.7.4)
 
-(0.11.0) The outputs can be two interfaces': the pop-up's OUTPUT 2 joins a second one to the first, its channels after
-it (`uaout2.h`). An app that reads `UaStatus.out_ch` for the page, and `out_ch` in each `process_mc` call, needs nothing more.
+(0.12.0; two in 0.11.0) The outputs can be up to four interfaces': the pop-up's OUTPUT 2, 3 and 4 join more to the first,
+their channels after it in that order (`uaout2.h`). An app that reads `UaStatus.out_ch` for the page, and `out_ch` in each
+`process_mc` call, needs nothing more. One pulled out keeps its channels, so the ones after it stay where they are:
+`uar_resolve` plays its lanes in the main mix until it's back (`ua_out_missing`).
 
 `uaroute.h` is TrimFX's ROUTING page made general, so every app with multichannel routing routes the same way
 and none keeps its own routing table. The app names its **lanes** (TrimFX's modules, Hi5's voices, Conduit's

@@ -62,6 +62,10 @@ static void ramp(float *in, int ch, int frames)
         for (int c = 0; c < ch; c++) in[i * ch + c] = (float)(c + 1) + 0.001f * (float)i;
 }
 
+static unsigned out_gone;
+unsigned ua_out_missing(void);
+unsigned ua_out_missing(void) { return out_gone; } /* (usbaudio.c's) */
+
 int main(void)
 {
     UarRouting r;
@@ -125,6 +129,12 @@ int main(void)
     uar_resolve(&p, &r, 5, NULL, 0, 4, 0, 0);
     CHECK(!p.l[0].to_mix && p.l[0].own_c == 2, "string 1 leaves the mix");
     CHECK(p.l[2].out_missing && p.l[2].to_mix, "string 3 past 4 channels: in the mix");
+    /* 0.12.0: an interface pulled out from between others: its channels are there in number only */
+    int mc0;
+    out_gone = 0x0c;
+    CHECK(!uar_out_chans(UAR_OUT_PAIR + 1, 8, &mc0) && !uar_out_chans(UAR_OUT_CH + 3, 8, &mc0), "3-4 pulled out");
+    CHECK(uar_out_chans(UAR_OUT_PAIR + 2, 8, &mc0) == 2 && mc0 == 4, "5-6 still there");
+    out_gone = 0;
 
     /* ---- the copies */
     {

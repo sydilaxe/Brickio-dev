@@ -69,10 +69,10 @@ void ua_cycle_brick(int d) { if (brick >= 0) brick = ((brick + (d > 0 ? 1 : -1))
 int ua_brick_peers(char *name, int n, int *rate) { snprintf(name, (size_t)n, "%s", brick_n ? "TrimFX" : ""); *rate = brick_hz; return brick_n; }
 void ua_cycle_ipad(int d) { if (ipad >= 0) ipad = ((ipad + (d > 0 ? 1 : -1)) % 3 + 3) % 3; }
 
-static int out2 = -1;
-int ua_out2(void) { return out2; }
-void ua_cycle_out2(int d) { if (out2 >= 0) out2 = d > 0 ? 2 : 0; }
-int ua_out2_channels(char *name, int n, int *first) { snprintf(name, (size_t)n, "SP-1FX"), *first = 3; return out2 == 2 ? 2 : 0; }
+static int outn[3] = {-1, -1, -1};
+int ua_outn(int n) { return outn[n - 2]; }
+void ua_cycle_outn(int n, int d) { if (outn[n - 2] >= 0) outn[n - 2] = d > 0 ? 2 : 0; }
+int ua_outn_channels(int n, char *name, int len, int *first) { snprintf(name, (size_t)len, "SP-1FX"), *first = 2 * n - 1; return outn[n - 2] == 2 ? 2 : 0; }
 
 /* ---- the drawing, checked against the area */
 static int ax, ay, aw, ah, outside, texts, longest;
@@ -312,17 +312,21 @@ int main(void)
 
     /* 0.11.0: a second output, first on MORE's page */
     draw_at(1024, 768, 12, 24);
-    CHECK(!strstr(seen, "output 2"), "no OUTPUT 2 without another interface");
-    out2 = 0, uap_open(1);
+    CHECK(!strstr(seen, "A: outputs"), "no OUTPUT 2 without another interface");
+    outn[0] = 0, uap_open(1);
     draw_at(1024, 768, 12, 24);
-    CHECK(strstr(seen, "|A: output 2, latency,") != NULL, "MORE names it: %s", seen);
+    CHECK(strstr(seen, "|A: outputs, latency,") != NULL, "MORE names it: %s", seen);
     go_more("OUTPUT 2");
     CHECK(strstr(seen, "|OUTPUT 2|OFF|") != NULL, "off: %s", seen);
     uap_button(UAP_RIGHT), draw_at(1024, 768, 12, 24);
     CHECK(strstr(seen, "|OUTPUT 2|OUT 3-4  SP-1FX|") != NULL, "on 3-4: %s", seen);
-    out2 = 1, draw_at(640, 480, 8, 16);
+    CHECK(!strstr(seen, "OUTPUT 3"), "no third yet: %s", seen);
+    outn[1] = outn[2] = 0, uap_button(UAP_DOWN), uap_button(UAP_DOWN), uap_button(UAP_RIGHT), draw_at(1024, 768, 12, 24);
+    CHECK(strstr(seen, "|OUTPUT 3|OFF|") && strstr(seen, "|OUTPUT 4|OUT 7-8  SP-1FX|"), "each row its own (0.12.0): %s", seen);
+    outn[1] = outn[2] = -1;
+    outn[0] = 1, draw_at(640, 480, 8, 16);
     CHECK(!outside && strstr(seen, "|SP-1FX  not playing|"), "not there: %s", seen);
-    out2 = -1, uap_open(0);
+    outn[0] = -1, uap_open(0);
 
     /* 0.7.3: a fold row with a preset, its detail rows hidden until A; a plain row after them always shown */
     clocks = 0, no_input = 1, out_ch = 2, wifi = -1; /* rows: out, buffer, then the app's */
@@ -366,16 +370,16 @@ int main(void)
         {"SUB", hum_v, NULL, NULL, NULL, 0}, {"KICK", hum_v, NULL, NULL, NULL, 0}, {"SNARE", hum_v, NULL, NULL, NULL, 0},
         {"PERC", hum_v, NULL, NULL, NULL, 0}, {"INPUT GAIN", gain_v, gain_a, NULL, NULL, 0},
         {"ROUTING", hum_v, NULL, NULL, NULL, UAP_ROW_GAP}, {"RECORD", hum_v, NULL, NULL, NULL, 0}};
-    no_input = 0, out_ch = 8, in_ch = 8, clocks = 2, wifi = 1, usb_midi = 1, ipad = 0, brick = 0, out2 = 0;
+    no_input = 0, out_ch = 8, in_ch = 8, clocks = 2, wifi = 1, usb_midi = 1, ipad = 0, brick = 0, outn[0] = outn[1] = outn[2] = 2;
     uap_set_title("HI5"), uap_set_rows("HI5", many, 7);
     uap_open(1);
     draw_at(624, 464, 9, 26);
     CHECK(!outside && strstr(seen, "|OUTPUT|") && strstr(seen, "|IN CH|") && strstr(seen, "|CLOCK|") && strstr(seen, "|SUB|") &&
-          strstr(seen, "|RECORD|") && strstr(seen, "|MORE|A: output 2, latency, driver") &&
+          strstr(seen, "|RECORD|") && strstr(seen, "|MORE|A: outputs, latency, driver") &&
           !strstr(seen, "|v|") && !strstr(seen, "|HI5|"), "all on one page (%d outside): %s", outside, seen);
     go_more("BRICK AUDIO");
     draw_at(624, 464, 9, 26);
-    CHECK(!outside && strstr(seen, "|LATENCY|") && !strstr(seen, "|v|") && strstr(seen, "S24_3LE"), "MORE on one page: %s", seen);
+    CHECK(!outside && strstr(seen, "|OUTPUT 4|") && strstr(seen, "|LATENCY|") && !strstr(seen, "|v|") && strstr(seen, "S24_3LE"), "MORE on one page: %s", seen);
     uap_open(0);
 
     printf("test_uapanel: %s\n", fails ? "FAILED" : "all good");
