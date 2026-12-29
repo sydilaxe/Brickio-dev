@@ -1,12 +1,12 @@
-# The audio pop-up's OUTPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
+# The audio pop-up's OUTPUT and INPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO rows, for players
 
 The text between the two marks is in every app's README (and so in the manuals made from them), word for word.
 Change it here: `tools/brickio-sync.sh` puts it into an app's README, between the same two marks, along with the
 code. How the rows work is in [integrating.md](integrating.md), [ipad.md](ipad.md) and [brick-audio.md](brick-audio.md).
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**OUTPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, all
-but CLOCK on the page its **MORE** row opens (A; B goes back):
+**OUTPUT 2 to 4, INPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when
+they apply, all but CLOCK on the page its **MORE** row opens (A; B goes back):
 
 - **OUTPUT 2**, **OUTPUT 3** and **OUTPUT 4**, in the apps with a ROUTING page: up to three more USB interfaces joined to
   the first as one device, like an aggregate device on a Mac. Put them all on a powered USB hub in the top port and
@@ -19,6 +19,15 @@ but CLOCK on the page its **MORE** row opens (A; B goes back):
     again.
   - If the hub has no room for them all, the last ones play in 16 bits, and one that still doesn't fit says **not
     playing**.
+  - Not yet tried on a Brick.
+
+- **INPUT 2**, **INPUT 3** and **INPUT 4**, in the apps with a ROUTING page that take an input: the same for inputs. The
+  first interface is inputs 1-2 (or as many as it has), and each of the others the ones after, such as **IN 3-4**.
+  IN CH and the app's own input settings then have them all.
+  - Set the interfaces to the same sample rate. One that can't run at the app's is converted.
+  - One unplugged is silent until it's plugged in again. The others keep their inputs.
+  - Inputs and outputs are chosen apart, so one interface can be both. Both ways on several at once may be more than one
+    hub can carry.
   - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
@@ -51,6 +60,6 @@ but CLOCK on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-OUTPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `out3=`, `out4=`), and CLOCK and USB MIDI there for each interface:
+OUTPUT 2 to 4 and INPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `in2=` and so on), and CLOCK and USB MIDI there for each interface:
 `clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
